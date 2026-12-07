@@ -1,0 +1,14 @@
+# skylab-infra
+
+SKY LAB'in yayın hattı ve platform ayarları ([ADR 0105](https://github.com/skylab-kulubu/e-skylab/tree/main/docs/adr)).
+
+- **Yayın treni:** ürünleri production'a çıkaran iş akışı. Onay ortamları `production`, `production-keycloak` ve `production-config`; onay yalnız GitHub arayüzünde verilir.
+- **Yayın ajanı (`skylab-deployer`):** sunucuda çalışır, onaylı kayıtları ve istenen durumu bu depodan çeker.
+- **İstenen durum:** Dokploy ve Cloudflare (OpenTofu), sunucu dosyaları (Ansible), RabbitMQ tanımları.
+
+## Kurallar
+
+- Depo herkese açık. Sır, IP adresi ve kişisel veri girmez; sır değerleri OpenBao'da durur, burada yalnız referansı olur. CI-5 denetler.
+- `main`'e yalnız PR ile girilir. PR başlığı Conventional Commits biçimindedir.
+- Bütün Action'lar tam commit SHA'sıyla sabitlenir. `pull_request_target` kullanılmaz.
+- Bekleyen dağıtımlar API ile onaylanmaz.
