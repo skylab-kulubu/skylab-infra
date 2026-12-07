@@ -1,0 +1,19 @@
+name: PR başlığı
+
+# Squash birleştirme PR başlığını alır; başlık Conventional Commits biçimindedir (ADR 0103 karar 8).
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, edited, synchronize, reopened]
+
+permissions: {}
+
+concurrency:
+  group: pr-basligi-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  baslik:
+    permissions:
+      pull-requests: read
+    uses: skylab-kulubu/e-skylab/.github/workflows/pr-basligi.yml@d6b44b1d8efd0512bffdfc58e5b2891b6f470b5d # v3.1.0

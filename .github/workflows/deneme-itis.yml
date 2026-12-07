@@ -1,0 +1,16 @@
+name: Deneme — tren itişi alıcısı
+
+# deneme-onay.yml'nin skylab-release App token'ıyla açtığı deneme dalında koşar: App itişinin push iş akışlarını
+# tetiklediğinin kanıtı. Başka bir şey yapmaz.
+on:
+  push:
+    branches: ['deneme/tren-itis-*']
+
+permissions: {}
+
+jobs:
+  alindi:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - run: echo "itiş alındı"

@@ -1,0 +1,75 @@
+name: CI-5
+
+# ADR 0105 CI-5. Bu depo herkese açık; her PR'da ve main'de:
+#   tarama  gitleaks (bütün geçmiş), IP ve kişisel e-posta taraması (ci/tara.sh)
+#   yapi    iş akışı kuralları (pull_request_target yok, her uses tam SHA), Forms kaynağı yasağı, actionlint, shellcheck
+# İkisi de main'in zorunlu denetimidir (ruleset "main").
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: ci5-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  tarama:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: gitleaks 8.30.1 (bütün geçmiş)
+        env:
+          SURUM: 8.30.1
+          OZET: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          set -euo pipefail
+          d=$(mktemp -d)
+          curl -fsSL -o "$d/g.tar.gz" "https://github.com/gitleaks/gitleaks/releases/download/v$SURUM/gitleaks_${SURUM}_linux_x64.tar.gz"
+          printf '%s  %s\n' "$OZET" "$d/g.tar.gz" | sha256sum --check --strict
+          tar -xzf "$d/g.tar.gz" -C "$d" gitleaks
+          "$d/gitleaks" git --no-banner --redact --exit-code 1 .
+
+      - name: IP ve e-posta
+        run: ci/tara.sh ip eposta
+
+  yapi:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: İş akışı kuralları ve Forms yasağı
+        run: ci/tara.sh is-akisi forms
+
+      - name: shellcheck
+        run: |
+          set -euo pipefail
+          shellcheck --version | head -2
+          git ls-files -z -- 'ci/*.sh' | xargs -0 -r shellcheck
+
+      - name: actionlint 1.7.12
+        env:
+          SURUM: 1.7.12
+          OZET: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+        run: |
+          set -euo pipefail
+          d=$(mktemp -d)
+          curl -fsSL -o "$d/a.tar.gz" "https://github.com/rhysd/actionlint/releases/download/v$SURUM/actionlint_${SURUM}_linux_amd64.tar.gz"
+          printf '%s  %s\n' "$OZET" "$d/a.tar.gz" | sha256sum --check --strict
+          tar -xzf "$d/a.tar.gz" -C "$d" actionlint
+          "$d/actionlint" -color
