@@ -1,7 +1,7 @@
 name: CI-5
 
 # ADR 0105 CI-5. Bu depo herkese açık; her PR'da ve main'de:
-#   tarama  gitleaks (bütün geçmiş), IP ve kişisel e-posta taraması (ci/tara.sh)
+#   tarama  gitleaks (koşunun HEAD geçmişi), IP ve kişisel e-posta taraması (ci/tara.sh)
 #   yapi    iş akışı kuralları (pull_request_target yok, her uses tam SHA), Forms kaynağı yasağı, actionlint, shellcheck
 # İkisi de main'in zorunlu denetimidir (ruleset "main").
 on:
@@ -28,7 +28,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: gitleaks 8.30.1 (bütün geçmiş)
+      - name: gitleaks 8.30.1 (HEAD geçmişi)
         env:
           SURUM: 8.30.1
           OZET: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
