@@ -88,6 +88,11 @@ func (i *Istemci) al1(ctx context.Context, uc string, sorgu url.Values, v any, t
 	return nil
 }
 
+// Oku bir uçtan (GET) JSON okur ve v'ye çözer (salt okur ölçümler için; ör. project.all, application.one).
+func (i *Istemci) Oku(ctx context.Context, uc string, sorgu url.Values, v any) error {
+	return i.al(ctx, uc, sorgu, v)
+}
+
 // Ulasilabilir Dokploy API'sinin anahtarı kabul ettiğini denetler (project.all, 200).
 func (i *Istemci) Ulasilabilir(ctx context.Context) error {
 	var v any

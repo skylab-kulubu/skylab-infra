@@ -253,6 +253,31 @@ Plan özetinin iş akışına dönüşü (canlı kip): ajan plan kaydına `succe
 ajanın App'inin yazdığı durumdan okur ve onaydan sonra ayar kaydının `plan_sha256` alanına koyar. Gölge kipte özet
 yazılmaz; uygula işi koşmaz, onay istenmez.
 
+### Dokploy sağlayıcısının salt okur ölçümü (`skylab-deployer dokploy-olc`)
+
+Topluluk sağlayıcısının bizim kurulumumuzu karşılayıp karşılamadığını canlıda ölçer; hiçbir şey yazmaz, state
+saklamaz. Dokploy'dan uygulama, Postgres ve Redis listesini okur; yönetilmeyen uygulamaları (`-olcum-haric`, appName
+parçaları) dışarıda bırakır; geri kalanlar için geçici bir kökte içe aktarma blokları kurar ve OpenTofu'ya
+yapılandırmayı canlıdan ürettirip aynı koşuda planlatır (sağlayıcı okuduğunu doğru geri yazabiliyorsa her kaynak
+"yalnız içe aktar" çıkar). Rapor: kaynak sayıları, sıfır fark sayısı, fark veren öznitelik adları ve kaç kaynakta,
+okunamayan kaynaklar ve hata başlıkları, Dokploy'da dolu olup sağlayıcıda karşılığı olmayan alan adları, ortam
+metinlerinde (proje ve ortam düzeyi dahil) OpenBao referansı olmayan parola/sır/token/API anahtarı satırları ve
+kullanıcı adı-parola taşıyan adresler, vekilin reddettiği istek sayısı; değer
+basılmaz. Vekil yalnız sağlayıcının okuma uçlarına GET geçirir, plan dosyası koşuya özgü rastgele parolayla şifrelenir,
+çalışma dizini koşu bitince silinir. JSON raporu `-olcum-raporu` (0600).
+
+Kapsam: uygulamalar (alan adları ve bağlarıyla), Postgres ve Redis. Compose, MariaDB, Mongo, MySQL ve libsql servisleri
+ölçülmez, yalnız sayılır. Dokploy'un proje listesi yalnız kimlik verdiği için adlar ve ayrıntı her servisin kendi
+okuma ucundan (`application.one`, `postgres.one`, `redis.one`) okunur. Sadakat denetimi: Dokploy'da dolu olup
+sağlayıcının içe aktardığı state'te boş kalan alanlar ayrıca sayılır (yapılandırma state'ten üretildiği için "sıfır
+fark" tek başına yeterli değildir).
+
+Nasıl koşulur: sunucuda root olarak, servisle aynı OpenBao kimliğiyle (`LoadCredential=role_id:…`,
+`LoadCredential=secret_id:…`) geçici bir systemd biriminde:
+`systemd-run --wait --pipe --collect -p LoadCredential=role_id:<role_id dosyası> -p LoadCredential=secret_id:<secret_id dosyası> /usr/local/sbin/skylab-deployer dokploy-olc -bao-adresi <OpenBao geçidi>`.
+OpenTofu ve sağlayıcı yalıtımlı birimde (`skylab-tofu` kullanıcısı) koşar.
+
+
 ## Kurulum için sözleşme (bilet 07)
 
 - İkili: bu deponun `vX.Y.Z` Release'indeki `skylab-deployer-linux-amd64` (ya da arm64). `Yayın ajanı sürümü` iş akışı
