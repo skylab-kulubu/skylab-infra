@@ -8,6 +8,7 @@
 //	skylab-deployer calis   -bao-adresi http://127.0.0.1:8200   servis döngüsü
 //	skylab-deployer bir-kez -bao-adresi …                      bir yoklama, süren işler, sonra çık
 //	skylab-deployer surum                                       sürümü yaz
+//	skylab-deployer dokploy-olc -bao-adresi …                  Dokploy sağlayıcısının salt okur içe aktarma ölçümü
 package main
 
 import (
@@ -56,6 +57,7 @@ type ayar struct {
 	tofu, tofuYalitim                                         bool
 	tofuDizini, icerikDizini, tofuYedekHedefi, tofuYedekAyari string
 	tofuYerelDegiskenler, tofuKullanici                       string
+	olcumRaporu, olcumHaric                                   string
 }
 
 func main() {
@@ -96,6 +98,8 @@ func main() {
 	fs.StringVar(&a.tofuYedekAyari, "tofu-yedek-ayari", "/etc/skylab-db-backup/rclone.conf", "rclone ayar dosyası (gece yedeğinin)")
 	fs.BoolVar(&a.tofuYalitim, "tofu-yalitim", true, "OpenTofu'yu root olmayan, ağı yalnız 127.0.0.1'e açık geçici systemd biriminde koş")
 	fs.StringVar(&a.tofuKullanici, "tofu-kullanici", "skylab-tofu", "OpenTofu'nun koştuğu sistem kullanıcısı (yalıtımda)")
+	fs.StringVar(&a.olcumRaporu, "olcum-raporu", "/var/lib/skylab-deployer/olcum/dokploy-olc.json", "ölçüm raporu (0600 JSON; dokploy-olc)")
+	fs.StringVar(&a.olcumHaric, "olcum-haric", "forms,inscribed,arge,skylab-site", "yönetilmeyen uygulamaların appName parçaları (virgüllü; dokploy-olc)")
 	fs.StringVar(&a.tofuYerelDegiskenler, "tofu-yerel-degiskenler", "/etc/skylab-infra/yerel.tfvars", "public depoya yazılmayan değişken değerleri (varsa)")
 	_ = fs.Parse(os.Args[2:])
 
@@ -111,7 +115,7 @@ func calistir(ctx context.Context, komut string, a ayar, cikti io.Writer) error 
 	if a.kip != "golge" {
 		return errors.New("bu sürüm yalnız gölge kipte çalışır (canlı kip bilet 13)")
 	}
-	if komut != "calis" && komut != "bir-kez" {
+	if komut != "calis" && komut != "bir-kez" && komut != "dokploy-olc" {
 		return fmt.Errorf("bilinmeyen komut %q", komut)
 	}
 	if a.baoAdresi == "" {
@@ -125,6 +129,9 @@ func calistir(ctx context.Context, komut string, a ayar, cikti io.Writer) error 
 
 	bao := &openbao.Istemci{Adres: a.baoAdresi}
 	gizli := &sirlar{bao: bao, mount: a.baoMount, dokployYolu: a.dokployYolu, dokployAlani: a.dokployAlani}
+	if komut == "dokploy-olc" {
+		return dokployOlc(ctx, a, gizli, tam, cikti)
+	}
 	appKaydi, err := gizli.oku(ctx, a.appYolu)
 	if err != nil {
 		return fmt.Errorf("GitHub App kaydı: %w", err)
@@ -257,4 +264,37 @@ func (s *sirlar) dokployAnahtari(ctx context.Context, taze bool) (string, error)
 	}
 	s.dk, s.dkZamani = &v, time.Now()
 	return v, nil
+}
+
+// dokployOlc Dokploy sağlayıcısının salt okur içe aktarma ölçümüdür (tofu.Olcum): hiçbir şey yazmaz.
+func dokployOlc(ctx context.Context, a ayar, gizli *sirlar, tam *rapor.TamGunluk, cikti io.Writer) error {
+	dk := &docker.Istemci{}
+	adres := a.dokployAdresi
+	if adres == "" {
+		adres = fmt.Sprintf("http://127.0.0.1:%d", dk.DokployPortu(ctx))
+	}
+	kurucu := &arac.Kurucu{Dizin: filepath.Join(a.tofuDizini, "araclar")}
+	var calistirici tofu.Calistirici = tofu.Dogrudan{}
+	if a.tofuYalitim {
+		kendi, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		calistirici = tofu.Systemd{Kullanici: a.tofuKullanici, Sarmalayici: kendi, Gizle: filepath.Dir(a.gunluk), Araclar: kurucu.Dizin}
+	}
+	var haric []string
+	for _, h := range strings.Split(a.olcumHaric, ",") {
+		if h = strings.TrimSpace(h); h != "" {
+			haric = append(haric, h)
+		}
+	}
+	o := &tofu.Olcum{
+		Kurucu: kurucu, Calisma: filepath.Join(a.tofuDizini, "calisma", "olcum"), Calistirici: calistirici,
+		DokployAdresi: adres, Dokploy: gizli.dokployAnahtari,
+		Okuyucu: &dokploy.Istemci{Taban: adres, Anahtar: gizli.dokployAnahtari},
+		Haric:   haric, Cikti: cikti, Rapor: a.olcumRaporu,
+		Gunluk: func(f string, x ...any) { _ = tam.Yaz(f, x...) },
+	}
+	_, err := o.Kos(ctx)
+	return err
 }
