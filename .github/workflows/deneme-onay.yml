@@ -3,7 +3,7 @@ name: Deneme — onay ve tren itişi
 # ADR 0105 bilet 02/03 kabul denemesi. Elle başlatılır ve production ortamının onayını bekler (onay yalnız GitHub
 # arayüzünde verilir; API ile onay yasak). Onaydan sonra:
 #   1. Bu koşunun onay kaydını API'den okur (yayın ajanının onay denetiminin provası): onaylayan ve ortam.
-#   2. app_denemesi açıksa skylab-release kurulumunun depolarını basar (KURULUM DEPOLARI) ve App'in kurulum token'ıyla (yalnız bu depo, yalnız contents: write) bir
+#   2. app_denemesi açıksa skylab-release kurulumunun depolarını basar (KURULUM DEPOLARI) ve App'in kurulum token'ıyla (yalnız bu depo; contents ve workflows yazma) bir
 #      deneme dalı açar ve bunun push iş akışını (deneme-itis.yml) tetiklediğini görür. GITHUB_TOKEN'ın itişi iş akışı
 #      tetiklemez, App'inki tetikler; tren production push'larını buna dayandırır. Deneme dalı hemen silinir.
 on:
@@ -38,8 +38,10 @@ jobs:
           set -euo pipefail
           o=$(gh api "repos/$R/actions/runs/$KOSU/approvals" \
             --jq '[.[] | select(.state == "approved") | {kim: .user.login, ortamlar: [.environments[].name]}]')
-          n=$(printf '%s' "$o" | jq '[.[] | select(.ortamlar | index("production"))] | length')
-          if [ "$n" -lt 1 ]; then echo "ONAY: KALDI (production onay kaydı yok)"; exit 1; fi
+          # Yayın ajanının onay denetimi gibi: production onayı ve onaylayan izin listesinde (ekip.liste değil; ajan
+          # sürümüne gömülü liste, bugün yalnız yustyy).
+          n=$(printf '%s' "$o" | jq '[.[] | select((.ortamlar | index("production")) and .kim == "yustyy")] | length')
+          if [ "$n" -lt 1 ]; then echo "ONAY: KALDI (izinli onaylayandan production onayı yok)"; exit 1; fi
           { echo "### Onay"; printf '%s' "$o" | jq -r '.[] | "- \(.kim): \(.ortamlar | join(", "))"'; } >> "$GITHUB_STEP_SUMMARY"
           printf '%s' "$o" | jq -r '.[] | "onaylayan: \(.kim) (\(.ortamlar | join(", ")))"'
           echo "ONAY: GEÇTİ"
@@ -76,6 +78,7 @@ jobs:
           owner: skylab-kulubu
           repositories: skylab-infra
           permission-contents: write
+          permission-workflows: write
 
       - name: Deneme dalı itişi push iş akışını tetikliyor
         if: inputs.app_denemesi
@@ -88,8 +91,8 @@ jobs:
           set -euo pipefail
           dal="deneme/tren-itis-$KOSU"
           sha=$(gh api "repos/$R/git/ref/heads/main" --jq .object.sha)
-          GH_TOKEN=$TREN_TOKEN gh api -X POST "repos/$R/git/refs" -f ref="refs/heads/$dal" -f sha="$sha" --jq .ref
           trap 'GH_TOKEN=$TREN_TOKEN gh api -X DELETE "repos/$R/git/refs/heads/$dal" >/dev/null 2>&1 || true' EXIT
+          GH_TOKEN=$TREN_TOKEN gh api -X POST "repos/$R/git/refs" -f ref="refs/heads/$dal" -f sha="$sha" --jq .ref
           for _ in $(seq 1 36); do
             k=$(gh api "repos/$R/actions/workflows/deneme-itis.yml/runs?branch=$dal&event=push" \
               --jq '.workflow_runs[0] // empty | "\(.id) \(.actor.login)"')

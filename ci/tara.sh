@@ -43,6 +43,7 @@ ip_tara() {
         s = $0
         while (match(s, /[0-9.]+/)) {
           t = substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH)
+          sub(/^[.]+/, "", t); sub(/[.]+$/, "", t)
           n = split(t, p, ".")
           if (n != 4) continue
           ok = 1
