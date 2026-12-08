@@ -1,0 +1,208 @@
+// Package politika, yayın ajanının kendi koduna gömülü kurallarıdır: kimin onay verebileceği, hangi GitHub
+// kayıtlarının ajanın işi sayılacağı (ortam, görev adı, iş akışı, tetikleyici, kaydı açan kimlik) ve hangi ürünlerin
+// otomatik hatta olduğu. Bunlar depodaki bir dosyadan okunmaz: depoda bir dosyayı değiştiren biri onaylayıcıyı ya da
+// iş akışını değiştiremez; değişiklik ancak incelenmiş, kanıtla derlenmiş yeni bir ajan sürümüyle gelir
+// ([ADR 0105](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0105-production-changes-go-through-an-approved-github-pipeline-and-a-pull-agent-applies-them-on-the-server.md)).
+package politika
+
+import (
+	"slices"
+	"time"
+)
+
+// Platform deposu: kayıtların, koşuların ve yapıtların tek kaynağı.
+const (
+	Sahip   = "skylab-kulubu"
+	Depo    = "skylab-infra"
+	TamDepo = Sahip + "/" + Depo
+	AnaDal  = "main"
+)
+
+// Kisi bir GitHub hesabıdır. Ad değiştirilebilir ve boşalan adı başkası alabilir; bu yüzden değişmeyen kimlik
+// numarası da tutulur ve ikisi birlikte karşılaştırılır.
+type Kisi struct {
+	Login string
+	ID    int64
+}
+
+// onaylayicilar production ortamlarının onayını verebilecek kişilerdir. Bugün yalnız Yusuf; tek onaylayıcı bilinçli
+// bir sapmadır (ekipte ikinci bir platform sorumlusu yok).
+var onaylayicilar = []Kisi{{Login: "yustyy", ID: 72147465}}
+
+// guvenilirPlanYazarlari: ayar PR'larının planını sunucu yalnız bu kişilerin aynı depodaki dallarından hesaplar
+// (ayar planı adımı, bilet 10). Depodaki ekip.liste yalnız toplu yayının kapsam denetimi içindir.
+var guvenilirPlanYazarlari = []Kisi{{Login: "yustyy", ID: 72147465}}
+
+// OnaylayiciMi kişinin (ad ve kimlik numarasıyla) onaylayıcı listesinde olup olmadığını söyler.
+func OnaylayiciMi(login string, id int64) bool {
+	return slices.Contains(onaylayicilar, Kisi{Login: login, ID: id})
+}
+
+// GuvenilirPlanYazariMi kişinin güvenilir plan yazarları listesinde olup olmadığını söyler.
+func GuvenilirPlanYazariMi(login string, id int64) bool {
+	return slices.Contains(guvenilirPlanYazarlari, Kisi{Login: login, ID: id})
+}
+
+// Tur bir Deployment kaydının türüdür.
+type Tur string
+
+const (
+	// Toplu: ürün yayını; bir ya da birkaç ürün tek onayla production'a çıkar.
+	Toplu Tur = "toplu"
+	// Plan: platform ayarlarındaki bir değişiklik main'e girince ajanın planı (ne değişecek) hesaplaması; onay
+	// gerekmez, çünkü hiçbir şey uygulanmaz. Yusuf bu planı görerek onay verir.
+	Plan Tur = "plan"
+	// Ayar: Yusuf production-config onayını verdikten sonra o planın uygulanması.
+	Ayar Tur = "ayar"
+	// Gorev: onaylı tek seferlik görev (bilet 25).
+	Gorev Tur = "gorev"
+)
+
+// Kural bir kayıt türünün nereden gelmesi gerektiğidir. Ajan bir kaydı işlemeden önce her alanı kaydın kendisinden ve
+// onu açan GitHub Actions koşusundan doğrular (kayit paketi).
+type Kural struct {
+	Tur Tur
+	// Ortamlar: kaydın GitHub ortamı (environment) bunlardan biri olmalı.
+	Ortamlar []string
+	// Gorev: Deployment'ın task alanı. GitHub'ın ortam işleri için kendiliğinden açtığı kayıtlar task "deploy" taşır;
+	// bizim kayıtlarımız başka bir görev adıyla ayrılır, öbürleri yok sayılır.
+	Gorev string
+	// IsAkisi: kaydı açan koşunun iş akışı dosyası.
+	IsAkisi string
+	// Olay: koşunun tetikleyicisi.
+	Olay string
+	// Olusturan: Deployment'ı açan kimlik (Bot).
+	Olusturan string
+	// Onay: koşu GitHub ortamının onayından geçmiş olmalı (onay geçmişinde bu ortam, "approved", onaylayan listede).
+	Onay bool
+	// Is: koşuda kaydı açan işin adı. Onaylı türlerde bu iş ortamın onayını bekleyen iştir: kayıt bu iş koşarken
+	// açılmış olmalı, plan dosyası da bu iş onay beklemeye başlamadan önce yüklenmiş olmalı (Yusuf onu görerek onaylar).
+	Is string
+	// Yapit: kaydın planı koşunun "plan-<deneme>" yapıtındaki plan.json'dur. Değilse planı ajan kendisi hesaplamıştır
+	// ve kendi günlüğündedir.
+	Yapit bool
+	// EnSon: kayıt, iş akışının main'deki en yeni koşusundan ve o koşunun son denemesinden olmalı. Ayar koşularında
+	// gerekir: eski bir ayar koşusu onaylanırsa ondan sonra main'e girmiş ayarların üstüne eski durumu yazardı
+	// (eskimiş planı reddetmek; Atlantis ve Terraform Cloud aynısını yapar).
+	EnSon bool
+}
+
+const (
+	olusturanToplu   = "skylab-release[bot]"
+	olusturanActions = "github-actions[bot]"
+)
+
+// GitHub ortamları. Onaysız plan kaydı ayrı bir ortamdadır ("plan"); production-config'in dağıtım geçmişi yalnız
+// uygulanan ayarları gösterir.
+const (
+	OrtamProduction         = "production"
+	OrtamProductionKeycloak = "production-keycloak"
+	OrtamProductionConfig   = "production-config"
+	OrtamPlan               = "plan"
+)
+
+var kurallar = []Kural{
+	{
+		Tur: Toplu, Ortamlar: []string{OrtamProduction, OrtamProductionKeycloak}, Gorev: "deploy:toplu",
+		IsAkisi: ".github/workflows/toplu-yayin.yml", Olay: "workflow_dispatch", Olusturan: olusturanToplu,
+		Onay: true, Is: "yayin", Yapit: true,
+	},
+	{
+		Tur: Plan, Ortamlar: []string{OrtamPlan}, Gorev: "plan",
+		IsAkisi: ".github/workflows/ayar-uygula.yml", Olay: "push", Olusturan: olusturanActions,
+		Onay: false, Is: "plan", Yapit: false, EnSon: true,
+	},
+	{
+		Tur: Ayar, Ortamlar: []string{OrtamProductionConfig}, Gorev: "deploy:ayar",
+		IsAkisi: ".github/workflows/ayar-uygula.yml", Olay: "push", Olusturan: olusturanActions,
+		Onay: true, Is: "uygula", Yapit: false, EnSon: true,
+	},
+	{
+		Tur: Gorev, Ortamlar: []string{OrtamProductionConfig}, Gorev: "deploy:gorev",
+		IsAkisi: ".github/workflows/gorev.yml", Olay: "workflow_dispatch", Olusturan: olusturanActions,
+		Onay: true, Is: "gorev", Yapit: true,
+	},
+}
+
+// KuralBul ortam ve görev adından kaydın kuralını bulur. Bulunamazsa kayıt ajanın değildir ve yok sayılır. Örnek:
+// GitHub, ortam onayı bekleyen her iş için kendisi de bir kayıt açar (task "deploy"); ajan onlara dokunmaz.
+func KuralBul(ortam, gorev string) (Kural, bool) {
+	for _, k := range kurallar {
+		if k.Gorev == gorev && slices.Contains(k.Ortamlar, ortam) {
+			return k, true
+		}
+	}
+	return Kural{}, false
+}
+
+// IzlenenOrtamlar ajanın yokladığı ortamlardır (sıralı, tekil).
+func IzlenenOrtamlar() []string {
+	var o []string
+	for _, k := range kurallar {
+		for _, e := range k.Ortamlar {
+			if !slices.Contains(o, e) {
+				o = append(o, e)
+			}
+		}
+	}
+	slices.Sort(o)
+	return o
+}
+
+// Sınırlar.
+const (
+	// EnUzunPlanOmru: onaylanan bir plan en çok bu kadar süre geçerlidir. Daha eski bir onay, o arada değişmiş bir
+	// dünyaya uygulanmasın diye kullanılmaz.
+	EnUzunPlanOmru = 24 * time.Hour
+	// IlkEbeveynSiniri: kaydın commit'i main'in doğrudan geçmişinde (her birleşmenin main tarafı) en çok bu kadar
+	// geride aranır.
+	IlkEbeveynSiniri = 1000
+	// EnBuyukPlan: plan.json'un ve yapıt arşivinin üst sınırı (bayt).
+	EnBuyukPlan = 1 << 20
+	// KayitPenceresi: bundan eski Deployment kayıtları yoklanmaz.
+	KayitPenceresi = 7 * 24 * time.Hour
+)
+
+// Urun otomatik hatta giren bir ürünün kimliğidir. Plan yalnız ürün adını ve imaj özetlerini taşır; Dokploy
+// uygulamasını, imajı ve sağlık adresini ajan buradan alır. Böylece bir plan katalog dışındaki bir uygulamaya ya da
+// imaja dokunamaz.
+type Urun struct {
+	Ad string
+	// Ortam: ürünün yayınlandığı GitHub ortamı.
+	Ortam string
+	// Imaj: GHCR imajı (etiketsiz).
+	Imaj string
+	// Uygulama: Dokploy appName (Swarm servis adı aynı).
+	Uygulama string
+	// Goc: ürünün veritabanı göçü var mı. Göçsüz üründe doğrulama düşerse ajan kendisi önceki imaja döner; göçlü üründe
+	// durur ve Yusuf'a geri alma yolunu yazar.
+	Goc bool
+	// Saglik: dışarıdan çağrılan sağlık adresi; yayından sonra üç kez art arda SaglikKod dönmeli.
+	Saglik    string
+	SaglikKod int
+}
+
+// katalog: ilk aşamada (pilot) yalnız skymail-frontend. Öbür ürünler hatta girerken eklenir (bilet 14, 15, 23).
+var katalog = []Urun{
+	{
+		Ad: "skymail-frontend", Ortam: OrtamProduction, Imaj: "ghcr.io/skylab-kulubu/skymail-frontend",
+		Uygulama: "sky-lab-production-skymail-frontend-iarzm2", Goc: false,
+		Saglik: "https://mail.yildizskylab.com/api/health", SaglikKod: 200,
+	},
+}
+
+// UrunBul katalogdan ürünü bulur.
+func UrunBul(ad string) (Urun, bool) {
+	for _, u := range katalog {
+		if u.Ad == ad {
+			return u, true
+		}
+	}
+	return Urun{}, false
+}
+
+// sonraDenetimleri, planın "yayından N saat sonra yeniden bak" diye isteyebileceği salt okur denetimlerdir.
+var sonraDenetimleri = []string{"dis-saglik", "kosan-ozet"}
+
+// SonraDenetimiMi ad'ın bilinen bir sonra denetimi olup olmadığını söyler.
+func SonraDenetimiMi(ad string) bool { return slices.Contains(sonraDenetimleri, ad) }
