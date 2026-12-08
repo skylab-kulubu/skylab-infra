@@ -149,7 +149,7 @@ func TestKurulumTokeni(t *testing.T) {
 		t.Fatalf("token üretimi dışında yazım: %v", gh.Yazimlar)
 	}
 	u.Unut()
-	if u.jeton != "" {
+	if u.jeton != nil {
 		t.Fatal("Unut token'ı bırakmadı")
 	}
 }
@@ -289,7 +289,14 @@ func TestUygulamaBasilincaTokenGorunmez(t *testing.T) {
 	if _, err := u.Jeton(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	for _, s := range []string{fmt.Sprintf("%v", u), fmt.Sprintf("%+v", u), fmt.Sprintf("%#v", u), fmt.Sprintf("%s", u), fmt.Sprintf("%v", u.jeton)} {
+	type kapsayan struct {
+		U *Uygulama
+		D Uygulama
+	}
+	k := &kapsayan{U: u}
+	k.D.Kimlik, k.D.jeton, k.D.bitis = u.Kimlik, u.jeton, u.bitis
+	for _, s := range []string{fmt.Sprintf("%v", u), fmt.Sprintf("%+v", u), fmt.Sprintf("%#v", u), fmt.Sprintf("%s", u),
+		fmt.Sprintf("%v", u.jeton), fmt.Sprintf("%+v", k), fmt.Sprintf("%#v", k)} {
 		if strings.Contains(s, "cokgizli") || strings.Contains(s, "PRIVATE") {
 			t.Fatalf("basılan metin token ya da anahtar taşıyor: %q", s)
 		}
