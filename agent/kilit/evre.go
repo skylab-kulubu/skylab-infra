@@ -72,11 +72,11 @@ func Evre(ctx context.Context, kilitYolu, sahipYolu string, k Kapilar, b Bekleme
 		default:
 			kr := k.Denetle(ctx)
 			if !kr.Bekle {
-				err := SahipYaz(sahipYolu, ad, b.simdi())
-				if err == nil {
-					err = is(ctx)
+				// Sahip satırı yalnız bilgidir (doğruluk flock'ta): yazılamazsa bildirilir, iş sürer.
+				if err := SahipYaz(sahipYolu, ad, b.simdi()); err != nil && b.Bildir != nil {
+					b.Bildir("sahip satırı yazılamadı")
 				}
-				return errors.Join(err, kl.Birak())
+				return errors.Join(is(ctx), kl.Birak())
 			}
 			_ = kl.Birak()
 			bildir("çakışan iş bekleniyor: " + strings.Join(kr.Nedenler, ", "))

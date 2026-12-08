@@ -207,3 +207,20 @@ func TestGolgedeAlinanKayitCanlidaYazmaz(t *testing.T) {
 		t.Fatalf("gölge kaydı canlıda yazdı: %v", s.cagri)
 	}
 }
+
+// "Kanıt tutmuyor" kalıcıdır: ajan yeniden sürse de adım ne kanıtla ne yeniden koşar (elle değişikliğin üstüne yazılmaz).
+func TestKanitTutmuyorKalicidir(t *testing.T) {
+	_, k := kayit(t)
+	s := &sahne{}
+	_ = (&Yurutucu{Kayit: k}).Yurut(context.Background(), s.adimlar())
+	s.yerinde = false
+	for i := 0; i < 2; i++ {
+		s.cagri = nil
+		if err := (&Yurutucu{Kayit: k}).Yurut(context.Background(), s.adimlar()); !errors.Is(err, ErrKanitTutmuyor) {
+			t.Fatalf("%d. sürme: %v", i+1, err)
+		}
+		if slices.Contains(s.cagri, "uygula") {
+			t.Fatalf("%d. sürmede yazan adım yeniden koştu: %v", i+1, s.cagri)
+		}
+	}
+}

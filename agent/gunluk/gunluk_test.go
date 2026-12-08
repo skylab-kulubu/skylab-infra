@@ -312,3 +312,28 @@ func TestSonraBirKezYazilirVeIsaretliKayitAtlanir(t *testing.T) {
 		t.Fatalf("elle kurtarılmış kaydın denetimi hazır: %v", h)
 	}
 }
+
+func TestBosSahipDosyasiVeKip(t *testing.T) {
+	g, _ := yeniGunluk(t)
+	_ = os.WriteFile(filepath.Join(g.Kok, "sahip", "toplu-42-1"), nil, 0o600)
+	_, err := g.Sahiplen(bilgi(12), nil)
+	if err == nil || errors.Is(err, ErrIslenmis) {
+		t.Fatalf("boş sahip dosyası: %v", err)
+	}
+	if b, _ := g.DagitimIslendi(12); b {
+		t.Fatal("boş sahip dosyasında kayıt reddedilmiş yazıldı")
+	}
+	b := bilgi(13)
+	b.Kosu, b.Kip = 99, "belki"
+	if _, err := g.Sahiplen(b, nil); err == nil {
+		t.Fatal("bilinmeyen kip kabul edildi")
+	}
+	// Taşınmadan kalmış geçici dizinler açılışta temizlenir.
+	_ = os.Mkdir(filepath.Join(g.Kok, ".yeni-eski"), 0o700)
+	if _, err := Ac(g.Kok); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(g.Kok, ".yeni-eski")); err == nil {
+		t.Fatal("geçici dizin kaldı")
+	}
+}

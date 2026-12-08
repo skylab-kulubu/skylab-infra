@@ -59,7 +59,7 @@ func (y *Yurutucu) Yurut(ctx context.Context, adimlar []Adim) error {
 	if err != nil {
 		return err
 	}
-	golge := y.Golge || b.Kip != "canli"
+	golge := y.Golge || b.Kip != gunluk.KipCanli
 	for _, a := range adimlar {
 		if sonuc, ok, err := y.Kayit.KurtarmaIsareti(); err != nil {
 			return err
@@ -84,6 +84,10 @@ func (y *Yurutucu) adim(ctx context.Context, a Adim, golge bool) error {
 		}
 		return nil
 	}
+	if a.Yazar && var_ && son.Sonuc == gunluk.SonucKanitTutmuyor {
+		// Kalıcı: insan günlüğü temizleyene dek bu adım ne kanıtla ne yeniden koşar.
+		return ErrKanitTutmuyor
+	}
 	switch {
 	case a.Yazar && var_:
 		// Yazan adım daha önce başlamışsa (geçmiş, yarıda kalmış, düşmüş ya da beklemiş) önce sonucun yerinde olup
@@ -98,7 +102,7 @@ func (y *Yurutucu) adim(ctx context.Context, a Adim, golge bool) error {
 		case ok:
 			return y.Kayit.AdimYaz(a.Ad, gunluk.SonucGecti, "sürüldü: sonuç yerinde")
 		case son.Sonuc == gunluk.SonucGecti:
-			_ = y.Kayit.AdimYaz(a.Ad, gunluk.SonucKaldi, "kanıt tutmuyor")
+			_ = y.Kayit.AdimYaz(a.Ad, gunluk.SonucKanitTutmuyor, "kanıt tutmuyor")
 			return ErrKanitTutmuyor
 		}
 		// Sonuç yerinde değil: adım yeniden koşar (adımlar yeniden koşmaya dayanıklı yazılır).

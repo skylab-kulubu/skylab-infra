@@ -50,13 +50,21 @@ const (
 	DurumElleKurtarildi = "elle-kurtarildi"
 )
 
-// Adım sonuçları.
+// Adım sonuçları. SonucKanitTutmuyor kalıcıdır: daha önce geçmiş bir yazma adımının sonucu sonradan değişmiş
+// (arada biri elle değiştirdi); ajan o adımı bir daha koşmaz, insan bakmalı.
 const (
-	SonucBasladi = "basladi"
-	SonucGecti   = "gecti"
-	SonucKaldi   = "kaldi"
-	SonucBekle   = "bekle"
-	SonucAtlandi = "atlandi"
+	SonucKanitTutmuyor = "kanit-tutmuyor"
+	SonucBasladi       = "basladi"
+	SonucGecti         = "gecti"
+	SonucKaldi         = "kaldi"
+	SonucBekle         = "bekle"
+	SonucAtlandi       = "atlandi"
+)
+
+// Kipler: kayıt hangi kipte alındı. Gölge kipte alınmış kaydın yazan adımları hiçbir zaman koşmaz.
+const (
+	KipGolge = "golge"
+	KipCanli = "canli"
 )
 
 // ErrIslenmis: kayıt ya da aynı onay (koşu + deneme) günlükte zaten var.
@@ -90,6 +98,12 @@ func Ac(kok string) (*Gunluk, error) {
 		}
 		if st, ok := fi.Sys().(*syscall.Stat_t); ok && int(st.Uid) != os.Geteuid() {
 			return nil, fmt.Errorf("günlük dizini %s ajanın kullanıcısına ait değil", d)
+		}
+	}
+	// Taşınmadan kalmış geçici kayıt dizinleri (ajan sahiplenirken öldü) açılışta silinir; ajan tek süreçtir.
+	if eski, err := filepath.Glob(filepath.Join(kok, ".yeni-*")); err == nil {
+		for _, e := range eski {
+			_ = os.RemoveAll(e)
 		}
 	}
 	return &Gunluk{Kok: kok}, nil
@@ -157,6 +171,9 @@ func var_(yol string) (bool, error) {
 // bile biri ErrIslenmis alır). Sahip dosyası kayıt kimliğini taşır: taşımadan önce ölen ajan yeniden başlayınca aynı
 // kaydı yeniden alabilir. Geçici bir hata (disk dolu, izin) kaydı reddedilmiş yazmaz; geçici dizin geri alınır.
 func (g *Gunluk) Sahiplen(b Bilgi, plan []byte) (*Kayit, error) {
+	if b.Kip != KipGolge && b.Kip != KipCanli {
+		return nil, errors.New("kayıt kipi bilinmiyor")
+	}
 	dir := g.kayitDizini(b.ID)
 	if b, err := var_(dir); err != nil || b {
 		if err != nil {
@@ -183,27 +200,33 @@ func (g *Gunluk) Sahiplen(b Bilgi, plan []byte) (*Kayit, error) {
 	}
 	sahip := filepath.Join(g.Kok, "sahip", sahipAdi(b.Tur, b.Kosu, b.Deneme))
 	kimlik := strconv.FormatInt(b.ID, 10)
-	f, err := os.OpenFile(sahip, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+	// Sahip dosyası içeriğiyle tek adımda oluşur: kimlik önce geçici dosyaya yazılıp fsync'lenir, sonra sert bağla
+	// (link, var olan adın üstüne yazmaz) sahip adına bağlanır. Arada ölen ajan boş bir sahip dosyası bırakmaz.
+	if err := atomikYaz(filepath.Join(gecici, "sahip"), []byte(kimlik+"\n")); err != nil {
+		return geriAl(err)
+	}
+	err = os.Link(filepath.Join(gecici, "sahip"), sahip)
 	switch {
 	case err == nil:
-		_, werr := f.WriteString(kimlik + "\n")
-		if err := errors.Join(werr, f.Sync(), f.Close()); err != nil {
-			_ = os.Remove(sahip)
-			return geriAl(err)
-		}
+		dizinSenkron(filepath.Dir(sahip))
 	case errors.Is(err, fs.ErrExist):
 		// Onay sahiplenilmiş: bu kaydın kendisi mi (taşımadan önce ölmüş ajan), başka kayıt mı?
 		onceki, rerr := os.ReadFile(sahip)
-		if rerr != nil || strings.TrimSpace(string(onceki)) != kimlik {
+		if rerr != nil {
+			return geriAl(rerr)
+		}
+		if strings.TrimSpace(string(onceki)) == "" {
+			return geriAl(errors.New("onayın sahip dosyası boş; insan bakmalı"))
+		}
+		if strings.TrimSpace(string(onceki)) != kimlik {
 			_ = os.RemoveAll(gecici)
-			if rerr == nil {
-				_ = g.Reddet(b, "islenmis")
-			}
+			_ = g.Reddet(b, "islenmis")
 			return nil, ErrIslenmis
 		}
 	default:
 		return geriAl(err)
 	}
+	_ = os.Remove(filepath.Join(gecici, "sahip"))
 	if err := os.Rename(gecici, dir); err != nil {
 		_ = os.RemoveAll(gecici)
 		if b, _ := var_(dir); b {

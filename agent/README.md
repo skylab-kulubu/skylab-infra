@@ -119,8 +119,8 @@ Ajan ve sihirbazlar sunucuya aynı anda yazmasın diye ikisi de aynı kilidi al�
 Birimler okunamazsa da beklenir. Ajanın kendi birimleri (`skylab-deployer` önekli) bekletmez; ajanın yazan işleri
 `skylab-deployer-<iş>.service` birimlerinde, yalnız kilit tutulurken koşar (canlı kip). Rotator kilidinin ve ortak
 kilidin durumu kilidi almadan, çekirdeğin kilit tablosundan (`/proc/locks`) okunur: bir anlığına almak bile o anda
-başlayan bir sihirbazı ya da rotasyonu durdurabilirdi. Gölge kipte ajan ortak kilidi hiç almaz, yalnız durumunu okur;
-sihirbazın yayını sırasında yanında koşabilsin. Veritabanına dokunan okumalar (göçlü ürünlerin hazırlığındaki döküm,
+başlayan bir sihirbazı ya da rotasyonu durdurabilirdi. Gölge kipte ajanın ana döngüsü ortak kilidi hiç almaz, yalnız
+durumunu okur; sihirbazın yayını sırasında yanında koşabilsin. Veritabanına dokunan okumalar (göçlü ürünlerin hazırlığındaki döküm,
 bilet 15) bir göçü bekletebileceği için gölge kipte de yazan adım sayılmalı.
 
 ## Günlük ve kaldığı yerden sürme
@@ -159,7 +159,8 @@ Depo herkese açık. GitHub'a (dağıtım durumu, check run) yalnız `adım ür�
 girmez. Yazılırken her satır ayrıca süzülür (son süzgeç): adım ve ürün adlarında yalnız küçük harf, rakam ve `-`;
 iletide Latin harfleri (Türkçe dahil), 0–9 rakamları ve `.,:;()[]/_+-—→#'` işaretleri, en çok 200 karakter; IPv4 ve
 IPv6 adresi, IP taşıyan makine adı, adres (`://`), e-posta (`@`), ayar değeri (`=`), bilinen token önekleri ve 24
-karakterden uzun tek parça (40 ya da 64 karakterlik commit ve özet hariç) yok. Uymayan ileti
+karakterden uzun tek parça yok (commit ve özet yalnız 12 karakterlik kısaltmayla yazılır: tam bir onaltılık dize
+rastgele üretilmiş bir sırla aynı görünür). Uymayan ileti
 `[ayrıntı sunucu günlüğünde]` olur. Ayrıntı sunucuda `/var/log/skylab-deployer/` altındaki 0600 tam günlükte kalır.
 Hata postası yalnız Yusuf'a, bugünkü uyarı yolundan (`openbao-rotate --send-alert`) gider; gölge kipte posta yoktur.
 

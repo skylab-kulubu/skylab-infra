@@ -123,9 +123,15 @@ func TestGercekBoyTokenVeGizliBicimler(t *testing.T) {
 			t.Errorf("geçti: %q", k)
 		}
 	}
+	// Tam commit ve özet de geçmez: rastgele onaltılık bir sırla aynı biçimdedir; public metinde kısaltma kullanılır.
+	for _, k := range []string{"commit " + strings.Repeat("a1", 20), "özet " + strings.Repeat("c", 64), "anahtar " + strings.Repeat("0f", 32)} {
+		if Temiz(k) == nil {
+			t.Errorf("uzun onaltılık geçti: %q", k)
+		}
+	}
 	for _, iyi := range []string{
-		"commit " + strings.Repeat("a1", 20),
-		"özet " + strings.Repeat("c", 64),
+		"commit " + KisaOzet(strings.Repeat("a1", 20)),
+		"özet " + KisaOzet("sha256:"+strings.Repeat("c", 64)),
 		"İş akışı ağır, çağrı şimdi ölçülüyor; ÖÇŞĞÜ",
 	} {
 		if err := Temiz(iyi); err != nil {

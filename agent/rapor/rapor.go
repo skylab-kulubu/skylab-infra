@@ -90,7 +90,6 @@ var (
 	reIPv4     = regexp.MustCompile(`(^|[^0-9.])[0-9]{1,3}(\.[0-9]{1,3}){3}([^0-9]|$)`)
 	reIPAdlari = regexp.MustCompile(`[0-9]{1,3}[-_][0-9]{1,3}[-_][0-9]{1,3}[-_][0-9]{1,3}`)
 	reParca    = regexp.MustCompile(`[A-Za-z0-9_+/.=-]+`)
-	reOnaltili = regexp.MustCompile(`^[0-9a-f]{40}$|^[0-9a-f]{64}$`)
 	// Bilinen token ve anahtar önekleri (GitHub, OpenBao/Vault, JWT, AWS, Slack); büyük/küçük harf ayrılmaz.
 	reTokenOneki = regexp.MustCompile(`(?i)(^|[^a-z0-9])(gh[pousr]_|github_pat_|hv[sbr]\.|eyj|akia|xox[a-z]-)`)
 )
@@ -99,15 +98,16 @@ var (
 // ters bölü, köşeli olmayan ayraçlar ve "<>" yoktur: e-posta, ayar değeri, adres sorgusu ve kod parçası taşınmasın.
 const izinliIsaret = " .,:;()[]/_+-—→#'"
 
-// enUzunParca: harf, rakam ve "_+/.-" işaretlerinden oluşan tek parçanın en uzun boyu. Tek istisna 40 ya da 64
-// karakterlik küçük harf onaltılık (commit ya da özet); token ve imzalar genellikle 30–40 karakterdir.
+// enUzunParca: harf, rakam ve "_+/.-" işaretlerinden oluşan tek parçanın en uzun boyu. İstisna yok: token ve imzalar
+// genellikle 30–64 karakterdir ve rastgele üretilmiş onaltılık sırlar commit ya da özetle aynı biçimdedir; public
+// metinde commit ve özet yalnız KisaOzet (12 karakter) ile yazılır.
 const enUzunParca = 24
 
 // Temiz iletinin public bir özete yazılabileceğini denetler. Bu son süzgeçtir; iletiler zaten koddaki sabit
 // metinlerden, sayılardan ve kısaltılmış özetlerden kurulur. Kurallar: en çok 200 karakter; harfler yalnız Latin
 // alfabesinden (Türkçe harfler dahil; tam genişlikte biçimler değil), rakamlar yalnız 0–9, işaretler yalnız
 // izinliIsaret; IPv4 (makine adı içindeki 10-0-0-5 biçimi dahil), IPv6 (iki ya da daha çok ":" taşıyan sözcük), adres
-// ("://"), bilinen token önekleri ve 24 karakterden uzun tek parça (40/64 karakterlik onaltılık hariç) yok.
+// ("://"), bilinen token önekleri ve 24 karakterden uzun tek parça yok.
 func Temiz(ileti string) error {
 	if !utf8.ValidString(ileti) || utf8.RuneCountInString(ileti) > enUzunSatir {
 		return fmt.Errorf("ileti geçersiz ya da uzun")
@@ -136,7 +136,7 @@ func Temiz(ileti string) error {
 		return fmt.Errorf("token öneki")
 	}
 	for _, p := range reParca.FindAllString(ileti, -1) {
-		if len(p) > enUzunParca && !reOnaltili.MatchString(p) {
+		if len(p) > enUzunParca {
 			return fmt.Errorf("uzun tek parça")
 		}
 	}

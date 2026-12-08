@@ -120,3 +120,14 @@ func TestEvreSihirbazBirimiBitinceYazar(t *testing.T) {
 type birimFn func() []Birim
 
 func (f birimFn) Etkin(context.Context) ([]Birim, error) { return f(), nil }
+
+func TestEvreSahipSatiriYazilamazsaIsSurer(t *testing.T) {
+	kl, _, k, saat, bildirim := evreKur(t)
+	b := VarsayilanBekleme()
+	b.Saat, b.Uyu, b.Bildir = saat.simdi, saat.uyu, func(n string) { *bildirim = append(*bildirim, n) }
+	yazdi := false
+	err := Evre(context.Background(), kl, filepath.Join(t.TempDir(), "yok", "sahip"), k, b, "x", func(context.Context) error { yazdi = true; return nil })
+	if err != nil || !yazdi || !slices.Equal(*bildirim, []string{"sahip satırı yazılamadı"}) {
+		t.Fatalf("%v %v %v", err, yazdi, *bildirim)
+	}
+}
