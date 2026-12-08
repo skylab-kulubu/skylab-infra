@@ -38,9 +38,11 @@ jobs:
           curl -fsSL -o "$d/g.tar.gz" "https://github.com/gitleaks/gitleaks/releases/download/v$SURUM/gitleaks_${SURUM}_linux_x64.tar.gz"
           printf '%s  %s\n' "$OZET" "$d/g.tar.gz" | sha256sum --check --strict
           tar -xzf "$d/g.tar.gz" -C "$d" gitleaks
-          "$d/gitleaks" git --no-banner --redact --exit-code 1 .
+          # Yalnız bu koşunun HEAD'inden ulaşılan geçmiş (varsayılan --all öbür dalları, ör. açık deneme dallarını da tarar).
+          "$d/gitleaks" git --no-banner --redact --exit-code 1 --log-opts=HEAD .
 
       - name: IP ve e-posta
+        if: ${{ !cancelled() }}
         run: ci/tara.sh ip eposta
 
   yapi:
@@ -57,12 +59,14 @@ jobs:
         run: ci/tara.sh is-akisi forms
 
       - name: shellcheck
+        if: ${{ !cancelled() }}
         run: |
           set -euo pipefail
           shellcheck --version | head -2
           git ls-files -z -- 'ci/*.sh' | xargs -0 -r shellcheck
 
       - name: actionlint 1.7.12
+        if: ${{ !cancelled() }}
         env:
           SURUM: 1.7.12
           OZET: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
