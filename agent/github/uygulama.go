@@ -111,8 +111,10 @@ type Uygulama struct {
 	Izinler Izinler
 	Saat    func() time.Time
 
-	mu    sync.Mutex
-	jeton gizli
+	mu sync.Mutex
+	// jeton bir işaretçinin arkasındadır: Uygulama başka bir yapıya değer olarak konup o yapı %+v ile basılsa bile
+	// fmt iç içe işaretçinin yalnız adresini yazar.
+	jeton *gizli
 	bitis time.Time
 }
 
@@ -144,21 +146,22 @@ func (u *Uygulama) simdi() time.Time {
 func (u *Uygulama) Jeton(ctx context.Context) (string, error) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	if u.jeton != "" && u.simdi().Add(yenilemePayi).Before(u.bitis) {
-		return string(u.jeton), nil
+	if u.jeton != nil && u.simdi().Add(yenilemePayi).Before(u.bitis) {
+		return string(*u.jeton), nil
 	}
 	j, b, err := u.uret(ctx)
 	if err != nil {
 		return "", err
 	}
-	u.jeton, u.bitis = gizli(j), b
+	g := gizli(j)
+	u.jeton, u.bitis = &g, b
 	return j, nil
 }
 
 // Unut bellekteki token'ı bırakır (ajan dururken). GitHub'da iptal etmez: token bir saatte kendiliğinden biter.
 func (u *Uygulama) Unut() {
 	u.mu.Lock()
-	u.jeton, u.bitis = "", time.Time{}
+	u.jeton, u.bitis = nil, time.Time{}
 	u.mu.Unlock()
 }
 

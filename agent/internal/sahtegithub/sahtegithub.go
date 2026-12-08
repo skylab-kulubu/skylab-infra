@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -37,8 +38,9 @@ type Sunucu struct {
 	// TokenYaniti: POST /app/installations/{id}/access_tokens yanıtı; nil ise 404.
 	TokenYaniti func(govde map[string]any) (int, any)
 
-	// Yazimlar: GET dışı istekler ("POST /yol"), kurulum token'ı üretimi hariç.
-	Yazimlar []string
+	// Yazimlar: GET dışı istekler ("POST /yol"), kurulum token'ı üretimi hariç; YazimGovdeleri gövdeleri.
+	Yazimlar       []string
+	YazimGovdeleri []string
 	// TokenIstekleri: kurulum token'ı üretim isteklerinin gövdeleri.
 	TokenIstekleri []map[string]any
 	// IndirmeKimlikli: imzalı adrese Authorization başlığıyla gelinen istek sayısı (0 olmalı).
@@ -96,7 +98,9 @@ func (s *Sunucu) isle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method != http.MethodGet {
+		g, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 		s.Yazimlar = append(s.Yazimlar, r.Method+" "+yol)
+		s.YazimGovdeleri = append(s.YazimGovdeleri, string(g))
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write([]byte("{}"))
 		return
