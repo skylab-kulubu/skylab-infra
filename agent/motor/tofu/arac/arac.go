@@ -130,7 +130,8 @@ func CLIAyari(ayna string, adresler []string) string {
 // tofuKur OpenTofu zip dosyasını indirir, özetini doğrular ve ikiliyi çıkarır. İkilinin kendi özeti yanına yazılır ve
 // her kullanımda karşılaştırılır (diskte bozulma ya da değişiklik).
 func (k *Kurucu) tofuKur(ctx context.Context, p sabitler.Platform, ozet string) (string, error) {
-	dz := filepath.Join(k.Dizin, "tofu-"+sabitler.TofuSurumu+"-"+string(p))
+	// Dizin adı sabit zip özetini taşır: aynı sürüm için özet değişirse eski ikili kullanılmaz.
+	dz := filepath.Join(k.Dizin, "tofu-"+sabitler.TofuSurumu+"-"+string(p)+"-"+ozet[:12])
 	ikili := filepath.Join(dz, "tofu")
 	isaret := filepath.Join(dz, "tofu.sha256")
 	if b, err := os.ReadFile(isaret); err == nil {

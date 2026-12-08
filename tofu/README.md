@@ -1,9 +1,10 @@
 # OpenTofu ile platform ayarları
 
-Bu dizin platformun Dokploy (ve ileride Cloudflare) ayarlarının istenen durumudur. Bir değişiklik PR ile gelir, main'e
-birleşince sunucudaki yayın ajanı planı (ne değişecek) hesaplar; onaylayıcı GitHub'da `production-config` onayını
-verince ajan planı yeniden hesaplar ve onaylananla değerleri dahil aynıysa uygular. Uygulamadan sonra plan boş olmalı.
-Akış: `.github/workflows/ayar-uygula.yml`; ajan tarafı: `agent/motor/tofu`.
+Bu dizin platformun Dokploy (ve ileride Cloudflare) ayarlarının istenen durumudur. Hedeflenen akış: bir değişiklik PR
+ile gelir, main'e birleşince sunucudaki yayın ajanı planı (ne değişecek) hesaplar; onaylayıcı GitHub'da
+`production-config` onayını verince ajan planı yeniden hesaplar ve onaylananla değerleri dahil aynıysa uygular.
+Uygulamadan sonra plan boş olmalı. Ajan tarafı (motor ve ayar iş akışı) ayrı bir değişiklikle gelir; bugün bu dizin
+yalnız CI'da denetlenir.
 
 Bugün `tofu/dokploy` boştur: hiçbir Dokploy kaynağı yönetilmiyor. Topluluk sağlayıcısının bizim alanlarımızı karşılayıp
 karşılamadığı ayrıca değerlendiriliyor.
@@ -22,9 +23,9 @@ Paylaşılan modüller yalnız `tofu/moduller/<ad>` altında olur ve yerel yolda
 
 ## State ve şifreleme
 
-- State sunucuda, yalnız ajanın okuyabildiği dizindedir. Her başarılı uygulamadan sonra şifreli kopyası gece
-  yedeğinin nesne deposuna ayrı bir önek altında konur; kopya kova kilidi süresince silinemez. State değişmese de haftada
-  bir yeni kopya konur.
+- State sunucuda, yalnız ajanın okuyabildiği dizinde tutulacak. Her başarılı uygulamadan sonra şifreli kopyası gece
+  yedeğinin nesne deposuna ayrı bir önek altında konacak; kopya kova kilidi süresince silinemez. State değişmese de
+  haftada bir yeni kopya konacak.
 - State ve plan dosyası OpenTofu'nun istemci tarafı şifrelemesiyle yazılır (AES-GCM). Ana anahtar OpenBao transit
   motorunda durur ve dışarı çıkmaz; her yazımda yeni bir veri anahtarı üretilir. Her kökün kendi anahtarı vardır.
 - Şifreleme ayarını ajan verir. Kökteki `encryption` bloğu yalnız "zorunlu" der: ayar gelmezse OpenTofu state ve planı
@@ -34,15 +35,19 @@ Paylaşılan modüller yalnız `tofu/moduller/<ad>` altında olur ve yerel yolda
 
 `agent/motor/tofu/denetim` hem PR'da hem sunucuda, ajan bir commit'i OpenTofu'ya vermeden önce koşar:
 
-- Yalnız `.tf`, `.md` ve `.terraform.lock.hcl` dosyaları. `.tofu`, `.tf.json`, override dosyaları, `.tfvars`, state ve
-  sembolik bağlantı yok.
+- Yalnız `.tf`, `.md` ve `.terraform.lock.hcl` dosyaları. `.tofu`, `.tf.json`, override dosyaları, `.tfvars`, state,
+  sembolik bağlantı ve OpenTofu'nun yok saydığı adlar (`.` ile başlayan, `~` ile biten, `#…#`) yok; aynı değişken iki
+  kez bildirilemez.
 - `backend "local" {}` boş (yolu ajan verir); `encryption` yalnız `state { enforced = true }` ve
   `plan { enforced = true }`; `cloud` ve başka backend yok.
 - Sağlayıcılar yalnız izinli listeden, tam sürümle (`= x.y.z`); kilit dosyası sabit özetlerle aynı.
-- Sağlayıcı ayarı yalnız `sensitive = true` ve `ephemeral = true` değişkenlerden gelir (adres ve anahtarı ajan verir;
-  plan ve state dosyasına girmez).
+- Sağlayıcı ayarında yalnız ajanın tanıdığı öznitelikler olur ve her biri tam olarak ajanın verdiği değişkendir
+  (`host = var.dokploy_adresi`; ifade, işlev ya da sabit değer yok). Bu değişkenler `sensitive = true` ve
+  `ephemeral = true`: plan ve state dosyasına girmez.
+- Kaynak ve veri kaynağı türleri kök başına ajanın listesinden; Dokploy kökünde bugün hiçbir tür izinli değil.
 - Yasak: provisioner ve connection, `external`, `http`, `local`, `null` gibi sağlayıcılar, `terraform_remote_state`,
-  `templatefile` ve `templatestring`, `pathexpand`, sağlayıcı tanımlı işlevler; dosya okuyan işlevlerde mutlak yol ve `..`;
+  `templatefile`, `templatestring`, `fileset` ve `pathexpand`, sağlayıcı tanımlı işlevler; dosya okuyan işlevlerde mutlak
+  yol, `..` ve değişkenli yol;
   uzak modül kaynağı.
 - Public depoya yazılmayan değerler (köken adresi, IP aralığı, kişi e-postası gibi) `sensitive` değişkendir; değeri
   sunucudaki yerel değişken dosyasında durur.
