@@ -1,7 +1,7 @@
-// Package etiket yayın treninin PR etiket kapılarını denetler (ADR 0105 TR-2/TR-3; spec G5, G6, G7, G23, W10).
+// Package etiket toplu yayının (release train) PR etiket kapılarını denetler (ADR 0105 TR-2/TR-3; spec G5, G6, G7, G23, W10).
 //
 // Denetim saf işlevdir: PR'ın bilgisi (yazar, birleştiren, etiketler, etiket olayları, göç commit'i) girer,
-// karar çıkar. GitHub'dan okuma ayrı ince katmandadır (tren/ghpr).
+// karar çıkar. GitHub'dan okuma ayrı ince katmandadır (toplu/ghpr).
 //
 // Kurallar:
 //   - PR main'e birleşmiş olmalı (taban dalı main).
@@ -15,7 +15,7 @@
 //   - goc-incelendi (G6): PR göç dosyası taşıyorsa etiketi ekip listesindeki biri, göç dosyalarına dokunan son
 //     commit'ten SONRA koymuş olmalı. Commit zamanı commit'in içindeki committer tarihidir: commit'i yapan
 //     belirler, push zamanı değildir. Geriye tarihlenmiş bir göç commit'i etiketten sonra itilirse bu kapı onu
-//     ayırt edemez; göç içeriğine bağlı güvence trenin onay ekranındaki göç listesidir (yol + sha256, bilet 05/08).
+//     ayırt edemez; göç içeriğine bağlı güvence toplu yayının onay ekranındaki göç listesidir (yol + sha256, bilet 05/08).
 //
 // Etiket adları büyük/küçük harf duyarsız karşılaştırılır (GitHub'da da öyle). Etiketin kimin koyduğu olay kaydından okunur: her etiketin geçerli olayı, ardından kaldırılmamış son labeled
 // olayıdır. Olay kaydının sonucu PR'ın bugünkü etiketleriyle tutmazsa (ör. etiket depodan silinip yeniden
@@ -82,7 +82,7 @@ type Kurallar struct {
 	Otomasyon []string // yayina-hazir koyamayan hesaplar
 }
 
-// AnaDal: trenin yayınladığı dal.
+// AnaDal: toplu yayının yayınladığı dal.
 const AnaDal = "main"
 
 // Koyan: bir etiketin geçerli olayı.

@@ -8,7 +8,7 @@
 //
 // Dilbilgisi e-skylab'ın ortak iş akışı pr-yayin-satirlari.yml ile birebir aynıdır; testdata/ortak altındaki
 // fikstürler oradan alınmıştır ve iki uygulama aynı sonuç satırlarını üretir. Baştaki ve sondaki boşluklar
-// atılır; satır tam olarak öneklerden biriyle başlamıyorsa serbesttir. Tren okumayacağı için şunlar hatadır:
+// atılır; satır tam olarak öneklerden biriyle başlamıyorsa serbesttir. Toplu yayın okumayacağı için şunlar hatadır:
 // önekin yanlış yazılmış hali (Türkçe harfler ve ASCII büyük harf katlanınca önek, ardından iki nokta) ve liste
 // imi (- * + >) ya da kalın yazı (**) kaldırılınca geçerli olan satır. Kod bloğu (``` ya da ~~~) ve HTML yorumu
 // içindeki satırlar sayılmaz. Aynı sonuç satırı iki kez yazılırsa ikincisi hatadır. Depo sahip önekiyle
@@ -39,7 +39,7 @@ const (
 	KodTekrar          = "tekrar"
 )
 
-// Bagimlilik: bu PR'ın yayına girmeden önce yayında (aynı trende önce ya da canlıda) olması gereken PR.
+// Bagimlilik: bu PR'ın yayına girmeden önce yayında (aynı toplu yayında önce ya da canlıda) olması gereken PR.
 type Bagimlilik struct {
 	Depo  string
 	No    int
@@ -231,7 +231,7 @@ func Ayristir(govde string) Sonuc {
 			}
 			continue
 		}
-		// Liste imi ya da kalın yazıyla yazılmış, yoksa geçerli satır: tren okumaz, hata.
+		// Liste imi ya da kalın yazıyla yazılmış, yoksa geçerli satır: toplu yayın okumaz, hata.
 		d := t
 		for _, im := range []string{"- ", "* ", "+ ", "> "} {
 			if strings.HasPrefix(d, im) {

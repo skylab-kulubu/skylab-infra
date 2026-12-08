@@ -2,7 +2,7 @@
 
 SKY LAB'in yayın hattı ve platform ayarları ([ADR 0105](https://github.com/skylab-kulubu/e-skylab/tree/main/docs/adr)).
 
-- **Yayın treni:** ürünleri production'a çıkaran iş akışı. Onay ortamları `production`, `production-keycloak` ve `production-config`; onay yalnız GitHub arayüzünde verilir.
+- **Toplu yayın (release train):** ürünleri production'a çıkaran iş akışı. Onay ortamları `production`, `production-keycloak` ve `production-config`; onay yalnız GitHub arayüzünde verilir.
 - **Yayın ajanı (`skylab-deployer`):** sunucuda çalışır, onaylı kayıtları ve istenen durumu bu depodan çeker.
 - **İstenen durum:** Dokploy ve Cloudflare (OpenTofu), sunucu dosyaları (Ansible), RabbitMQ tanımları.
 
@@ -10,9 +10,9 @@ SKY LAB'in yayın hattı ve platform ayarları ([ADR 0105](https://github.com/sk
 
 Go modülü `github.com/skylab-kulubu/skylab-infra` (sürüm `go.mod`'da; `Go` iş akışı gofmt, vet ve test koşar).
 
-- `tren/prsatir`: PR gövdesindeki yayın satırları (`Bağımlılık:`, `Keycloak rolü:`, `Ayar:`). Dilbilgisi e-skylab'ın `pr-yayin-satirlari.yml` denetimiyle aynı; ortak fikstürler `testdata/ortak`.
-- `tren/etiket`: PR etiket kapıları (`yayina-hazir`, `yayin-engeli`, `goc-incelendi`) ve etiketi kimin koyduğu. Saf işlev: girdi PR bilgisi, çıktı karar.
-- `tren/ghpr`: bu iki pakete girdi toplayan, yalnız okuyan GitHub istemcisi.
+- `toplu/prsatir`: PR gövdesindeki yayın satırları (`Bağımlılık:`, `Keycloak rolü:`, `Ayar:`). Dilbilgisi e-skylab'ın `pr-yayin-satirlari.yml` denetimiyle aynı; ortak fikstürler `testdata/ortak`.
+- `toplu/etiket`: PR etiket kapıları (`yayina-hazir`, `yayin-engeli`, `goc-incelendi`) ve etiketi kimin koyduğu. Saf işlev: girdi PR bilgisi, çıktı karar.
+- `toplu/ghpr`: bu iki pakete girdi toplayan, yalnız okuyan GitHub istemcisi.
 
 ## Kurallar
 

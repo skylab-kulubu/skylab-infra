@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/skylab-kulubu/skylab-infra/tren/etiket"
+	"github.com/skylab-kulubu/skylab-infra/toplu/etiket"
 )
 
 // sahteGitHub yalnız Oku'nun çağırdığı uçları sunar; istenen yolları kaydeder.
