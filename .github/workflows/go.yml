@@ -1,0 +1,43 @@
+name: Go
+
+# Yayın treninin Go paketleri (tren/): gofmt, go vet, go test. Go sürümü go.mod'dan (tam sürüm, sabit).
+# Yol süzgeci yok: zorunlu denetim olabilsin diye her PR'da ve main'de koşar (bir dakikadan kısa).
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: go-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  go:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: gofmt
+        run: |
+          set -euo pipefail
+          f=$(gofmt -l .)
+          [[ -z $f ]] || { printf 'gofmt uygulanmamış:\n%s\n' "$f" >&2; exit 1; }
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go test
+        run: go test -race -count=1 ./...
