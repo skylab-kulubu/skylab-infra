@@ -1,0 +1,212 @@
+// Package docker, yayın ajanının Docker'ı (Swarm) okuyan istemcisidir: bir servisin imaj alanı ve güncelleme durumu,
+// koşan görevlerinin imaj özeti ve sağlığı, Dokploy API'sinin yayınlandığı bağlantı noktası. Docker Engine API'sine
+// yerel soketten (/var/run/docker.sock) yalnız GET ile gider; hiçbir şey başlatmaz, durdurmaz, değiştirmez.
+package docker
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"sort"
+	"strings"
+	"time"
+)
+
+// VarsayilanSoket Docker Engine API'sinin yerel soketi.
+const VarsayilanSoket = "/var/run/docker.sock"
+
+const enCokGovde = 16 << 20
+
+// Istemci Docker Engine API istemcisidir. Taban verilirse (test) o adrese HTTP ile gider, verilmezse sokete.
+type Istemci struct {
+	Soket string
+	Taban string
+	http  *http.Client
+}
+
+func (i *Istemci) istemci() (*http.Client, string) {
+	if i.Taban != "" {
+		if i.http == nil {
+			i.http = &http.Client{Timeout: 30 * time.Second}
+		}
+		return i.http, strings.TrimSuffix(i.Taban, "/")
+	}
+	if i.http == nil {
+		soket := i.Soket
+		if soket == "" {
+			soket = VarsayilanSoket
+		}
+		d := &net.Dialer{Timeout: 5 * time.Second}
+		i.http = &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) { return d.DialContext(ctx, "unix", soket) },
+		}}
+	}
+	return i.http, "http://docker"
+}
+
+// ErrYok: servis, görev ya da imaj yok.
+var ErrYok = errors.New("docker: yok")
+
+func (i *Istemci) al(ctx context.Context, yol string, v any) error {
+	h, taban := i.istemci()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, taban+yol, nil)
+	if err != nil {
+		return err
+	}
+	res, err := h.Do(req)
+	if err != nil {
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err
+		}
+		return fmt.Errorf("docker: %v", err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode == http.StatusNotFound {
+		return ErrYok
+	}
+	if res.StatusCode != http.StatusOK {
+		return fmt.Errorf("docker: HTTP %d", res.StatusCode)
+	}
+	return json.NewDecoder(io.LimitReader(res.Body, enCokGovde)).Decode(v)
+}
+
+// Servis bir Swarm servisinin ajanın baktığı alanlarıdır.
+type Servis struct {
+	Imaj string
+	// Guncelleme Swarm'ın son güncelleme durumu (boş: hiç güncellenmedi; completed; rollback_*; paused …).
+	Guncelleme string
+}
+
+// Servis servisi okur.
+func (i *Istemci) Servis(ctx context.Context, ad string) (Servis, error) {
+	var v struct {
+		Spec struct {
+			TaskTemplate struct {
+				ContainerSpec struct {
+					Image string `json:"Image"`
+				} `json:"ContainerSpec"`
+			} `json:"TaskTemplate"`
+		} `json:"Spec"`
+		UpdateStatus *struct {
+			State string `json:"State"`
+		} `json:"UpdateStatus"`
+	}
+	if err := i.al(ctx, "/services/"+url.PathEscape(ad), &v); err != nil {
+		return Servis{}, err
+	}
+	s := Servis{Imaj: v.Spec.TaskTemplate.ContainerSpec.Image}
+	if v.UpdateStatus != nil {
+		s.Guncelleme = v.UpdateStatus.State
+	}
+	return s, nil
+}
+
+// Gorev koşan bir görevin özeti ve sağlığıdır.
+type Gorev struct {
+	// Ozet görevin kabının imajının bu imaj adı için kayıt defteri özeti (sha256:…); bulunamazsa boş.
+	Ozet string
+	// Saglik: healthy, unhealthy, starting ya da yok (imajda sağlık denetimi yok).
+	Saglik string
+}
+
+// KosanGorevler servisin istenen durumu "running" olan görevlerinin kaplarına bakar ve imaj (etiketsiz ad) için
+// kayıt defteri özetini ve sağlığı verir. Sihirbazın svc_digests/task_check'iyle aynı yol: görev → kap → imaj →
+// RepoDigests.
+func (i *Istemci) KosanGorevler(ctx context.Context, servis, imaj string) ([]Gorev, error) {
+	suzgec, _ := json.Marshal(map[string][]string{"service": {servis}, "desired-state": {"running"}})
+	var gorevler []struct {
+		Status struct {
+			ContainerStatus *struct {
+				ContainerID string `json:"ContainerID"`
+			} `json:"ContainerStatus"`
+		} `json:"Status"`
+	}
+	if err := i.al(ctx, "/tasks?filters="+url.QueryEscape(string(suzgec)), &gorevler); err != nil {
+		return nil, err
+	}
+	var sonuc []Gorev
+	for _, g := range gorevler {
+		if g.Status.ContainerStatus == nil || g.Status.ContainerStatus.ContainerID == "" {
+			sonuc = append(sonuc, Gorev{Saglik: "kap-yok"})
+			continue
+		}
+		var kap struct {
+			Image string `json:"Image"`
+			State struct {
+				Health *struct {
+					Status string `json:"Status"`
+				} `json:"Health"`
+			} `json:"State"`
+		}
+		if err := i.al(ctx, "/containers/"+url.PathEscape(g.Status.ContainerStatus.ContainerID)+"/json", &kap); err != nil {
+			if errors.Is(err, ErrYok) {
+				sonuc = append(sonuc, Gorev{Saglik: "kap-yok"})
+				continue
+			}
+			return nil, err
+		}
+		gr := Gorev{Saglik: "yok"}
+		if kap.State.Health != nil {
+			gr.Saglik = kap.State.Health.Status
+		}
+		var im struct {
+			RepoDigests []string `json:"RepoDigests"`
+		}
+		if err := i.al(ctx, "/images/"+url.PathEscape(kap.Image)+"/json", &im); err != nil && !errors.Is(err, ErrYok) {
+			return nil, err
+		}
+		for _, r := range im.RepoDigests {
+			if ad, oz, ok := strings.Cut(r, "@"); ok && ad == imaj {
+				gr.Ozet = oz
+				break
+			}
+		}
+		sonuc = append(sonuc, gr)
+	}
+	return sonuc, nil
+}
+
+// Ozetler görevlerin tekil özetleridir (sıralı; özetsiz görev "özetsiz").
+func Ozetler(g []Gorev) []string {
+	m := map[string]bool{}
+	for _, x := range g {
+		o := x.Ozet
+		if o == "" {
+			o = "özetsiz"
+		}
+		m[o] = true
+	}
+	var s []string
+	for o := range m {
+		s = append(s, o)
+	}
+	sort.Strings(s)
+	return s
+}
+
+// DokployPortu Dokploy servisinin kapsayıcı içindeki 3000 numaralı bağlantı noktasının sunucuda yayınlandığı
+// numaradır; bulunamazsa 3000.
+func (i *Istemci) DokployPortu(ctx context.Context) int {
+	var v struct {
+		Endpoint struct {
+			Ports []struct {
+				TargetPort    int `json:"TargetPort"`
+				PublishedPort int `json:"PublishedPort"`
+			} `json:"Ports"`
+		} `json:"Endpoint"`
+	}
+	if err := i.al(ctx, "/services/dokploy", &v); err == nil {
+		for _, p := range v.Endpoint.Ports {
+			if p.TargetPort == 3000 && p.PublishedPort > 0 {
+				return p.PublishedPort
+			}
+		}
+	}
+	return 3000
+}

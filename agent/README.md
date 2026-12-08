@@ -20,6 +20,10 @@ sonucu onlarınkiyle karşılaştırılır (bilet 06, 12).
 | `adim` | İşi adım adım koşturma ve ajan yeniden başlarsa kaldığı yerden sürme |
 | `rapor` | GitHub'a giden izinli özet satırları, sunucudaki tam günlük, hata postası |
 | `motor` | Ayar motorlarının ortak arayüzü (plan, uygula, drift) |
+| `sunucu` | Bir ürün için yayından önceki ve sonraki salt okur denetimler; doğrulama düşerse geri dönüş kararı |
+| `dokploy`, `docker`, `ghcr`, `openbao` | Dokploy API'si, Docker (Swarm), GHCR ve OpenBao'yu okuyan istemciler (yalnız GET; OpenBao'ya giriş) |
+| `ajan` | Ana döngü: yoklama, doğrulama, günlüğe alma, adımlar, sürme, sonra denetimleri |
+| `cmd/skylab-deployer` | Komut (servis) |
 | `internal/sahtegithub` | Testlerdeki sahte GitHub (yazım çağrılarını sayar) |
 
 Kurallar depodaki bir dosyadan okunmaz. Depoda bir dosyayı değiştiren biri onaylayıcıyı, iş akışını ya da ürün
@@ -163,6 +167,62 @@ karakterden uzun tek parça yok (commit ve özet yalnız 12 karakterlik kısaltm
 rastgele üretilmiş bir sırla aynı görünür). Uymayan ileti
 `[ayrıntı sunucu günlüğünde]` olur. Ayrıntı sunucuda `/var/log/skylab-deployer/` altındaki 0600 tam günlükte kalır.
 Hata postası yalnız Yusuf'a, bugünkü uyarı yolundan (`openbao-rotate --send-alert`) gider; gölge kipte posta yoktur.
+
+## Gölge kipte ne yapar
+
+Bu sürüm yalnız gölge kipte çalışır; canlı kipi istemek komutun hata vermesine yol açar (canlı kip bilet 13). Yayını
+sihirbaz yapar, ajan aynı yayını yanında izler ve sonucu sunucuda basar; çıktı sihirbazınkiyle karşılaştırılır
+(pilot, bilet 12). Ajan sunucuya, Dokploy'a ya da GitHub'a hiçbir şey yazmaz; GitHub token'ı da yalnız okur.
+
+Toplu yayın kaydı için adımlar:
+
+1. **Doğrulama**: kayıt ajanın işi ve onaylı mı (yukarıda).
+2. **Kapılar**: ortak kilidin ve çakışan işlerin durumu (gölge kipte kilit alınmaz, beklenmez; "canlı kipte beklerdi"
+   diye yazılır) ve Dokploy API'sinin ajanın anahtarını kabul etmesi.
+3. **Hazırlık**, ürün başına: GHCR'daki `:production` özeti plandaki yayın öncesi özetle aynı (arada başka bir yayın
+   girmemiş); Dokploy uygulaması var, kaynağı docker, kayıt defteri kimliği boş; imaj alanı `:production` ya da yayın
+   öncesi özet; koşan görevler yayın öncesi özette ve sağlıklı. Ajan kaydı en geç bir yoklama (30 sn) sonra alır;
+   sihirbaz o arada terfi ettirdiyse yayın öncesi durum artık okunamaz, hazırlık "sihirbaz önde" bilgisiyle geçer.
+4. **Uygulama**: gölge kipte koşmaz, günlüğe "gölge kip: yazılmadı" geçer.
+5. **Doğrulama**, ürün başına: ajan koşan görevlerin plandaki hedef özete geçmesini bekler (yayını sihirbaz yapıyor;
+   planın süresi dolarsa düşer). Swarm güncellemesi sürüyor, yeni görevin sağlık denetimi başlıyor ya da Dokploy
+   dağıtımı koşuyorsa yine bekler (sihirbaz da Swarm güncellemesinin bitmesini bekler). Sonra: GHCR `:production` test
+   edilmiş özet; Dokploy imaj alanı o özet; son Dokploy dağıtımı bitmiş; Swarm güncellemesi tamam; bütün görevler o
+   özette ve sağlıklı; dış sağlık adresi üç kez art arda beklenen kodu veriyor; ürünün production dalının başı bu toplu
+   yayının izini (`(toplu <koşu>)`) taşıyor. Düşerse geri dönüş kararı yazılır: göçsüz üründe ajan önceki özete
+   kendisi dönerdi, göçlü üründe durup Yusuf'a yazardı.
+6. **Sonra**: planın istediği sonra denetimleri zamanlanır.
+
+Sihirbazın kapılarıyla farklar (pilot karşılaştırmasında açıklanır): gölgede ürünün production dalındaki iz yalnız
+bilgidir (birleştirmeyi sihirbaz yaptı, iz onun); düşmüş bir son Dokploy kaydı gölgede yalnız bilgidir (sihirbaz, koşan
+özet zaten hedefteyse dağıtım istemez; canlı kipte ajan kendi dağıtımına bakar ve düşüş sayar); sihirbazda olmayan bir
+denetim olarak son Dokploy dağıtımının bitmiş olması aranır. Görev özeti, sağlık ve GHCR okuması sihirbazla aynı yoldan
+yapılır (görev → kap → imaj → kayıt defteri özeti; sağlık adresinde yönlendirme izlenmez).
+
+Ayar planı kaydında ajan bütün motorların planını hesaplayıp özetini günlüğe yazar (henüz motor yok: kayıt "motor yok"
+diye düşer); ayar kaydında planı yeniden hesaplayıp onaylananla karşılaştırır; görev kaydını yalnız doğrular.
+
+## Kurulum için sözleşme (bilet 07)
+
+- İkili: bu deponun `vX.Y.Z` Release'indeki `skylab-deployer-linux-amd64` (ya da arm64). `Yayın ajanı sürümü` iş akışı
+  onu bir kez derler ve kaynak kanıtını imzalar. Kurulumda doğrulanır:
+  `gh attestation verify skylab-deployer-linux-amd64 --repo skylab-kulubu/skylab-infra --signer-workflow skylab-kulubu/skylab-infra/.github/workflows/ajan-surum.yml --source-ref refs/heads/main --deny-self-hosted-runners`
+  ve `sha256sum -c SHA256SUMS --ignore-missing`.
+- Servis: `skylab-deployer calis -bao-adresi <OpenBao adresi>`, root, `StateDirectory=skylab-deployer` (günlük
+  `/var/lib/skylab-deployer/gunluk`), `LogsDirectory=skylab-deployer` (tam günlük `/var/log/skylab-deployer`). Tek
+  seferlik deneme: `skylab-deployer bir-kez …`. Sürüm: `skylab-deployer surum`.
+- OpenBao: ajanın AppRole kimliği systemd `LoadCredential=role_id:…` ve `LoadCredential=secret_id:…` ile gelir
+  (`$CREDENTIALS_DIRECTORY`). Okuduğu kayıtlar (KV v2, bağlama `kv/ops`): `deployer/github-app` (App kimliği ve anahtarı;
+  github-uygulamalari sihirbazı yazar) ve `deployer/dokploy` alanı `value` (ajanın kendi Dokploy API anahtarı; bilet 07
+  yazar). Yollar `-bao-mount`, `-github-app-yolu`, `-dokploy-yolu`, `-dokploy-alani` ile değişebilir. Ajan her
+  okumada AppRole ile yeniden giriş yapar (Dokploy anahtarı on dakikada bir, 401'de hemen) ve token'ı iptal etmez:
+  AppRole `secret_id_num_uses=0`, token ömrü kısa (ör. `token_ttl=5m`, `token_max_ttl=15m`) olmalı. Politika yalnız
+  okuma.
+- Dokploy anahtarı gece dönerse ajan 401 alınca anahtarı OpenBao'dan yeniden okur ve bir kez yeniden dener; Dokploy'a
+  ulaşılamazsa kayıt düşmez, planın süresince bekler.
+- Dokploy API adresi verilmezse Docker'dan bulunur: `dokploy` servisinin 3000 numaralı bağlantı noktasının sunucuda
+  yayınlandığı numara, `http://127.0.0.1:<port>`.
+- Ajan yoklama aralığı varsayılan 30 saniye (`-aralik`).
 
 ## Kimlik
 
