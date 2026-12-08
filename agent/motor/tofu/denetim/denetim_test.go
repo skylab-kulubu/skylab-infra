@@ -283,6 +283,14 @@ func TestYasakYapilar(t *testing.T) {
   }
 }`, KuralKimlik},
 		{"gizli tf dosyası", "tofu/dokploy/.gizli.tf", `locals {}`, KuralDosya},
+		{"izinsiz import hedefi", "tofu/dokploy/x.tf", `import {
+  to = dokploy_api_key.y
+  id = "x"
+}`, KuralKaynak},
+		{"modüldeki izinsiz import hedefi", "tofu/dokploy/x.tf", `import {
+  to = module.m.dokploy_compose.y
+  id = "x"
+}`, KuralKaynak},
 		{"yedek tf dosyası", "tofu/dokploy/x.tf~", `locals {}`, KuralDosya},
 		{"emacs dosyası", "tofu/dokploy/#x.tf#", `locals {}`, KuralDosya},
 		{"ikinci değişken bildirimi", "tofu/dokploy/-degisken.tf", `variable "dokploy_anahtari" {

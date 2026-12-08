@@ -1,6 +1,8 @@
 name: Go
 
-# Toplu yayının (release train) Go paketleri (toplu/): gofmt, go vet, go test. Go sürümü go.mod'dan (tam sürüm, sabit).
+# Deponun Go paketleri (toplu yayın ve yayın ajanı): gofmt, go vet, go test. Go sürümü go.mod'dan (tam sürüm, sabit).
+# OpenTofu motoru ayrıca gerçek OpenTofu ve geçici bir OpenBao ile uçtan uca denenir (plan → onay → uygula → boş plan,
+# state ve planın şifreli olduğu); OpenBao imajı sürüm ve özetle sabit, yalnız bu koşunun içinde yaşar.
 # Yol süzgeci yok: zorunlu denetim olabilsin diye her PR'da ve main'de koşar (bir dakikadan kısa).
 on:
   pull_request:
@@ -20,6 +22,15 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+    services:
+      openbao:
+        image: ghcr.io/openbao/openbao:2.7.3@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9
+        env:
+          BAO_DEV_ROOT_TOKEN_ID: gecici-deneme-koku
+          BAO_DEV_LISTEN_ADDRESS: 0.0.0.0:8200
+        ports:
+          - 127.0.0.1:8200:8200
+        options: --cap-add=IPC_LOCK
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -41,3 +52,29 @@ jobs:
 
       - name: go test
         run: go test -race -count=1 ./...
+
+      - name: OpenTofu motoru, gerçek OpenTofu ve OpenBao ile
+        env:
+          BAO_DENEME_ADRESI: http://127.0.0.1:8200
+          BAO_DENEME_KOKU: gecici-deneme-koku
+        run: |
+          set -euo pipefail
+          for _ in $(seq 1 30); do curl -fsS "$BAO_DENEME_ADRESI/v1/sys/health" >/dev/null && break; sleep 1; done
+          TOFU_ARAC_DIZINI="$RUNNER_TEMP/tofu-araclar" go test -tags tumlesik -count=1 -run Tumlesik -v ./agent/motor/tofu/
+
+      - name: OpenTofu motoru, sunucudaki gibi yalıtımlı systemd biriminde (root olmayan kullanıcı, ağ yalnız 127.0.0.1)
+        env:
+          BAO_DENEME_ADRESI: http://127.0.0.1:8200
+          BAO_DENEME_KOKU: gecici-deneme-koku
+        run: |
+          set -euo pipefail
+          sudo useradd --system --no-create-home --shell /usr/sbin/nologin skylab-tofu
+          sudo install -d -m 0700 /srv/tofu-deneme /srv/tofu-deneme/tmp
+          go build -o "$RUNNER_TEMP/skylab-deployer" ./agent/cmd/skylab-deployer
+          sudo install -m 0755 "$RUNNER_TEMP/skylab-deployer" /srv/tofu-deneme/skylab-deployer
+          go test -c -tags tumlesik -o "$RUNNER_TEMP/tofu.test" ./agent/motor/tofu/
+          cd agent/motor/tofu
+          sudo env TMPDIR=/srv/tofu-deneme/tmp TOFU_ARAC_DIZINI=/srv/tofu-deneme/araclar \
+            TOFU_YALITIM_SARMALAYICI=/srv/tofu-deneme/skylab-deployer TOFU_YALITIM_GIZLE=/srv/tofu-deneme \
+            BAO_DENEME_ADRESI="$BAO_DENEME_ADRESI" BAO_DENEME_KOKU="$BAO_DENEME_KOKU" \
+            "$RUNNER_TEMP/tofu.test" -test.run Tumlesik -test.v -test.count=1

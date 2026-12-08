@@ -1,0 +1,527 @@
+// Package tofu, platform ayarlarını OpenTofu ile uygulayan ayar motorudur (Dokploy ve Cloudflare için). Her kök modül
+// (sabitler.Kokler) ayrı bir motordur: kendi state'i ve kendi şifreleme anahtarı vardır.
+//
+// Sözleşme (motor paketi): Planla hiçbir şey yazmaz ve aynı canlı durum + aynı yapılandırma için aynı baytları verir;
+// Uygula yalnız onaydan sonra, hemen önce yeniden hesaplanmış ve onaylananla aynı çıkmış planı uygular; uygulamadan
+// sonra plan boş olmalı.
+//
+// Güvenlik:
+//   - Yapılandırma önce denetlenir (denetim paketi): dosya okuyan işlevler, dış komut, başka adrese istek, başka
+//     state ya da şifrelemesiz yazım yok; sağlayıcılar yalnız ajanın sabitlediği sürüm ve özetle.
+//   - State ve plan dosyası OpenTofu'nun istemci tarafı şifrelemesiyle yazılır (AES-GCM). Anahtar OpenBao transit
+//     motorunda durur ve hiç dışarı çıkmaz; her yazımda yeni bir veri anahtarı üretilir. Şifreleme ayarını ajan verir,
+//     depodaki yapılandırma yalnız "zorunlu" der; ayar gelmezse OpenTofu şifresiz yazmayı reddeder.
+//   - OpenTofu ve sağlayıcı gerçek kimlikleri görmez: OpenBao token'ı ve Dokploy anahtarı ajanın yerel vekilinde
+//     kalır (vekil.go). Planda Dokploy'a yalnız okuma geçer.
+//   - State sunucuda yalnız root'un okuyabildiği dizinde; her başarılı uygulamadan sonra şifreli kopyası yedek
+//     kovasına gider (yedek.go).
+package tofu
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/skylab-kulubu/skylab-infra/agent/motor"
+	"github.com/skylab-kulubu/skylab-infra/agent/motor/tofu/arac"
+	"github.com/skylab-kulubu/skylab-infra/agent/motor/tofu/denetim"
+	"github.com/skylab-kulubu/skylab-infra/agent/motor/tofu/sabitler"
+	"github.com/skylab-kulubu/skylab-infra/agent/rapor"
+)
+
+// Motor bir OpenTofu kök modülünün motorudur.
+type Motor struct {
+	Kok sabitler.Kok
+	// Kurucu OpenTofu'yu ve sağlayıcıları kurar (ilk kullanımda; özet doğrulamalı).
+	Kurucu *arac.Kurucu
+	// State kökün state dizini (0700). State dosyası, saklanan planlar ve uygulanan planların kopyaları burada.
+	State string
+	// Calisma koşu başına açılan çalışma dizinlerinin kökü (0700).
+	Calisma string
+	// BaoAdresi ve BaoGiris: OpenBao (transit anahtar sağlayıcısı) için ajanın kimliği.
+	BaoAdresi string
+	BaoGiris  BaoGirisi
+	// DokployAdresi ve Dokploy: Dokploy API'si (kök Dokploy kimliği istiyorsa).
+	DokployAdresi string
+	Dokploy       DokployAnahtari
+	// YerelDegiskenler public depoya yazılmayan değerlerin dosyası (ör. /etc/skylab-infra/yerel.tfvars); yoksa
+	// kullanılmaz.
+	YerelDegiskenler string
+	// Yedek başarılı uygulamadan sonra şifreli state'in kopyasını yedek kovasına koyar (nil: kapalı).
+	Yedek Yedekleyici
+	// Calistirici OpenTofu'yu koşar (nil: Dogrudan).
+	Calistirici Calistirici
+	// Gunluk tam günlüğe yazar (yalnız sunucuda, 0600).
+	Gunluk func(format string, a ...any)
+	Saat   func() time.Time
+
+	mu      sync.Mutex
+	araclar *arac.Araclar
+}
+
+var _ motor.Motor = (*Motor)(nil)
+
+// Ad motorun adıdır (tofu-<kök>).
+func (m *Motor) Ad() string { return m.Kok.Motor() }
+
+func (m *Motor) gunluk(format string, a ...any) {
+	if m.Gunluk != nil {
+		m.Gunluk("["+m.Ad()+"] "+format, a...)
+	}
+}
+
+func (m *Motor) simdi() time.Time {
+	if m.Saat != nil {
+		return m.Saat()
+	}
+	return time.Now()
+}
+
+func (m *Motor) calistirici() Calistirici {
+	if m.Calistirici != nil {
+		return m.Calistirici
+	}
+	return Dogrudan{}
+}
+
+func (m *Motor) statePath() string { return filepath.Join(m.State, "terraform.tfstate") }
+
+// Planla istenen durumla canlıyı karşılaştırır; hiçbir şey yazmaz (Dokploy'a yalnız okuma geçer). Plan dosyası
+// şifreli olarak saklanır: onaydan sonra Uygula onu uygular.
+func (m *Motor) Planla(ctx context.Context, g motor.Girdi) (motor.Plan, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p, dosya, err := m.planla(ctx, g)
+	if err != nil {
+		return motor.Plan{}, err
+	}
+	defer os.RemoveAll(filepath.Dir(dosya))
+	if err := m.planSakla(dosya, p.Ozet()); err != nil {
+		return motor.Plan{}, err
+	}
+	m.yedekTazele(ctx)
+	return p, nil
+}
+
+// Drift gece denetimidir: Planla ile aynı, plan saklanmaz.
+func (m *Motor) Drift(ctx context.Context, g motor.Girdi) (motor.Plan, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p, dosya, err := m.planla(ctx, g)
+	if err != nil {
+		return motor.Plan{}, err
+	}
+	os.RemoveAll(filepath.Dir(dosya))
+	return p, nil
+}
+
+// planla planı hesaplar; plan dosyasının yolunu (çalışma dizininde) döner. Çalışma dizinini çağıran siler.
+func (m *Motor) planla(ctx context.Context, g motor.Girdi) (motor.Plan, string, error) {
+	k, err := m.hazirla(ctx, g, true)
+	if err != nil {
+		return motor.Plan{}, "", err
+	}
+	defer k.kapat()
+	planDosyasi := filepath.Join(k.calisma, "plan.tfplan")
+	arglar := []string{"plan", "-input=false", "-no-color", "-lock-timeout=120s", "-detailed-exitcode", "-out=" + planDosyasi}
+	arglar = append(arglar, k.degiskenler...)
+	s, err := k.kos(ctx, arglar...)
+	if err != nil {
+		os.RemoveAll(k.calisma)
+		return motor.Plan{}, "", err
+	}
+	if s.Kod != 0 && s.Kod != 2 {
+		m.gunluk("plan çıkış %d: %s", s.Kod, kisalt(s.Hata))
+		os.RemoveAll(k.calisma)
+		return motor.Plan{}, "", fmt.Errorf("tofu plan çıkış kodu %d", s.Kod)
+	}
+	g2, err := k.kos(ctx, "show", "-json", "-no-color", planDosyasi)
+	if err != nil || g2.Kod != 0 {
+		if err == nil {
+			m.gunluk("show çıkış %d: %s", g2.Kod, kisalt(g2.Hata))
+			err = fmt.Errorf("tofu show çıkış kodu %d", g2.Kod)
+		}
+		os.RemoveAll(k.calisma)
+		return motor.Plan{}, "", err
+	}
+	ham, degisenler, err := normallestir(g2.Cikti)
+	clear(g2.Cikti)
+	if err != nil {
+		os.RemoveAll(k.calisma)
+		return motor.Plan{}, "", err
+	}
+	bos := s.Kod == 0
+	if bos != (len(degisenler) == 0) {
+		// -detailed-exitcode yalnız çıktı değişikliğinde de 2 döner; kaynak değişikliği yoksa bile plan boş değildir.
+		m.gunluk("plan çıkış %d, değişen kaynak %d", s.Kod, len(degisenler))
+	}
+	p := motor.Plan{Motor: m.Ad(), Ham: ham, Bos: bos}
+	if bos {
+		p.Satirlar = []rapor.Satir{rapor.Yeni("plan", m.Ad(), rapor.Gecti, "değişiklik yok")}
+	} else {
+		p.Satirlar = append(planSatirlari(m.Ad(), degisenler),
+			rapor.Yeni("plan", m.Ad(), rapor.Bilgi, fmt.Sprintf("%d kaynak değişecek", len(degisenler))))
+	}
+	return p, planDosyasi, nil
+}
+
+// Uygula onaylanmış planı uygular. Çağıran, hemen önce Planla'yı çağırıp özetin onaylananla aynı olduğunu
+// doğrulamıştır; uygulanan dosya o Planla'nın sakladığı şifreli plandır. OpenTofu, plandan sonra state değiştiyse
+// planı reddeder. Uygulamadan sonra yeniden plan alınır ve boş olmalıdır; değilse hata.
+func (m *Motor) Uygula(ctx context.Context, g motor.Girdi, p motor.Plan) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if p.Motor != m.Ad() {
+		return errors.New("plan bu motorun değil")
+	}
+	ozet := p.Ozet()
+	saklanan := filepath.Join(m.State, "planlar", ozet+".tfplan")
+	if _, err := os.Stat(saklanan); err != nil {
+		return errors.New("onaylanan planın dosyası yok; önce yeniden planlanmalı")
+	}
+	if p.Bos {
+		// Boş plan da uygulanır: state'i (ör. ilk koşuda) yazar ve sonraki planla döngüyü kapatır.
+		m.gunluk("boş plan uygulanıyor (%s)", rapor.KisaOzet(ozet))
+	}
+	k, err := m.hazirla(ctx, g, false)
+	if err != nil {
+		return err
+	}
+	defer k.kapat()
+	defer os.RemoveAll(k.calisma)
+	planDosyasi := filepath.Join(k.calisma, "onaylanan.tfplan")
+	if err := kopyala(saklanan, planDosyasi); err != nil {
+		return err
+	}
+	// Uygulamadan önce: değişecek canlı ayarın kopyası. Şifreli plan, yenilenmiş canlı değerleri (prior state) taşır;
+	// uygulanan planlar dizininde saklanır.
+	uyg := filepath.Join(m.State, "uygulanan")
+	if err := os.MkdirAll(uyg, 0o700); err != nil {
+		return err
+	}
+	if err := kopyala(saklanan, filepath.Join(uyg, m.simdi().UTC().Format("20060102T150405Z")+"-"+rapor.KisaOzet(ozet)+".tfplan")); err != nil {
+		return err
+	}
+	s, err := k.kos(ctx, "apply", "-input=false", "-no-color", "-lock-timeout=120s", planDosyasi)
+	if err != nil {
+		return err
+	}
+	if s.Kod != 0 {
+		m.gunluk("apply çıkış %d: %s", s.Kod, kisalt(s.Hata))
+		return fmt.Errorf("tofu apply çıkış kodu %d", s.Kod)
+	}
+	_ = os.Remove(saklanan)
+	m.yedekle(ctx)
+	// Geri okuma: uygulamadan sonra plan boş olmalı (yalnız okuma).
+	k.kapat()
+	k2, err := m.hazirla(ctx, g, true)
+	if err != nil {
+		return err
+	}
+	defer k2.kapat()
+	defer os.RemoveAll(k2.calisma)
+	arglar := append([]string{"plan", "-input=false", "-no-color", "-lock-timeout=120s", "-detailed-exitcode"}, k2.degiskenler...)
+	s2, err := k2.kos(ctx, arglar...)
+	if err != nil {
+		return err
+	}
+	switch s2.Kod {
+	case 0:
+		return nil
+	case 2:
+		return errors.New("uygulamadan sonra plan boş değil")
+	}
+	m.gunluk("uygulama sonrası plan çıkış %d: %s", s2.Kod, kisalt(s2.Hata))
+	return fmt.Errorf("uygulama sonrası tofu plan çıkış kodu %d", s2.Kod)
+}
+
+// yerelDegiskenleriKopyala yerel değişken dosyasını (varsa) çalışma dizinine kopyalar: OpenTofu yalıtımlı birimde
+// root olmayan kullanıcıyla koşar ve root'un dosyasını okuyamaz. Dönen bağımsız değişken plana eklenir.
+func (m *Motor) yerelDegiskenleriKopyala(calisma string) ([]string, error) {
+	if m.YerelDegiskenler == "" {
+		return nil, nil
+	}
+	fi, err := os.Stat(m.YerelDegiskenler)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil || !fi.Mode().IsRegular() {
+		return nil, errors.New("yerel değişken dosyası okunamadı")
+	}
+	hedef := filepath.Join(calisma, "yerel.tfvars")
+	if err := kopyala(m.YerelDegiskenler, hedef); err != nil {
+		return nil, err
+	}
+	return []string{"-var-file=" + hedef}, nil
+}
+
+// kosu bir OpenTofu koşusunun bağlamıdır: çalışma dizini, vekiller, ortam.
+type kosu struct {
+	m        *Motor
+	tofu     string
+	icerik   string
+	kok      string
+	calisma  string
+	ortam    []string
+	vekiller []*vekil
+	// degiskenler plan çağrısına eklenen -var-file bağımsız değişkeni (yerel değişken dosyası varsa).
+	degiskenler []string
+}
+
+func (k *kosu) kapat() {
+	for _, v := range k.vekiller {
+		v.Kapat()
+	}
+	k.vekiller = nil
+}
+
+func (k *kosu) kos(ctx context.Context, arglar ...string) (Sonuc, error) {
+	return k.m.calistirici().Calistir(ctx, k.tofu, Is{Icerik: k.icerik, Kok: k.kok, Calisma: k.calisma, State: k.m.State,
+		Arglar: arglar, Ortam: k.ortam, Yazar: len(arglar) > 0 && arglar[0] == "apply"})
+}
+
+// hazirla yapılandırmayı denetler, araçları kurar, çalışma dizinini ve vekilleri açar, OpenTofu'yu init eder.
+func (m *Motor) hazirla(ctx context.Context, g motor.Girdi, yalnizOkuma bool) (*kosu, error) {
+	if g.Dizin == "" {
+		return nil, errors.New("onaylı commit'in içeriği yok")
+	}
+	bulgular, err := denetim.Denetle(g.Dizin)
+	if err != nil {
+		return nil, err
+	}
+	if len(bulgular) > 0 {
+		for _, b := range bulgular {
+			m.gunluk("denetim: %s", b)
+		}
+		return nil, fmt.Errorf("yapılandırma güvenlik kurallarına uymuyor (%d bulgu)", len(bulgular))
+	}
+	kok := filepath.Join(g.Dizin, filepath.FromSlash(m.Kok.Dizin))
+	if fi, err := os.Stat(kok); err != nil || !fi.IsDir() {
+		return nil, errors.New("kök dizini commit'te yok")
+	}
+	a, err := m.araclariKur(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(m.State, 0o700); err != nil {
+		return nil, err
+	}
+	calisma, err := calismaDizini(m.Calisma)
+	if err != nil {
+		return nil, err
+	}
+	k := &kosu{m: m, tofu: a.Tofu, icerik: g.Dizin, kok: kok, calisma: calisma}
+	tamam := false
+	defer func() {
+		if !tamam {
+			k.kapat()
+			os.RemoveAll(calisma)
+		}
+	}()
+	if k.degiskenler, err = m.yerelDegiskenleriKopyala(calisma); err != nil {
+		return nil, err
+	}
+	cli := filepath.Join(calisma, "tofu.tfrc")
+	if err := os.WriteFile(cli, []byte(arac.CLIAyari(a.Ayna, tamAdresler())), 0o600); err != nil {
+		return nil, err
+	}
+	bv, err := baoVekili(m.BaoAdresi, sabitler.TransitYolu, m.Kok.TransitAnahtari, m.BaoGiris, m.gunluk)
+	if err != nil {
+		return nil, err
+	}
+	k.vekiller = append(k.vekiller, bv)
+	k.ortam = append(temelOrtam(calisma),
+		"TF_CLI_CONFIG_FILE="+cli,
+		"TF_ENCRYPTION="+SifrelemeAyari(m.Kok.TransitAnahtari),
+		ortamSatiri("BAO_ADDR", bv.Adres),
+		ortamSatiri("BAO_TOKEN", bv.Anahtar),
+	)
+	if slices.Contains(m.Kok.Kimlikler, sabitler.KimlikDokploy) {
+		if m.Dokploy == nil || m.DokployAdresi == "" {
+			return nil, errors.New("kök Dokploy kimliği istiyor ama ajanda Dokploy ayarı yok")
+		}
+		dv, err := dokployVekili(m.DokployAdresi, m.Dokploy, yalnizOkuma, m.gunluk)
+		if err != nil {
+			return nil, err
+		}
+		k.vekiller = append(k.vekiller, dv)
+		k.ortam = append(k.ortam, ortamSatiri("TF_VAR_dokploy_adresi", dv.Adres+"/api"),
+			ortamSatiri("TF_VAR_dokploy_anahtari", dv.Anahtar))
+	}
+	s, err := k.kos(ctx, "init", "-input=false", "-no-color", "-lockfile=readonly", "-backend-config=path="+m.statePath())
+	if err != nil {
+		return nil, err
+	}
+	if s.Kod != 0 {
+		m.gunluk("init çıkış %d: %s", s.Kod, kisalt(s.Hata))
+		return nil, fmt.Errorf("tofu init çıkış kodu %d", s.Kod)
+	}
+	tamam = true
+	return k, nil
+}
+
+// ortamSatiri bir ortam değişkeni satırıdır (AD=değer).
+func ortamSatiri(ad, deger string) string { return ad + "=" + deger }
+
+func tamAdresler() []string {
+	var a []string
+	for _, s := range sabitler.Saglayicilar {
+		a = append(a, s.TamAdres)
+	}
+	return a
+}
+
+func (m *Motor) araclariKur(ctx context.Context) (arac.Araclar, error) {
+	if m.araclar != nil {
+		return *m.araclar, nil
+	}
+	if m.Kurucu == nil {
+		return arac.Araclar{}, errors.New("araç kurucusu yok")
+	}
+	a, err := m.Kurucu.Kur(ctx)
+	if err != nil {
+		return arac.Araclar{}, fmt.Errorf("OpenTofu kurulamadı: %w", err)
+	}
+	m.araclar = &a
+	return a, nil
+}
+
+// SifrelemeAyari OpenTofu'nun state ve plan şifrelemesidir (TF_ENCRYPTION): OpenBao transit anahtar sağlayıcısı
+// (her yazımda yeni bir 32 baytlık veri anahtarı; ana anahtar OpenBao'dan çıkmaz) ve AES-GCM. Adres ve token
+// ortamdan (BAO_ADDR, BAO_TOKEN) gelir: ikisi de ajanın yerel vekilidir.
+func SifrelemeAyari(transitAnahtari string) string {
+	return fmt.Sprintf(`key_provider "openbao" "skylab" {
+  key_name            = %q
+  transit_engine_path = %q
+  key_length          = 32
+}
+method "aes_gcm" "skylab" {
+  keys = key_provider.openbao.skylab
+}
+state {
+  method   = method.aes_gcm.skylab
+  enforced = true
+}
+plan {
+  method   = method.aes_gcm.skylab
+  enforced = true
+}
+`, transitAnahtari, "/"+strings.Trim(sabitler.TransitYolu, "/"))
+}
+
+// enCokSaklananPlan: onay bekleyen planlardan saklanan en çok dosya (en eskiler silinir).
+const enCokSaklananPlan = 20
+
+func (m *Motor) planSakla(dosya, ozet string) error {
+	dz := filepath.Join(m.State, "planlar")
+	if err := os.MkdirAll(dz, 0o700); err != nil {
+		return err
+	}
+	if err := kopyala(dosya, filepath.Join(dz, ozet+".tfplan")); err != nil {
+		return err
+	}
+	es, err := os.ReadDir(dz)
+	if err != nil || len(es) <= enCokSaklananPlan {
+		return nil
+	}
+	type d struct {
+		ad string
+		t  time.Time
+	}
+	var l []d
+	for _, e := range es {
+		if fi, err := e.Info(); err == nil {
+			l = append(l, d{e.Name(), fi.ModTime()})
+		}
+	}
+	slices.SortFunc(l, func(a, b d) int { return a.t.Compare(b.t) })
+	for _, x := range l[:len(l)-enCokSaklananPlan] {
+		_ = os.Remove(filepath.Join(dz, x.ad))
+	}
+	return nil
+}
+
+// kopyala dosyayı 0600 olarak kopyalar (geçici dosya + yeniden adlandırma).
+func kopyala(kaynak, hedef string) error {
+	b, err := os.ReadFile(kaynak)
+	if err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(filepath.Dir(hedef), ".kopya-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	if _, err := f.Write(b); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Chmod(0o600); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), hedef)
+}
+
+// yedekle şifreli state'in kopyasını yedek kovasına koyar. Düşmesi uygulamayı başarısız yapmaz (state sunucuda
+// durur), ama tam günlüğe yazılır ve bir sonraki planda yeniden denenir.
+func (m *Motor) yedekle(ctx context.Context) {
+	if m.Yedek == nil {
+		return
+	}
+	b, err := os.ReadFile(m.statePath())
+	if err != nil {
+		m.gunluk("yedek: state okunamadı: %v", err)
+		return
+	}
+	if !SifreliMi(b) {
+		m.gunluk("yedek: state şifreli görünmüyor; kopyalanmadı")
+		return
+	}
+	s := sha256.Sum256(b)
+	ad := fmt.Sprintf("%s/%s/%s-%s.tfstate", m.Kok.Ad, m.simdi().UTC().Format("2006-01-02"),
+		m.simdi().UTC().Format("150405Z"), hex.EncodeToString(s[:])[:12])
+	if err := m.Yedek.Yukle(ctx, m.statePath(), ad); err != nil {
+		m.gunluk("yedek: yüklenemedi: %v", err)
+		return
+	}
+	_ = os.WriteFile(filepath.Join(m.State, "son-yedek"), []byte(m.simdi().UTC().Format(time.RFC3339)+" "+ad+"\n"), 0o600)
+}
+
+// yedekTazeleme: yedek kovası eski kopyaları siler; state değişmese de en az bu sıklıkta yeni kopya konur.
+const yedekTazeleme = 7 * 24 * time.Hour
+
+func (m *Motor) yedekTazele(ctx context.Context) {
+	if m.Yedek == nil {
+		return
+	}
+	if _, err := os.Stat(m.statePath()); err != nil {
+		return
+	}
+	if fi, err := os.Stat(filepath.Join(m.State, "son-yedek")); err == nil && m.simdi().Sub(fi.ModTime()) < yedekTazeleme {
+		return
+	}
+	m.yedekle(ctx)
+}
+
+// SifreliMi bir state ya da plan dosyasının OpenTofu şifreli biçiminde olduğunu söyler (açık metin state değil).
+func SifreliMi(b []byte) bool {
+	s := string(b)
+	return strings.Contains(s, `"encrypted_data"`) && strings.Contains(s, `"encryption_version"`) &&
+		!strings.Contains(s, `"resources"`)
+}

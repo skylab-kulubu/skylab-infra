@@ -247,6 +247,31 @@ func TestYapitDosyasi(t *testing.T) {
 	}
 }
 
+func TestArsiv(t *testing.T) {
+	gh := sahtegithub.Yeni(t)
+	gh.Jeton = "j"
+	sha := strings.Repeat("ab", 20)
+	gh.Arsiv[sha] = []byte("tar.gz baytları")
+	i := &Istemci{Taban: gh.URL, Jeton: SabitJeton("j"), Sahip: "skylab-kulubu", Depo: "skylab-infra"}
+	ctx := context.Background()
+	b, err := i.Arsiv(ctx, sha, 1<<20)
+	if err != nil || string(b) != "tar.gz baytları" {
+		t.Fatalf("%q %v", b, err)
+	}
+	if _, err := i.Arsiv(ctx, sha, 5); !errors.Is(err, ErrYapitBicimi) {
+		t.Fatalf("sınır aşımı: %v", err)
+	}
+	if _, err := i.Arsiv(ctx, "main", 1<<20); err == nil {
+		t.Fatal("dal adıyla arşiv istendi")
+	}
+	if _, err := i.Arsiv(ctx, strings.Repeat("cd", 20), 1<<20); err == nil {
+		t.Fatal("olmayan arşiv")
+	}
+	if gh.IndirmeKimlikli != 0 || gh.YazimSayisi() != 0 {
+		t.Fatalf("kimlikli indirme %d, yazım %d", gh.IndirmeKimlikli, gh.YazimSayisi())
+	}
+}
+
 func TestYapitYonlendirmesiBaskaKokenHttp(t *testing.T) {
 	baska := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("başka kökene gidildi") }))
 	defer baska.Close()

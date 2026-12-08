@@ -258,6 +258,16 @@ func (d *denetci) govde(dosya string, g *hclsyntax.Body, k *kokDurumu, modul boo
 			d.modulBlogu(dosya, b)
 		case "variable":
 			d.degiskenBlogu(b, k)
+		case "import":
+			// İçe aktarma hedefinin türü de kökün izin listesinden geçer (ajan yapılandırma üretmez; yine de hedef türü
+			// açıkça sınırlı).
+			if a, ok := b.Body.Attributes["to"]; ok {
+				if t, diags := hcl.AbsTraversalForExpr(a.Expr); !diags.HasErrors() {
+					if tur := importTuru(t); tur != "" && tur != "terraform_data" && !turIzinli(k, tur, false) {
+						d.ekle(dosya, satirOf(a.SrcRange), KuralKaynak, "import hedefi "+tur+": kökün izinli türler listesinde değil")
+					}
+				}
+			}
 		case "check":
 			for _, ic := range b.Body.Blocks {
 				switch ic.Type {
@@ -501,6 +511,28 @@ func (d *denetci) kaynakBlogu(dosya string, b *hclsyntax.Block, k *kokDurumu) {
 			d.ekle(dosya, satirOf(a.SrcRange), KuralSaglayici, "provider meta değişkeni izinli bir sağlayıcıyı göstermeli")
 		}
 	}
+}
+
+// importTuru bir import hedefinin kaynak türüdür (module.<ad>.<tür>.<ad> biçiminde modül önekleri atlanır).
+func importTuru(t hcl.Traversal) string {
+	var parcalar []string
+	for i, p := range t {
+		switch x := p.(type) {
+		case hcl.TraverseRoot:
+			if i == 0 {
+				parcalar = append(parcalar, x.Name)
+			}
+		case hcl.TraverseAttr:
+			parcalar = append(parcalar, x.Name)
+		}
+	}
+	for len(parcalar) >= 2 && parcalar[0] == "module" {
+		parcalar = parcalar[2:]
+	}
+	if len(parcalar) == 0 {
+		return ""
+	}
+	return parcalar[0]
 }
 
 // turIzinli türün kökün (modülde bütün köklerin birleşiminin) izinli listesinde olup olmadığını söyler.

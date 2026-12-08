@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -15,14 +16,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/skylab-kulubu/skylab-infra/agent/adim"
 	"github.com/skylab-kulubu/skylab-infra/agent/docker"
 	"github.com/skylab-kulubu/skylab-infra/agent/dokploy"
 	"github.com/skylab-kulubu/skylab-infra/agent/ghcr"
 	"github.com/skylab-kulubu/skylab-infra/agent/github"
 	"github.com/skylab-kulubu/skylab-infra/agent/gunluk"
+	"github.com/skylab-kulubu/skylab-infra/agent/icerik"
 	"github.com/skylab-kulubu/skylab-infra/agent/internal/sahtegithub"
 	"github.com/skylab-kulubu/skylab-infra/agent/kayit"
 	"github.com/skylab-kulubu/skylab-infra/agent/kilit"
+	"github.com/skylab-kulubu/skylab-infra/agent/motor"
 	"github.com/skylab-kulubu/skylab-infra/agent/plan"
 	"github.com/skylab-kulubu/skylab-infra/agent/politika"
 	"github.com/skylab-kulubu/skylab-infra/agent/rapor"
@@ -395,5 +399,63 @@ func TestGolgeKipDokployGeciciYok(t *testing.T) {
 	k, _ := a.Gunluk.Kayit(dagitimNo)
 	if b, _ := k.Bilgi(); b.Durum != gunluk.DurumSuruyor || !strings.Contains(cikti.String(), "Dokploy API'sine ulaşılamıyor") {
 		t.Fatalf("durum %q\n%s", b.Durum, cikti)
+	}
+}
+
+type sahteIcerik struct {
+	dizin string
+	hata  error
+	n     int
+}
+
+func (s *sahteIcerik) Hazirla(context.Context, string) (string, error) {
+	s.n++
+	return s.dizin, s.hata
+}
+
+type girdiMotoru struct{ girdiler []motor.Girdi }
+
+func (m *girdiMotoru) Ad() string { return "deneme" }
+func (m *girdiMotoru) Planla(_ context.Context, g motor.Girdi) (motor.Plan, error) {
+	m.girdiler = append(m.girdiler, g)
+	return motor.Plan{Motor: "deneme", Bos: true}, nil
+}
+func (m *girdiMotoru) Uygula(context.Context, motor.Girdi, motor.Plan) error { return nil }
+func (m *girdiMotoru) Drift(ctx context.Context, g motor.Girdi) (motor.Plan, error) {
+	return m.Planla(ctx, g)
+}
+
+// Ayar planı motorlara onaylı commit'in içeriğini verir; içerik alınamazsa kısa süre bekler, kurallara uymayan
+// arşivde hemen durur.
+func TestAyarPlaniIcerikVerir(t *testing.T) {
+	a, _, _, _, simdi := kur(t)
+	m := &girdiMotoru{}
+	ic := &sahteIcerik{dizin: "/icerik/" + sha}
+	a.Motorlar, a.Icerik = []motor.Motor{m}, ic
+	b := gunluk.Bilgi{ID: 1, Tur: politika.Plan, Kosu: 7, Deneme: 1, SHA: sha, Alindi: *simdi}
+	if _, err := a.planAdimi(1, b).Kos(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(m.girdiler) != 1 || m.girdiler[0].Dizin != "/icerik/"+sha || m.girdiler[0].Commit != sha {
+		t.Fatalf("motorun girdisi: %+v", m.girdiler)
+	}
+	ic.hata = errors.New("ağ")
+	b.Kosu = 8
+	_, err := a.planAdimi(1, b).Kos(context.Background())
+	var bk *adim.Bekle
+	if !errors.As(err, &bk) {
+		t.Fatalf("geçici hatada beklemeli: %v", err)
+	}
+	*simdi = simdi.Add(2 * time.Hour)
+	if _, err := a.planAdimi(1, b).Kos(context.Background()); err == nil || errors.As(err, &bk) {
+		t.Fatalf("süre dolunca düşmeli: %v", err)
+	}
+	*simdi = simdi.Add(-2 * time.Hour)
+	ic.hata = fmt.Errorf("%w: x", icerik.ErrArsiv)
+	if _, err := a.planAdimi(1, b).Kos(context.Background()); err == nil || errors.As(err, &bk) {
+		t.Fatalf("kurallara uymayan arşivde hemen düşmeli: %v", err)
+	}
+	if len(m.girdiler) != 1 {
+		t.Fatalf("içeriksiz plan hesaplandı")
 	}
 }

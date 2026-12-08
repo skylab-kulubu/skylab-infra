@@ -3,8 +3,8 @@
 Bu dizin platformun Dokploy (ve ileride Cloudflare) ayarlarının istenen durumudur. Hedeflenen akış: bir değişiklik PR
 ile gelir, main'e birleşince sunucudaki yayın ajanı planı (ne değişecek) hesaplar; onaylayıcı GitHub'da
 `production-config` onayını verince ajan planı yeniden hesaplar ve onaylananla değerleri dahil aynıysa uygular.
-Uygulamadan sonra plan boş olmalı. Ajan tarafı (motor ve ayar iş akışı) ayrı bir değişiklikle gelir; bugün bu dizin
-yalnız CI'da denetlenir.
+Uygulamadan sonra plan boş olmalı. Akış: `.github/workflows/ayar-uygula.yml`; ajan tarafı: `agent/motor/tofu`.
+Ajan bugün gölge kipte: planı sunucuda hesaplar ve günlüğe yazar, uygulamaz; uygulama canlı kiple açılır.
 
 Bugün `tofu/dokploy` boştur: hiçbir Dokploy kaynağı yönetilmiyor. Topluluk sağlayıcısının bizim alanlarımızı karşılayıp
 karşılamadığı ayrıca değerlendiriliyor.
@@ -23,9 +23,9 @@ Paylaşılan modüller yalnız `tofu/moduller/<ad>` altında olur ve yerel yolda
 
 ## State ve şifreleme
 
-- State sunucuda, yalnız ajanın okuyabildiği dizinde tutulacak. Her başarılı uygulamadan sonra şifreli kopyası gece
-  yedeğinin nesne deposuna ayrı bir önek altında konacak; kopya kova kilidi süresince silinemez. State değişmese de
-  haftada bir yeni kopya konacak.
+- State sunucuda, ajanın durum dizininde (yalnız root ve OpenTofu'nun yalıtımlı kullanıcısı okur). Her başarılı
+  uygulamadan sonra şifreli kopyası gece yedeğinin nesne deposuna ayrı bir önek altında konur; kopya kova kilidi
+  süresince silinemez. State değişmese de haftada bir yeni kopya konur.
 - State ve plan dosyası OpenTofu'nun istemci tarafı şifrelemesiyle yazılır (AES-GCM). Ana anahtar OpenBao transit
   motorunda durur ve dışarı çıkmaz; her yazımda yeni bir veri anahtarı üretilir. Her kökün kendi anahtarı vardır.
 - Şifreleme ayarını ajan verir. Kökteki `encryption` bloğu yalnız "zorunlu" der: ayar gelmezse OpenTofu state ve planı
