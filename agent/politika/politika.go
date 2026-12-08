@@ -25,7 +25,7 @@ type Kisi struct {
 	ID    int64
 }
 
-// onaylayicilar production ortamlarının onayını verebilecek kişilerdir. Bugün yalnız Yusuf; tek onaylayıcı bilinçli
+// onaylayicilar production ortamlarının onayını verebilecek kişilerdir. Bugün tek kişi; tek onaylayıcı bilinçli
 // bir sapmadır (ekipte ikinci bir platform sorumlusu yok).
 var onaylayicilar = []Kisi{{Login: "yustyy", ID: 72147465}}
 
@@ -50,9 +50,9 @@ const (
 	// Toplu: ürün yayını; bir ya da birkaç ürün tek onayla production'a çıkar.
 	Toplu Tur = "toplu"
 	// Plan: platform ayarlarındaki bir değişiklik main'e girince ajanın planı (ne değişecek) hesaplaması; onay
-	// gerekmez, çünkü hiçbir şey uygulanmaz. Yusuf bu planı görerek onay verir.
+	// gerekmez, çünkü hiçbir şey uygulanmaz. Onaylayıcı bu planı görerek onay verir.
 	Plan Tur = "plan"
-	// Ayar: Yusuf production-config onayını verdikten sonra o planın uygulanması.
+	// Ayar: onaylayıcı production-config onayını verdikten sonra o planın uygulanması.
 	Ayar Tur = "ayar"
 	// Gorev: onaylı tek seferlik görev (bilet 25).
 	Gorev Tur = "gorev"
@@ -76,7 +76,7 @@ type Kural struct {
 	// Onay: koşu GitHub ortamının onayından geçmiş olmalı (onay geçmişinde bu ortam, "approved", onaylayan listede).
 	Onay bool
 	// Is: koşuda kaydı açan işin adı. Onaylı türlerde bu iş ortamın onayını bekleyen iştir: kayıt bu iş koşarken
-	// açılmış olmalı, plan dosyası da bu iş onay beklemeye başlamadan önce yüklenmiş olmalı (Yusuf onu görerek onaylar).
+	// açılmış olmalı, plan dosyası da bu iş onay beklemeye başlamadan önce yüklenmiş olmalı (onaylayıcı onu görerek onaylar).
 	Is string
 	// Yapit: kaydın planı koşunun "plan-<deneme>" yapıtındaki plan.json'dur. Değilse planı ajan kendisi hesaplamıştır
 	// ve kendi günlüğündedir.
@@ -175,7 +175,7 @@ type Urun struct {
 	// Uygulama: Dokploy appName (Swarm servis adı aynı).
 	Uygulama string
 	// Goc: ürünün veritabanı göçü var mı. Göçsüz üründe doğrulama düşerse ajan kendisi önceki imaja döner; göçlü üründe
-	// durur ve Yusuf'a geri alma yolunu yazar.
+	// durur ve platform sorumlusuna geri alma yolunu yazar.
 	Goc bool
 	// Saglik: dışarıdan çağrılan sağlık adresi; yayından sonra üç kez art arda SaglikKod dönmeli.
 	Saglik    string

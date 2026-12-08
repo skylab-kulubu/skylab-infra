@@ -334,7 +334,7 @@ func (h HTTPSaglik) Kod(ctx context.Context, adres string) (int, error) {
 }
 
 // GeriAlma, doğrulama düşerse ne yapılacağıdır. Göçsüz üründe ajan kendisi önceki özete döner (imaj alanı + dağıtım +
-// doğrulama). Göçlü üründe durur ve Yusuf'a yazar: eski imaj yeni şemada göç kipi açıkken açılmayabilir; geri dönüş
+// doğrulama). Göçlü üründe durur ve platform sorumlusuna yazar: eski imaj yeni şemada göç kipi açıkken açılmayabilir; geri dönüş
 // önce göç kipini kapatmayı ister (bilet 16 ve 32 kapanınca bu da otomatik olur).
 func GeriAlma(u politika.Urun, p plan.Urun) (otomatik bool, satir rapor.Satir) {
 	if !u.Goc {

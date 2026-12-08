@@ -24,7 +24,7 @@ const (
 	SonraGecti SonraSonucu = iota
 	// SonraKosulYok: denetlenecek koşul henüz oluşmadı (ör. ilk gerçek olay gelmedi); bir gün sonra yeniden.
 	SonraKosulYok
-	// SonraDustu: denetim düştü; iş biter, rapor Yusuf'a.
+	// SonraDustu: denetim düştü; iş biter, rapor platform sorumlusuna.
 	SonraDustu
 )
 
