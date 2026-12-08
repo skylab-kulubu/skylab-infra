@@ -1,0 +1,22 @@
+# İş akışlarındaki Action'lar tam SHA'yla sabit; Dependabot ayda bir tek PR'la günceller. Büyük sürüm atlamaları
+# ayrı PR'da gelir, küçük güncellemelerle birlikte yanlışlıkla birleşmez.
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    groups:
+      actions:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+      actions-major:
+        patterns:
+          - "*"
+        update-types:
+          - "major"
+    commit-message:
+      prefix: "ci"

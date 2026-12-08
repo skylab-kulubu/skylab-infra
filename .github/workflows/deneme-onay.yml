@@ -1,0 +1,108 @@
+name: Deneme — onay ve tren itişi
+
+# ADR 0105 bilet 02/03 kabul denemesi. Elle başlatılır ve production ortamının onayını bekler (onay yalnız GitHub
+# arayüzünde verilir; API ile onay yasak). Onaydan sonra:
+#   1. Bu koşunun onay kaydını API'den okur (yayın ajanının onay denetiminin provası): onaylayan ve ortam.
+#   2. app_denemesi açıksa skylab-release kurulumunun depolarını basar (KURULUM DEPOLARI) ve App'in kurulum token'ıyla (yalnız bu depo; contents ve workflows yazma) bir
+#      deneme dalı açar ve bunun push iş akışını (deneme-itis.yml) tetiklediğini görür. GITHUB_TOKEN'ın itişi iş akışı
+#      tetiklemez, App'inki tetikler; tren production push'larını buna dayandırır. Deneme dalı hemen silinir.
+on:
+  workflow_dispatch:
+    inputs:
+      app_denemesi:
+        description: "skylab-release App token'ıyla deneme dalı itişi"
+        type: boolean
+        default: true
+
+permissions: {}
+
+concurrency:
+  group: deneme-onay
+  cancel-in-progress: false
+
+jobs:
+  onay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: production
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Onay kaydı
+        env:
+          GH_TOKEN: ${{ github.token }}
+          R: ${{ github.repository }}
+          KOSU: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          o=$(gh api "repos/$R/actions/runs/$KOSU/approvals" \
+            --jq '[.[] | select(.state == "approved") | {kim: .user.login, ortamlar: [.environments[].name]}]')
+          # Yayın ajanının onay denetimi gibi: production onayı ve onaylayan izin listesinde (ekip.liste değil; ajan
+          # sürümüne gömülü liste, bugün yalnız yustyy).
+          n=$(printf '%s' "$o" | jq '[.[] | select((.ortamlar | index("production")) and .kim == "yustyy")] | length')
+          if [ "$n" -lt 1 ]; then echo "ONAY: KALDI (izinli onaylayandan production onayı yok)"; exit 1; fi
+          { echo "### Onay"; printf '%s' "$o" | jq -r '.[] | "- \(.kim): \(.ortamlar | join(", "))"'; } >> "$GITHUB_STEP_SUMMARY"
+          printf '%s' "$o" | jq -r '.[] | "onaylayan: \(.kim) (\(.ortamlar | join(", ")))"'
+          echo "ONAY: GEÇTİ"
+
+      - name: skylab-release kurulumunun depoları (salt okur token)
+        if: inputs.app_denemesi
+        id: liste
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.SKYLAB_RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.SKYLAB_RELEASE_APP_PRIVATE_KEY }}
+          owner: skylab-kulubu
+          permission-metadata: read
+
+      # repositories verilmez: token kurulumun bütün depolarını görür, fazla seçilmiş depo da listede çıkar
+      # (sihirbazın --deneme/--denetle karşılaştırması bu satırı okur).
+      - name: Kurulum depoları
+        if: inputs.app_denemesi
+        env:
+          GH_TOKEN: ${{ steps.liste.outputs.token }}
+        run: |
+          set -euo pipefail
+          d=$(gh api --paginate 'installation/repositories?per_page=100' --jq '.repositories[].name' | sort | paste -sd' ' -)
+          echo "KURULUM DEPOLARI: $d"
+          echo "### Kurulum depoları: $d" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: skylab-release kurulum token'ı
+        if: inputs.app_denemesi
+        id: tren
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.SKYLAB_RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.SKYLAB_RELEASE_APP_PRIVATE_KEY }}
+          owner: skylab-kulubu
+          repositories: skylab-infra
+          permission-contents: write
+          permission-workflows: write
+
+      - name: Deneme dalı itişi push iş akışını tetikliyor
+        if: inputs.app_denemesi
+        env:
+          TREN_TOKEN: ${{ steps.tren.outputs.token }}
+          GH_TOKEN: ${{ github.token }}
+          R: ${{ github.repository }}
+          KOSU: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          dal="deneme/tren-itis-$KOSU"
+          sha=$(gh api "repos/$R/git/ref/heads/main" --jq .object.sha)
+          trap 'GH_TOKEN=$TREN_TOKEN gh api -X DELETE "repos/$R/git/refs/heads/$dal" >/dev/null 2>&1 || true' EXIT
+          GH_TOKEN=$TREN_TOKEN gh api -X POST "repos/$R/git/refs" -f ref="refs/heads/$dal" -f sha="$sha" --jq .ref
+          for _ in $(seq 1 36); do
+            k=$(gh api "repos/$R/actions/workflows/deneme-itis.yml/runs?branch=$dal&event=push" \
+              --jq '.workflow_runs[0] // empty | "\(.id) \(.actor.login)"')
+            if [ -n "$k" ]; then
+              echo "### Tren itişi: GEÇTİ (koşu ve itişi yapan: $k)" >> "$GITHUB_STEP_SUMMARY"
+              echo "push koşusu ve itişi yapan: $k"
+              echo "TREN İTİŞİ: GEÇTİ"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "TREN İTİŞİ: KALDI (3 dakikada push koşusu yok)"
+          exit 1
