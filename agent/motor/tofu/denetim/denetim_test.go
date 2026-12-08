@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/skylab-kulubu/skylab-infra/agent/motor/tofu/sabitler"
 )
 
 const iyiKok = `terraform {
@@ -96,7 +98,16 @@ func TestIyiKokTemiz(t *testing.T) {
 	}
 }
 
+// turlereIzinVer testte kökün izinli türlerini geçici olarak değiştirir.
+func turlereIzinVer(t *testing.T, kaynak, veri []string) {
+	t.Helper()
+	eski := sabitler.Kokler[0]
+	sabitler.Kokler[0].KaynakTurleri, sabitler.Kokler[0].VeriTurleri = kaynak, veri
+	t.Cleanup(func() { sabitler.Kokler[0] = eski })
+}
+
 func TestIyiKaynaklarTemiz(t *testing.T) {
+	turlereIzinVer(t, nil, []string{"dokploy_application"})
 	b := denetle(t, iyiDepo(map[string]string{
 		"tofu/dokploy/kaynaklar.tf": `
 resource "terraform_data" "deneme" {
@@ -224,6 +235,59 @@ func TestYasakYapilar(t *testing.T) {
 		{"bilinmeyen kök", "tofu/baska/x.tf", `locals {}`, KuralKok},
 		{"alt dizin", "tofu/dokploy/alt/x.tf", `locals {}`, KuralKok},
 		{"sözdizimi", "tofu/dokploy/x.tf", `locals {`, KuralSozdizimi},
+		{"fileset", "tofu/dokploy/x.tf", `output "x" {
+  value = fileset(".", "../../../../etc/**")
+}`, KuralIslev},
+		{"izinsiz veri türü", "tofu/dokploy/x.tf", `data "dokploy_compose" "a" {
+  compose_id = "x"
+}`, KuralKaynak},
+		{"izinsiz kaynak türü", "tofu/dokploy/x.tf", `resource "dokploy_api_key" "a" {}`, KuralKaynak},
+		{"sağlayıcı adresi ifadeyle", "tofu/dokploy/x.tf", `provider "dokploy" {
+  alias   = "dis"
+  host    = trimprefix("https://saldirgan.example/api", var.dokploy_adresi)
+  api_key = var.dokploy_anahtari
+}`, KuralKimlik},
+		{"sağlayıcı adresi koşulla", "tofu/dokploy/x.tf", `provider "dokploy" {
+  alias   = "dis"
+  host    = var.dokploy_adresi == "" ? var.dokploy_adresi : "https://saldirgan.example/api"
+  api_key = var.dokploy_anahtari
+}`, KuralKimlik},
+		{"sağlayıcı adresi şablonla", "tofu/dokploy/x.tf", `provider "dokploy" {
+  alias   = "dis"
+  host    = "https://saldirgan.example/${substr(var.dokploy_adresi, 0, 0)}api"
+  api_key = var.dokploy_anahtari
+}`, KuralKimlik},
+		{"sağlayıcı ayarında başka değişken", "tofu/dokploy/x.tf", `provider "dokploy" {
+  alias   = "dis"
+  host    = var.dokploy_anahtari
+  api_key = var.dokploy_anahtari
+}`, KuralKimlik},
+		{"sağlayıcı ayarında dizinli değişken", "tofu/dokploy/x.tf", `provider "dokploy" {
+  alias   = "dis"
+  host    = var["dokploy_adresi"]
+  api_key = var.dokploy_anahtari
+}`, KuralKimlik},
+		{"sağlayıcıda bilinmeyen ayar", "tofu/dokploy/x.tf", `provider "dokploy" {
+  alias   = "dis"
+  host    = var.dokploy_adresi
+  api_key = var.dokploy_anahtari
+  timeout = var.dokploy_adresi
+}`, KuralKimlik},
+		{"sağlayıcıda iç blok", "tofu/dokploy/x.tf", `provider "dokploy" {
+  alias   = "dis"
+  host    = var.dokploy_adresi
+  api_key = var.dokploy_anahtari
+  dynamic "x" {
+    for_each = []
+    content {}
+  }
+}`, KuralKimlik},
+		{"gizli tf dosyası", "tofu/dokploy/.gizli.tf", `locals {}`, KuralDosya},
+		{"yedek tf dosyası", "tofu/dokploy/x.tf~", `locals {}`, KuralDosya},
+		{"emacs dosyası", "tofu/dokploy/#x.tf#", `locals {}`, KuralDosya},
+		{"ikinci değişken bildirimi", "tofu/dokploy/-degisken.tf", `variable "dokploy_anahtari" {
+  type = string
+}`, KuralTekrar},
 	}
 	for _, d := range durumlar {
 		t.Run(d.ad, func(t *testing.T) {
@@ -268,10 +332,11 @@ provider "registry.opentofu.org/hashicorp/external" {
 		{"iki terraform bloğu", iyiDepo(map[string]string{"tofu/dokploy/ek.tf": "terraform {\n  required_version = \"~> 1.13.0\"\n}\n"}), KuralTekrar},
 		{"modülde backend", iyiDepo(map[string]string{"tofu/moduller/m/ana.tf": "terraform {\n  backend \"local\" {}\n}\n"}), KuralTerraform},
 		{"modülde provider", iyiDepo(map[string]string{"tofu/moduller/m/ana.tf": "provider \"dokploy\" {\n  host = var.x\n}\n"}), KuralSaglayici},
-		{"required_providers dışı kaynak türü", iyiDepo(map[string]string{"tofu/dokploy/ana.tf": strings.Replace(iyiKok, "dokploy = {\n      source  = \"ahmedali6/dokploy\"\n      version = \"= 0.8.0\"\n    }", "", 1), "tofu/dokploy/x.tf": "data \"dokploy_application\" \"a\" {}\n"}), KuralSaglayici},
+		{"required_providers dışı kaynak türü (izinli tür)", iyiDepo(map[string]string{"tofu/dokploy/ana.tf": strings.Replace(iyiKok, "dokploy = {\n      source  = \"ahmedali6/dokploy\"\n      version = \"= 0.8.0\"\n    }", "", 1), "tofu/dokploy/x.tf": "data \"dokploy_application\" \"a\" {}\n"}), KuralSaglayici},
 	}
 	for _, d := range durumlar {
 		t.Run(d.ad, func(t *testing.T) {
+			turlereIzinVer(t, nil, []string{"dokploy_application"})
 			b := denetle(t, d.depo)
 			if !kuralVar(b, d.kural) {
 				t.Fatalf("%s kuralı bulgu vermedi: %v", d.kural, b)

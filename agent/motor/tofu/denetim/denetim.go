@@ -35,10 +35,11 @@ type Bulgu struct {
 }
 
 func (b Bulgu) String() string {
+	// Dosya adı tırnaklı basılır: yeni satır taşıyan bir ad CI günlüğüne komut satırı sokamasın.
 	if b.Satir > 0 {
-		return fmt.Sprintf("%s:%d: [%s] %s", b.Dosya, b.Satir, b.Kural, b.Ileti)
+		return fmt.Sprintf("%q:%d: [%s] %q", b.Dosya, b.Satir, b.Kural, b.Ileti)
 	}
-	return fmt.Sprintf("%s: [%s] %s", b.Dosya, b.Kural, b.Ileti)
+	return fmt.Sprintf("%q: [%s] %q", b.Dosya, b.Kural, b.Ileti)
 }
 
 // Kurallar (bulgu kimlikleri).
@@ -64,12 +65,13 @@ var izinliUstBloklar = []string{"terraform", "provider", "resource", "data", "mo
 
 // dosyaIslevleri ilk bağımsız değişkeni bir dosya yolu olan işlevlerdir.
 var dosyaIslevleri = []string{"file", "filebase64", "filebase64sha256", "filebase64sha512", "filemd5", "filesha1",
-	"filesha256", "filesha512", "fileexists", "fileset"}
+	"filesha256", "filesha512", "fileexists"}
 
 // yasakIslevler hiç kullanılamaz. pathexpand kullanıcının ev dizinini açar. templatefile ve templatestring bir metni
 // şablon olarak yorumlar ve şablonun içinden her işlev çağrılabilir: depodaki bir metin dosyası ya da kaçışlı bir dize
 // file("/etc/…") çağırıp yol kuralını aşardı.
-var yasakIslevler = []string{"pathexpand", "templatefile", "templatestring"}
+// fileset deseni yolla birleştirir; desendeki ".." dizinin dışındaki dosya adlarını listeler.
+var yasakIslevler = []string{"pathexpand", "templatefile", "templatestring", "fileset"}
 
 // Denetle depo kökündeki (depo) tofu/ dizinini denetler. Bulgular dosya ve satır sırasıyla döner; hata yalnız dosya
 // sistemi okunamadığında döner.
@@ -127,6 +129,7 @@ type kokDurumu struct {
 	kilit      bool
 	// degiskenler: değişken adı → gizli ve geçici mi; saglayiciDegiskenleri: sağlayıcı ayarında kullanılanlar.
 	degiskenler           map[string]bool
+	degiskenSayisi        map[string]int
 	saglayiciDegiskenleri map[string]int
 	kaynakTurleri         []turKullanimi
 }
@@ -169,6 +172,13 @@ func (d *denetci) kokBul(goreli string) (k *kokDurumu, modul bool) {
 
 func (d *denetci) dosya(goreli, tam string) error {
 	ad := path.Base(goreli)
+	// OpenTofu "." ile başlayan, "~" ile biten ve "#…#" biçimindeki dosyaları yok sayar. Denetim bunları okursa iki
+	// taraf farklı yapılandırma görür (ör. değişkeni yalnız denetimin gördüğü bir dosyada gizli bildirmek).
+	if (strings.HasPrefix(ad, ".") && ad != ".terraform.lock.hcl" && !(ad == ".tflint.hcl" && path.Dir(goreli) == sabitler.AyarDizini)) ||
+		strings.HasSuffix(ad, "~") || (len(ad) > 1 && strings.HasPrefix(ad, "#") && strings.HasSuffix(ad, "#")) {
+		d.ekle(goreli, 0, KuralDosya, "OpenTofu'nun yok saydığı dosya adı yasak (. ile başlayan, ~ ile biten, #…#)")
+		return nil
+	}
 	switch {
 	case strings.HasSuffix(ad, ".md"):
 		return nil
@@ -368,7 +378,7 @@ func (d *denetci) gerekliSaglayicilar(dosya string, b *hclsyntax.Block, k *kokDu
 			return x.AsString()
 		}
 		for ad := range v.Type().AttributeTypes() {
-			if ad != "source" && ad != "version" && ad != "configuration_aliases" {
+			if ad != "source" && ad != "version" {
 				d.ekle(dosya, satirOf(a.SrcRange), KuralSaglayici, yerel+": izinsiz alan "+ad)
 			}
 		}
@@ -401,37 +411,54 @@ func (d *denetci) saglayiciBlogu(dosya string, b *hclsyntax.Block, k *kokDurumu)
 		d.ekle(dosya, satirOf(b.TypeRange), KuralSaglayici, "provider bloğu tek etiket taşır")
 		return
 	}
-	if !izinliTur(b.Labels[0]) {
+	s, ok := saglayiciTuru(b.Labels[0])
+	if !ok {
 		d.ekle(dosya, satirOf(b.TypeRange), KuralSaglayici, "izinsiz sağlayıcı: "+b.Labels[0])
+		return
+	}
+	for _, ic := range b.Body.Blocks {
+		d.ekle(dosya, satirOf(ic.TypeRange), KuralKimlik, "provider bloğunda iç blok olamaz: "+ic.Type)
 	}
 	for ad, a := range b.Body.Attributes {
 		if ad == "alias" {
+			v, diags := a.Expr.Value(nil)
+			if diags.HasErrors() || v.Type() != cty.String || v.IsNull() {
+				d.ekle(dosya, satirOf(a.SrcRange), KuralKimlik, "alias sabit bir dize olmalı")
+			}
 			continue
 		}
-		// Sağlayıcı ayarı yalnız değişkenlerden gelir ve o değişkenler gizli ve geçici olmalı: adres ve anahtarı ajan
-		// verir; plan ve state dosyasına girmez.
-		vars := a.Expr.Variables()
-		if len(vars) == 0 {
-			d.ekle(dosya, satirOf(a.SrcRange), KuralKimlik, ad+": sağlayıcı ayarı sabit değer olamaz; ajanın verdiği değişkenden gelir")
+		// Sağlayıcı ayarı yalnız ajanın verdiği değişkenin kendisi olur (ifade, işlev, birleştirme yok): adresi ve
+		// anahtarı başka bir yere yönlendirmek mümkün olmasın.
+		beklenen, ok := s.Ayarlar[ad]
+		if !ok {
+			d.ekle(dosya, satirOf(a.SrcRange), KuralKimlik, ad+": bu sağlayıcıda izinli bir ayar değil")
 			continue
 		}
-		for _, t := range vars {
-			if t.RootName() != "var" || len(t) < 2 {
-				d.ekle(dosya, satirOf(a.SrcRange), KuralKimlik, ad+": sağlayıcı ayarı yalnız var.<ad> olabilir")
-				continue
+		t, diags := hcl.AbsTraversalForExpr(a.Expr)
+		adi, isim := hcl.TraverseAttr{}, false
+		if !diags.HasErrors() && len(t) == 2 && t.RootName() == "var" {
+			adi, isim = t[1].(hcl.TraverseAttr)
+		}
+		if !isim || adi.Name != beklenen {
+			d.ekle(dosya, satirOf(a.SrcRange), KuralKimlik, ad+": yalnız var."+beklenen+" olabilir (ifade ya da sabit değer yok)")
+			continue
+		}
+		if k != nil {
+			if k.saglayiciDegiskenleri == nil {
+				k.saglayiciDegiskenleri = map[string]int{}
 			}
-			adi, ok := t[1].(hcl.TraverseAttr)
-			if !ok {
-				continue
-			}
-			if k != nil {
-				if k.saglayiciDegiskenleri == nil {
-					k.saglayiciDegiskenleri = map[string]int{}
-				}
-				k.saglayiciDegiskenleri[adi.Name] = satirOf(a.SrcRange)
-			}
+			k.saglayiciDegiskenleri[adi.Name] = satirOf(a.SrcRange)
 		}
 	}
+}
+
+func saglayiciTuru(tur string) (sabitler.Saglayici, bool) {
+	for _, s := range sabitler.Saglayicilar {
+		if s.Tur == tur {
+			return s, true
+		}
+	}
+	return sabitler.Saglayici{}, false
 }
 
 func izinliTur(tur string) bool {
@@ -461,6 +488,10 @@ func (d *denetci) kaynakBlogu(dosya string, b *hclsyntax.Block, k *kokDurumu) {
 			d.ekle(dosya, satirOf(b.TypeRange), KuralKaynak, "izinsiz kaynak türü: "+tur+" (external, http, local, null gibi sağlayıcılar yasak)")
 			return
 		}
+		if !turIzinli(k, tur, veri) {
+			d.ekle(dosya, satirOf(b.TypeRange), KuralKaynak, b.Type+" "+tur+": kökün izinli türler listesinde değil (ajanın sabitleri)")
+			return
+		}
 		if k != nil {
 			k.kaynakTurleri = append(k.kaynakTurleri, turKullanimi{dosya: dosya, satir: satirOf(b.TypeRange), tur: onek, veri: veri})
 		}
@@ -470,6 +501,25 @@ func (d *denetci) kaynakBlogu(dosya string, b *hclsyntax.Block, k *kokDurumu) {
 			d.ekle(dosya, satirOf(a.SrcRange), KuralSaglayici, "provider meta değişkeni izinli bir sağlayıcıyı göstermeli")
 		}
 	}
+}
+
+// turIzinli türün kökün (modülde bütün köklerin birleşiminin) izinli listesinde olup olmadığını söyler.
+func turIzinli(k *kokDurumu, tur string, veri bool) bool {
+	liste := func(x sabitler.Kok) []string {
+		if veri {
+			return x.VeriTurleri
+		}
+		return x.KaynakTurleri
+	}
+	if k != nil {
+		return slices.Contains(liste(k.kok), tur)
+	}
+	for _, x := range sabitler.Kokler {
+		if slices.Contains(liste(x), tur) {
+			return true
+		}
+	}
+	return false
 }
 
 func (d *denetci) modulBlogu(dosya string, b *hclsyntax.Block) {
@@ -511,7 +561,9 @@ func (d *denetci) degiskenBlogu(b *hclsyntax.Block, k *kokDurumu) {
 	}
 	if k.degiskenler == nil {
 		k.degiskenler = map[string]bool{}
+		k.degiskenSayisi = map[string]int{}
 	}
+	k.degiskenSayisi[b.Labels[0]]++
 	_, varsayilan := b.Body.Attributes["default"]
 	k.degiskenler[b.Labels[0]] = dogru("sensitive") && dogru("ephemeral") && !varsayilan
 }
@@ -539,8 +591,9 @@ func (d *denetci) ifadeler(dosya string, g *hclsyntax.Body) {
 	})
 }
 
-// guvenliYol bir dosya yolu ifadesinin modülün kendi dizini altında kaldığını denetler: ya sabit göreli bir dize
-// (mutlak değil, ~ ile başlamaz, .. taşımaz) ya da "${path.module}/<sabit göreli yol>".
+// guvenliYol bir dosya yolu ifadesinin yapılandırmanın içinde kaldığını denetler: ya sabit göreli bir dize (OpenTofu
+// bunu çalışma dizinine, yani kök modüle göre çözer; mutlak değil, ~ ile başlamaz, .. taşımaz) ya da
+// "${path.module}/<sabit göreli yol>" (modülün kendi dizini).
 func guvenliYol(e hclsyntax.Expression) bool {
 	sabit := func(s string) bool {
 		return s != "" && !strings.HasPrefix(s, "/") && !strings.HasPrefix(s, "~") && !strings.Contains(s, "\\") &&
@@ -617,7 +670,12 @@ func (d *denetci) kokleriBitir() {
 			continue
 		}
 		if k.terraform != 1 {
-			d.ekle(dz, 0, KuralTekrar, "kökte tam bir terraform bloğu olmalı")
+			d.ekle(dz, 0, KuralTekrar, "kökte yalnız bir terraform bloğu olmalı")
+		}
+		for ad, n := range k.degiskenSayisi {
+			if n > 1 {
+				d.ekle(dz, 0, KuralTekrar, "değişken iki kez bildirilmiş: "+ad)
+			}
 		}
 		if !k.backend {
 			d.ekle(dz, 0, KuralTerraform, `kökte boş backend "local" {} olmalı`)

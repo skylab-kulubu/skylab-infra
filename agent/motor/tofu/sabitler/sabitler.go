@@ -60,6 +60,9 @@ type Saglayici struct {
 	Ozetler map[Platform]string
 	// AdresBicimi zip dosyasının indirme adresidir; %[1]s sürüm, %[2]s platform.
 	AdresBicimi string
+	// Ayarlar provider bloğunda yazılabilecek öznitelikler ve her birinin tam olarak gösterebileceği değişken
+	// (var.<ad>): değeri ajan verir, değişken gizli ve geçicidir. Başka öznitelik, iç blok ya da ifade yok.
+	Ayarlar map[string]string
 	// OzetListesiBicimi imzalı SHA256SUMS dosyasının adresidir (%[1]s sürüm); imzası aynı ad + ".sig".
 	OzetListesiBicimi string
 	// ImzaParmakIzi sürüm dosyalarını imzalayan anahtarın parmak izi; AnahtarAdresi anahtarın yayımlandığı yer
@@ -96,6 +99,7 @@ var Dokploy = Saglayici{
 		DarwinARM64: "2c221ad81b20b131d0f7231b500665db5d37b5d83cdd1ea0228fef2b2a3b0114",
 	},
 	AdresBicimi:       "https://github.com/ahmedali6/terraform-provider-dokploy/releases/download/v%[1]s/terraform-provider-dokploy_%[1]s_%[2]s.zip",
+	Ayarlar:           map[string]string{"host": "dokploy_adresi", "api_key": "dokploy_anahtari"},
 	OzetListesiBicimi: "https://github.com/ahmedali6/terraform-provider-dokploy/releases/download/v%[1]s/terraform-provider-dokploy_%[1]s_SHA256SUMS",
 	// Anahtar kayıt defterinin sağlayıcı imza anahtarları uç noktasında yayımlı (JSON, gpg_public_keys).
 	ImzaParmakIzi: "3395146F57626DCB912E74C311BF68CC942C3A8C",
@@ -133,6 +137,11 @@ type Kok struct {
 	Dizin string
 	// Saglayicilar kökün kullanabileceği sağlayıcıların kaynak adresleridir (izinli listenin alt kümesi).
 	Saglayicilar []string
+	// KaynakTurleri ve VeriTurleri kökte (ve çağırdığı modüllerde) kullanılabilecek kaynak ve veri kaynağı türleridir.
+	// Listede olmayan tür reddedilir: sağlayıcının her türü güvenli değildir (ör. sunucuda konteyner açan ya da gizli
+	// alan okuyan türler). Yerleşik terraform_data her zaman izinlidir.
+	KaynakTurleri []string
+	VeriTurleri   []string
 	// TransitAnahtari state ve plan şifrelemesinin OpenBao transit anahtarıdır. Her state'in kendi anahtarı vardır:
 	// bir anahtarın ya da kimliğin açığa çıkması öbür state'leri açmaz (OpenTofu rehberinin önerisi).
 	TransitAnahtari string
@@ -152,6 +161,8 @@ const TransitYolu = "transit/prod"
 
 // Kokler depodaki kök modüllerdir.
 var Kokler = []Kok{
+	// Dokploy kökünde bugün hiçbir tür izinli değil: hangi kaynakların yönetileceği sağlayıcı değerlendirmesinden sonra
+	// karara bağlanır.
 	{Ad: "dokploy", Dizin: "tofu/dokploy", Saglayicilar: []string{"ahmedali6/dokploy"}, TransitAnahtari: "tofu-dokploy",
 		Kimlikler: []Kimlik{KimlikDokploy}},
 }
