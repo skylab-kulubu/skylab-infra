@@ -229,21 +229,31 @@ func (o *Olcum) Kos(ctx context.Context) (OlcumRaporu, error) {
 	return r, nil
 }
 
-// kilitDosyasi geçici kökün kilit dosyasıdır: sabit sürüm ve sabit zip özetleri (yerel ayna bunlarla doğrulanır).
-func kilitDosyasi() string {
+// kilitDosyasi geçici kökün kilit dosyasıdır: sabit sürüm, sabit zip özetleri (zh:) ve aynadaki (sabit özetle
+// doğrulanmış) zip'in içerik özeti (h1:). OpenTofu kurulu paketi h1 ile, aynadaki arşivi zh ile doğrular.
+func kilitDosyasi(ayna string) (string, error) {
 	s := sabitler.Dokploy
-	var ozetler []string
+	zipYolu := filepath.Join(ayna, filepath.FromSlash(s.TamAdres), s.ZipAdi(arac.Platform()))
+	b, err := os.ReadFile(zipYolu)
+	if err != nil {
+		return "", fmt.Errorf("aynadaki sağlayıcı okunamadı: %w", err)
+	}
+	h1, err := arac.H1(b)
+	if err != nil {
+		return "", err
+	}
+	ozetler := []string{h1}
 	for _, oz := range s.Ozetler {
 		ozetler = append(ozetler, "zh:"+oz)
 	}
 	slices.Sort(ozetler)
-	var b strings.Builder
-	fmt.Fprintf(&b, "provider %q {\n  version     = %q\n  constraints = %q\n  hashes = [\n", s.TamAdres, s.Surum, s.Surum)
+	var k strings.Builder
+	fmt.Fprintf(&k, "provider %q {\n  version     = %q\n  constraints = %q\n  hashes = [\n", s.TamAdres, s.Surum, s.Surum)
 	for _, o := range ozetler {
-		fmt.Fprintf(&b, "    %q,\n", o)
+		fmt.Fprintf(&k, "    %q,\n", o)
 	}
-	b.WriteString("  ]\n}\n")
-	return b.String()
+	k.WriteString("  ]\n}\n")
+	return k.String(), nil
 }
 
 // planla geçici kökte içe aktarmayı planlar; düşen kaynakları (okunamayan ya da yapılandırması eksik) çıkarıp en çok
@@ -265,7 +275,11 @@ func (o *Olcum) planla(ctx context.Context, r *OlcumRaporu, hedefler []hedef) ([
 			return nil, err
 		}
 	}
-	if err := yazAtomik(filepath.Join(kok, ".terraform.lock.hcl"), []byte(kilitDosyasi())); err != nil {
+	kilit, err := kilitDosyasi(a.Ayna)
+	if err != nil {
+		return nil, err
+	}
+	if err := yazAtomik(filepath.Join(kok, ".terraform.lock.hcl"), []byte(kilit)); err != nil {
 		return nil, err
 	}
 	dv, err := dokployVekili(o.DokployAdresi, o.Dokploy, olcumOkumaUclari, nil, true, o.gunluk)
