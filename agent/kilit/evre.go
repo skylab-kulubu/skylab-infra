@@ -119,3 +119,8 @@ func sahipAdi(ad string) string {
 	}
 	return b.String()
 }
+
+// AjanAdi ajanın sahip satırındaki adıdır (sözleşme madde 7): "<ortam>/<dağıtım kimliği> <ürün>".
+func AjanAdi(ortam string, dagitim int64, urun string) string {
+	return fmt.Sprintf("%s/%d %s", ortam, dagitim, urun)
+}

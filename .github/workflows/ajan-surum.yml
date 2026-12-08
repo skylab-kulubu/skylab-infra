@@ -1,0 +1,89 @@
+name: Yayın ajanı sürümü
+
+# Yayın ajanının (skylab-deployer) bir sürümünü yayımlar: main'in o anki commit'inde testleri koşar, ikiliyi bir kez
+# derler (linux/amd64 ve linux/arm64, -trimpath, CGO kapalı), GitHub artifact attestation ile kaynak kanıtını imzalar ve
+# vX.Y.Z etiketli bir GitHub Release'e koyar. Aynı sürüm ikinci kez derlenmez: etiket varsa iş durur. Kurulum
+# sihirbazı (bilet 07) ikiliyi indirip kanıtı doğrular:
+#   gh attestation verify skylab-deployer-linux-amd64 --repo skylab-kulubu/skylab-infra \
+#     --signer-workflow skylab-kulubu/skylab-infra/.github/workflows/ajan-surum.yml --source-ref refs/heads/main \
+#     --deny-self-hosted-runners
+#   sha256sum -c SHA256SUMS --ignore-missing
+# Ürünlerin "bir kez derle, aynı baytı yayımla" kuralı: https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0103-products-are-versioned-with-semver-and-a-release-tags-the-image-built-once-on-main.md
+on:
+  workflow_dispatch:
+    inputs:
+      surum:
+        description: "Sürüm (vX.Y.Z; production'a girene dek v0.x)"
+        type: string
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: ajan-surum
+  cancel-in-progress: false
+
+jobs:
+  surum:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Sürüm adı ve etiket
+        env:
+          SURUM: ${{ inputs.surum }}
+          GH_TOKEN: ${{ github.token }}
+          R: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          [[ $SURUM =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "sürüm vX.Y.Z biçiminde değil" >&2; exit 1; }
+          if gh api "repos/$R/git/ref/tags/$SURUM" >/dev/null 2>&1; then
+            echo "$SURUM etiketi zaten var: aynı sürüm ikinci kez derlenmez" >&2
+            exit 1
+          fi
+
+      - name: Test
+        run: go test -race -count=1 ./agent/...
+
+      - name: Derle
+        env:
+          SURUM: ${{ inputs.surum }}
+        run: |
+          set -euo pipefail
+          mkdir dist
+          for mimari in amd64 arm64; do
+            CGO_ENABLED=0 GOOS=linux GOARCH=$mimari go build -trimpath -ldflags "-s -w -X main.surum=$SURUM" \
+              -o "dist/skylab-deployer-linux-$mimari" ./agent/cmd/skylab-deployer
+          done
+          (cd dist && sha256sum skylab-deployer-linux-* > SHA256SUMS)
+          cat dist/SHA256SUMS
+
+      - name: Kaynak kanıtı (artifact attestation)
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/skylab-deployer-linux-*
+
+      - name: GitHub Release
+        env:
+          SURUM: ${{ inputs.surum }}
+          GH_TOKEN: ${{ github.token }}
+          R: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          printf 'Yayın ajanı %s. Kaynak: main %s. İkililer bu koşuda bir kez derlendi; kaynak kanıtı GitHub artifact attestation.\n' \
+            "$SURUM" "$GITHUB_SHA" > dist/not.md
+          gh release create "$SURUM" --repo "$R" --target "$GITHUB_SHA" --title "skylab-deployer $SURUM" \
+            --notes-file dist/not.md dist/skylab-deployer-linux-amd64 dist/skylab-deployer-linux-arm64 dist/SHA256SUMS

@@ -24,8 +24,12 @@ type Adim struct {
 	Kanit func(ctx context.Context) (bool, error)
 }
 
-// Bekle, adımın şimdi koşamayacağını söyler (ör. gece rotasyonu koşuyor); iş sonra aynı adımdan sürer.
-type Bekle struct{ Neden string }
+// Bekle, adımın şimdi koşamayacağını söyler (ör. gece rotasyonu koşuyor); iş sonra aynı adımdan sürer. Yeni,
+// Yurutucu'nun bu beklemeyi günlüğe yeni yazdığını söyler (aynı adım aynı nedenle art arda beklerse bir kez yazılır).
+type Bekle struct {
+	Neden string
+	Yeni  bool
+}
 
 func (b *Bekle) Error() string { return "bekle: " + b.Neden }
 
@@ -78,15 +82,15 @@ func (y *Yurutucu) adim(ctx context.Context, a Adim, golge bool) error {
 	if err != nil {
 		return err
 	}
+	if a.Yazar && var_ && son.Sonuc == gunluk.SonucKanitTutmuyor {
+		// Kalıcı: insan günlüğü temizleyene dek bu adım ne kanıtla ne yeniden koşar; gölge kip de bu sonucu ezmez.
+		return ErrKanitTutmuyor
+	}
 	if a.Yazar && golge {
 		if !var_ || son.Sonuc != gunluk.SonucAtlandi {
 			return y.Kayit.AdimYaz(a.Ad, gunluk.SonucAtlandi, "gölge kip: yazılmadı")
 		}
 		return nil
-	}
-	if a.Yazar && var_ && son.Sonuc == gunluk.SonucKanitTutmuyor {
-		// Kalıcı: insan günlüğü temizleyene dek bu adım ne kanıtla ne yeniden koşar.
-		return ErrKanitTutmuyor
 	}
 	switch {
 	case a.Yazar && var_:
@@ -118,7 +122,10 @@ func (y *Yurutucu) adim(ctx context.Context, a Adim, golge bool) error {
 	if err != nil {
 		var b *Bekle
 		if errors.As(err, &b) {
-			_ = y.Kayit.AdimYaz(a.Ad, gunluk.SonucBekle, b.Neden)
+			if !var_ || son.Sonuc != gunluk.SonucBekle || son.Kanit != b.Neden {
+				b.Yeni = true
+				_ = y.Kayit.AdimYaz(a.Ad, gunluk.SonucBekle, b.Neden)
+			}
 			return err
 		}
 		_ = y.Kayit.AdimYaz(a.Ad, gunluk.SonucKaldi, kanit)

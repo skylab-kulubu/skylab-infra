@@ -1,0 +1,462 @@
+// Package ajan, yayın ajanının ana döngüsüdür: GitHub'daki dağıtım kayıtlarını yoklar, doğrular, günlüğe alır ve
+// işi adım adım koşturur; ajan yeniden başlarsa yarım kalan işleri günlükten sürer; zamanı gelen sonra denetimlerini
+// koşar.
+//
+// Bu sürüm yalnız gölge kipte çalışır: ajan sunucuya, Dokploy'a ya da GitHub'a hiçbir şey yazmaz. Sihirbaz yayını
+// yaparken ajan aynı yayını izler; hazırlık ve doğrulama denetimlerini koşar ve sonucunu sunucuda basar, böylece
+// sihirbazın çıktısıyla karşılaştırılabilir (pilot, bilet 12). Yazan adımlar ("uygula") günlüğe "gölge kip:
+// yazılmadı" diye geçer. Canlı kip bilet 13'te açılır.
+package ajan
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"slices"
+	"time"
+
+	"github.com/skylab-kulubu/skylab-infra/agent/adim"
+	"github.com/skylab-kulubu/skylab-infra/agent/github"
+	"github.com/skylab-kulubu/skylab-infra/agent/gunluk"
+	"github.com/skylab-kulubu/skylab-infra/agent/kayit"
+	"github.com/skylab-kulubu/skylab-infra/agent/kilit"
+	"github.com/skylab-kulubu/skylab-infra/agent/motor"
+	"github.com/skylab-kulubu/skylab-infra/agent/plan"
+	"github.com/skylab-kulubu/skylab-infra/agent/politika"
+	"github.com/skylab-kulubu/skylab-infra/agent/rapor"
+	"github.com/skylab-kulubu/skylab-infra/agent/sunucu"
+)
+
+// GitHub ajanın GitHub'dan okuduklarıdır.
+type GitHub interface {
+	Dagitimlar(ctx context.Context, ortam string) ([]github.Dagitim, error)
+}
+
+// Ulasim Dokploy API'sine ulaşılıp anahtarın kabul edildiğini söyler.
+type Ulasim interface {
+	Ulasilabilir(ctx context.Context) error
+}
+
+// Ajan ana döngüdür.
+type Ajan struct {
+	GitHub      GitHub
+	Dogrulayici *kayit.Dogrulayici
+	Gunluk      *gunluk.Gunluk
+	Kapilar     kilit.Kapilar
+	// OrtakKilit ve ProcLocks: gölge kipte ortak kilit alınmaz, yalnız durumu okunur.
+	OrtakKilit string
+	ProcLocks  string
+	Dokploy    Ulasim
+	Denetci    *sunucu.Denetci
+	Motorlar   []motor.Motor
+	Tam        *rapor.TamGunluk
+	// Cikti özet satırlarının yazıldığı yer (servis olarak systemd günlüğü).
+	Cikti io.Writer
+	Saat  func() time.Time
+	// YenidenDenetle geçmiş salt okur adımları yeniden koşturur (açık istek).
+	YenidenDenetle bool
+
+	bizimDegil map[int64]bool
+}
+
+func (a *Ajan) simdi() time.Time {
+	if a.Saat != nil {
+		return a.Saat()
+	}
+	return time.Now()
+}
+
+// yaz özet satırlarını çıktıya ve tam günlüğe yazar. Satırlar rapor.Yeni'den geçmiştir (izinli biçim).
+func (a *Ajan) yaz(id int64, satirlar ...rapor.Satir) {
+	for _, s := range satirlar {
+		if a.Cikti != nil {
+			fmt.Fprintf(a.Cikti, "[%d] %s\n", id, s.Metin())
+		}
+		a.tam("[%d] %s", id, s.Metin())
+	}
+}
+
+func (a *Ajan) tam(format string, x ...any) {
+	if a.Tam != nil {
+		_ = a.Tam.Yaz(format, x...)
+	}
+}
+
+// Yokla izlenen ortamların son kayıtlarını okur; yeni ve ajanın olan her kaydı doğrular, günlüğe alır ve işler.
+// Dönen kimlikler bu turda işlenen kayıtlardır.
+func (a *Ajan) Yokla(ctx context.Context) []int64 {
+	if a.bizimDegil == nil {
+		a.bizimDegil = map[int64]bool{}
+	}
+	var islenen []int64
+	for _, ortam := range politika.IzlenenOrtamlar() {
+		ds, err := a.GitHub.Dagitimlar(ctx, ortam)
+		if err != nil {
+			a.tam("yoklama %s: %v", ortam, err)
+			continue
+		}
+		slices.SortFunc(ds, func(x, y github.Dagitim) int { return x.Olusturma.Compare(y.Olusturma) })
+		for _, d := range ds {
+			if a.simdi().Sub(d.Olusturma) > politika.KayitPenceresi || a.bizimDegil[d.ID] {
+				continue
+			}
+			if b, err := a.Gunluk.DagitimIslendi(d.ID); err != nil || b {
+				continue
+			}
+			if a.al(ctx, d) {
+				islenen = append(islenen, d.ID)
+			}
+		}
+	}
+	return islenen
+}
+
+// al bir kaydı doğrular; geçerse günlüğe alır ve işler.
+func (a *Ajan) al(ctx context.Context, d github.Dagitim) bool {
+	v, err := a.Dogrulayici.Dogrula(ctx, d)
+	b := gunluk.Bilgi{ID: d.ID, Tur: v.Kural.Tur, Ortam: d.Ortam, Kosu: v.Yuk.Kosu, Deneme: v.Yuk.Deneme, SHA: d.SHA,
+		PlanSHA256: v.Yuk.PlanSHA256, Kip: gunluk.KipGolge}
+	switch n, red := kayit.RetNedeni(err); {
+	case errors.Is(err, kayit.ErrBizimDegil):
+		a.bizimDegil[d.ID] = true
+		return false
+	case red:
+		if e := a.Gunluk.Reddet(b, string(n)); e == nil {
+			a.yaz(d.ID, rapor.Yeni("dogrula", "", rapor.Kaldi, "kayıt reddedildi: "+n.Aciklama()))
+		}
+		return false
+	case err != nil:
+		a.tam("[%d] doğrulama geçici hata (%s): %v", d.ID, github.HataSinifi(err), err)
+		return false
+	}
+	k, err := a.Gunluk.Sahiplen(b, v.PlanHam)
+	if err != nil {
+		if !errors.Is(err, gunluk.ErrIslenmis) {
+			a.tam("[%d] günlüğe alınamadı: %v", d.ID, err)
+		}
+		return false
+	}
+	a.yaz(d.ID, rapor.Yeni("dogrula", "", rapor.Gecti, fmt.Sprintf("%s kaydı onaylı (koşu %d, deneme %d)", v.Kural.Tur, v.Yuk.Kosu, v.Yuk.Deneme)))
+	_ = k.AdimYaz("dogrula", gunluk.SonucGecti, "kayıt onaylı")
+	a.Sur(ctx, k)
+	return true
+}
+
+// SurenleriSur günlükte "sürüyor" olan kayıtları (atla dışındakiler) sürer.
+func (a *Ajan) SurenleriSur(ctx context.Context, atla []int64) {
+	ids, err := a.Gunluk.Suren()
+	if err != nil {
+		a.tam("süren kayıtlar okunamadı: %v", err)
+		return
+	}
+	for _, id := range ids {
+		if slices.Contains(atla, id) {
+			continue
+		}
+		k, err := a.Gunluk.Kayit(id)
+		if err != nil {
+			a.tam("[%d] günlük kaydı açılamadı: %v", id, err)
+			continue
+		}
+		a.Sur(ctx, k)
+	}
+}
+
+// Sur bir kaydın adımlarını kaldığı yerden koşturur ve sonucunu günlüğe ve rapora yazar.
+func (a *Ajan) Sur(ctx context.Context, k *gunluk.Kayit) {
+	b, err := k.Bilgi()
+	if err != nil {
+		a.tam("[%d] kayıt bilgisi okunamadı: %v", k.ID, err)
+		return
+	}
+	adimlar, err := a.adimlar(k, b)
+	if err != nil {
+		_ = k.DurumYaz(gunluk.DurumKaldi, "plan")
+		a.yaz(k.ID, rapor.Yeni("sur", "", rapor.Kaldi, "günlükteki plan okunamadı"))
+		return
+	}
+	y := &adim.Yurutucu{Kayit: k, Golge: true, YenidenDenetle: a.YenidenDenetle}
+	err = y.Yurut(ctx, adimlar)
+	var bekle *adim.Bekle
+	var elle *adim.ElleKurtarildi
+	switch {
+	case err == nil:
+		_ = k.DurumYaz(gunluk.DurumBitti, "")
+		a.yaz(k.ID, rapor.Yeni("sonuc", "", rapor.Gecti, "gölge kip: bütün denetimler geçti, hiçbir şey yazılmadı"))
+	case errors.As(err, &bekle):
+		if bekle.Yeni {
+			a.yaz(k.ID, rapor.Yeni("sonuc", "", rapor.Bekle, bekle.Neden))
+		}
+	case errors.As(err, &elle):
+		_ = k.DurumYaz(gunluk.DurumElleKurtarildi, elle.Sonuc)
+		a.yaz(k.ID, rapor.Yeni("sonuc", "", rapor.Bilgi, "elle kurtarıldı ("+elle.Sonuc+"); ajan bu işte hiçbir şey yazmadı"))
+	default:
+		_ = k.DurumYaz(gunluk.DurumKaldi, "")
+		a.tam("[%d] durdu: %v", k.ID, err)
+		a.yaz(k.ID, rapor.Yeni("sonuc", "", rapor.Kaldi, "durdu; canlı kipte Yusuf'a posta giderdi"))
+	}
+}
+
+// adimlar kaydın türüne göre adımlarıdır.
+func (a *Ajan) adimlar(k *gunluk.Kayit, b gunluk.Bilgi) ([]adim.Adim, error) {
+	switch b.Tur {
+	case politika.Toplu:
+		ham, err := k.Plan()
+		if err != nil {
+			return nil, err
+		}
+		p, err := plan.Ayristir(ham)
+		if err != nil {
+			return nil, err
+		}
+		return a.topluAdimlari(k, p), nil
+	case politika.Plan:
+		return []adim.Adim{a.planAdimi(k.ID, b)}, nil
+	case politika.Ayar:
+		return []adim.Adim{a.kapiAdimi(k.ID, b.Alindi.Add(time.Hour)), a.yenidenPlanAdimi(k.ID, b), a.ayarUygulaAdimi(b)}, nil
+	case politika.Gorev:
+		return []adim.Adim{{Ad: "gorev", Kos: func(context.Context) (string, error) {
+			a.yaz(k.ID, rapor.Yeni("gorev", "", rapor.Bilgi, "tek seferlik görev türü bilet 25 ile gelir; kayıt doğrulandı"))
+			return "görev türü henüz yok", nil
+		}}}, nil
+	}
+	return nil, fmt.Errorf("bilinmeyen tür")
+}
+
+// kapiAdimi: ortak kilit, çakışma kapıları ve Dokploy'a ulaşım. Gölge kipte ajan beklemez ve kilidi almaz; canlı kipte
+// ne yapacağını yazar.
+func (a *Ajan) kapiAdimi(id int64, sonAn time.Time) adim.Adim {
+	return adim.Adim{Ad: "kapilar", Kos: func(ctx context.Context) (string, error) {
+		var satirlar []rapor.Satir
+		if d := kilit.TutuluMu(a.OrtakKilit, a.ProcLocks); d == kilit.Tutuluyor {
+			satirlar = append(satirlar, rapor.Yeni("kapilar", "", rapor.Bilgi, "ortak kilit tutuluyor (sihirbaz); canlı kipte beklerdi"))
+		} else {
+			satirlar = append(satirlar, rapor.Yeni("kapilar", "", rapor.Bilgi, "ortak kilit: "+d.String()))
+		}
+		if kr := a.Kapilar.Denetle(ctx); kr.Bekle {
+			for _, n := range kr.Nedenler {
+				satirlar = append(satirlar, rapor.Yeni("kapilar", "", rapor.Bilgi, "canlı kipte beklerdi: "+n))
+			}
+		} else {
+			satirlar = append(satirlar, rapor.Yeni("kapilar", "", rapor.Gecti, "çakışan iş yok"))
+		}
+		if err := a.Dokploy.Ulasilabilir(ctx); err != nil {
+			a.tam("[%d] Dokploy: %v", id, err)
+			// Dokploy yeniden başlıyor ya da anahtar o an dönüyor olabilir: süre dolana dek bekle.
+			if a.simdi().Before(sonAn) {
+				return "", &adim.Bekle{Neden: "Dokploy API'sine ulaşılamıyor; yeniden denenecek"}
+			}
+			satirlar = append(satirlar, rapor.Yeni("kapilar", "", rapor.Kaldi, "Dokploy API'sine ulaşılamadı ya da anahtar kabul edilmedi"))
+			a.yaz(id, satirlar...)
+			return "Dokploy ulaşılamadı", errors.New("dokploy")
+		}
+		satirlar = append(satirlar, rapor.Yeni("kapilar", "", rapor.Gecti, "Dokploy API'si anahtarı kabul etti"))
+		a.yaz(id, satirlar...)
+		return "kapılar denetlendi", nil
+	}}
+}
+
+func (a *Ajan) topluAdimlari(k *gunluk.Kayit, p *plan.Plan) []adim.Adim {
+	adimlar := []adim.Adim{a.kapiAdimi(k.ID, p.SonGecerlilik)}
+	for _, pu := range p.Urunler {
+		u, _ := politika.UrunBul(pu.Ad) // plan ayrıştırılırken katalogdan geçti
+		adimlar = append(adimlar,
+			adim.Adim{Ad: "hazirlik-" + u.Ad, Kos: func(ctx context.Context) (string, error) {
+				s := a.Denetci.Hazirlik(ctx, u, pu, true)
+				a.yaz(k.ID, s.Satirlar...)
+				if !s.Gecti {
+					return "hazırlık denetimi düştü", errors.New("hazırlık")
+				}
+				return "hazırlık geçti", nil
+			}},
+			adim.Adim{Ad: "uygula-" + u.Ad, Yazar: true,
+				Kos: func(context.Context) (string, error) {
+					return "", errors.New("canlı yazım bu sürümde yok (bilet 13)")
+				},
+				Kanit: func(ctx context.Context) (bool, error) { return a.Denetci.HedefteMi(ctx, u, pu) }},
+			adim.Adim{Ad: "dogrulama-" + u.Ad, Kos: func(ctx context.Context) (string, error) {
+				// Gölge kipte dağıtımı sihirbaz yapar: koşan görevler hedef özete geçene dek beklenir.
+				hedefte, err := a.Denetci.HedefteMi(ctx, u, pu)
+				if err != nil {
+					a.tam("[%d] koşan özet okunamadı: %v", k.ID, err)
+				}
+				if !hedefte {
+					if !a.simdi().Before(p.SonGecerlilik) {
+						a.yaz(k.ID, rapor.Yeni("dogrulama", u.Ad, rapor.Kaldi, "planın süresi içinde koşan görevler hedef özete geçmedi"))
+						return "hedef özete geçilmedi", errors.New("hedef")
+					}
+					return "", &adim.Bekle{Neden: "hedef özet bekleniyor (yayını sihirbaz yapıyor)"}
+				}
+				s := a.Denetci.Dogrulama(ctx, u, pu, p.Kosu, true)
+				if s.Gecici && a.simdi().Before(p.SonGecerlilik) {
+					// Swarm güncellemesi, yeni görevin sağlık denetimi ya da Dokploy dağıtımı sürüyor: bitince yeniden.
+					return "", &adim.Bekle{Neden: "dağıtım sürüyor (Swarm, sağlık ya da Dokploy)"}
+				}
+				a.yaz(k.ID, s.Satirlar...)
+				if !s.Gecti {
+					_, gs := sunucu.GeriAlma(u, pu)
+					a.yaz(k.ID, gs)
+					return "doğrulama düştü", errors.New("dogrulama")
+				}
+				return "doğrulama geçti", nil
+			}},
+		)
+	}
+	adimlar = append(adimlar, adim.Adim{Ad: "sonra", Kos: func(context.Context) (string, error) {
+		var t []gunluk.SonraTanim
+		for _, s := range p.Sonra {
+			t = append(t, gunluk.SonraTanim{Urun: s.Urun, Denetim: s.Denetim, Saat: s.Saat})
+		}
+		if err := k.SonraEkle(a.simdi(), t); err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("%d sonra denetimi zamanlandı", len(t)), nil
+	}})
+	return adimlar
+}
+
+// planAdimi ayar değişikliğinin planını bütün motorlarla hesaplar ve özetini günlüğe yazar (onay ekranındaki özet bu
+// olur; canlı kipte dağıtım durumuna da yazılır).
+func (a *Ajan) planAdimi(id int64, b gunluk.Bilgi) adim.Adim {
+	return adim.Adim{Ad: "plan", Kos: func(ctx context.Context) (string, error) {
+		if len(a.Motorlar) == 0 {
+			a.yaz(id, rapor.Yeni("plan", "", rapor.Kaldi, "kayıtlı ayar motoru yok; motorlar sonraki biletlerle gelir"))
+			return "motor yok", errors.New("motor yok")
+		}
+		planlar, err := motor.HepsiniPlanla(ctx, a.Motorlar, motor.Girdi{Commit: b.SHA})
+		if err != nil {
+			a.tam("[%d] plan: %v", id, err)
+			a.yaz(id, rapor.Yeni("plan", "", rapor.Kaldi, "bir motor planlayamadı"))
+			return "", err
+		}
+		ozet := motor.BirlesikOzet(planlar)
+		if err := a.Gunluk.AyarPlaniYaz(b.Kosu, b.Deneme, ozet); err != nil && !errors.Is(err, gunluk.ErrIslenmis) {
+			return "", err
+		}
+		a.yaz(id, planSatirlari(planlar, ozet)...)
+		return "plan " + rapor.KisaOzet(ozet), nil
+	}}
+}
+
+func planSatirlari(planlar []motor.Plan, ozet string) []rapor.Satir {
+	degisen := 0
+	var satirlar []rapor.Satir
+	for _, p := range planlar {
+		if !p.Bos {
+			degisen++
+		}
+		satirlar = append(satirlar, p.Satirlar...)
+	}
+	return append(satirlar, rapor.Yeni("plan", "", rapor.Gecti,
+		fmt.Sprintf("%d motor, %d motorda değişiklik; plan özeti %s", len(planlar), degisen, rapor.KisaOzet(ozet))))
+}
+
+// yenidenPlanAdimi onaydan sonra planı yeniden hesaplar: onaylananla aynı değilse uygulanmaz (canlı arada değişti).
+func (a *Ajan) yenidenPlanAdimi(id int64, b gunluk.Bilgi) adim.Adim {
+	return adim.Adim{Ad: "yeniden-plan", Kos: func(ctx context.Context) (string, error) {
+		planlar, err := motor.HepsiniPlanla(ctx, a.Motorlar, motor.Girdi{Commit: b.SHA})
+		if err != nil {
+			a.tam("[%d] yeniden plan: %v", id, err)
+			a.yaz(id, rapor.Yeni("yeniden-plan", "", rapor.Kaldi, "bir motor planlayamadı"))
+			return "", err
+		}
+		if motor.BirlesikOzet(planlar) != b.PlanSHA256 {
+			a.yaz(id, rapor.Yeni("yeniden-plan", "", rapor.Kaldi, "plan onaylanandan farklı; canlı arada değişti, yeni onay gerekir"))
+			return "plan farklı", errors.New("plan farklı")
+		}
+		a.yaz(id, rapor.Yeni("yeniden-plan", "", rapor.Gecti, "plan onaylananla aynı; canlı kipte uygulanırdı"))
+		return "plan aynı", nil
+	}}
+}
+
+func (a *Ajan) ayarUygulaAdimi(b gunluk.Bilgi) adim.Adim {
+	return adim.Adim{Ad: "uygula", Yazar: true,
+		Kos: func(context.Context) (string, error) {
+			return "", errors.New("canlı yazım bu sürümde yok (bilet 13)")
+		},
+		Kanit: func(ctx context.Context) (bool, error) {
+			planlar, err := motor.HepsiniPlanla(ctx, a.Motorlar, motor.Girdi{Commit: b.SHA})
+			if err != nil {
+				return false, err
+			}
+			for _, p := range planlar {
+				if !p.Bos {
+					return false, nil
+				}
+			}
+			return true, nil
+		}}
+}
+
+// SonraKos zamanı gelmiş sonra denetimlerini koşar. Denetim okuyamazsa (koşul henüz yok ya da ulaşılamadı) bir gün
+// sonra yeniden dener.
+func (a *Ajan) SonraKos(ctx context.Context) {
+	hazir, err := a.Gunluk.SonraHazir(a.simdi())
+	if err != nil {
+		a.tam("sonra denetimleri okunamadı: %v", err)
+		return
+	}
+	for _, s := range hazir {
+		u, ok := politika.UrunBul(s.Urun)
+		k, err := a.Gunluk.Kayit(s.Dagitim)
+		if !ok || err != nil {
+			_, _ = a.Gunluk.SonraSonuc(s, gunluk.SonraDustu)
+			continue
+		}
+		sonuc := gunluk.SonraDustu
+		switch s.Denetim {
+		case "dis-saglik":
+			r := a.Denetci.SaglikDenetimi(ctx, u)
+			a.yaz(s.Dagitim, r.Satirlar...)
+			if r.Gecti {
+				sonuc = gunluk.SonraGecti
+			}
+		case "kosan-ozet":
+			ham, _ := k.Plan()
+			p, perr := plan.Ayristir(ham)
+			if perr != nil {
+				break
+			}
+			for _, pu := range p.Urunler {
+				if pu.Ad != u.Ad {
+					continue
+				}
+				hedefte, err := a.Denetci.HedefteMi(ctx, u, pu)
+				switch {
+				case err != nil:
+					sonuc = gunluk.SonraKosulYok
+					a.yaz(s.Dagitim, rapor.Yeni("sonra", u.Ad, rapor.Bekle, "koşan özet okunamadı; yarın yeniden"))
+				case hedefte:
+					sonuc = gunluk.SonraGecti
+					a.yaz(s.Dagitim, rapor.Yeni("sonra", u.Ad, rapor.Gecti, "koşan görevler hâlâ yayının özetinde"))
+				default:
+					// Arada meşru yeni bir yayın olduysa (GHCR :production artık başka) bu bir düşüş değildir.
+					if prod, err := a.Denetci.GHCR.Ozet(ctx, u.Imaj, "production"); err == nil && prod != pu.HedefOzet {
+						sonuc = gunluk.SonraGecti
+						a.yaz(s.Dagitim, rapor.Yeni("sonra", u.Ad, rapor.Bilgi, "daha yeni bir yayın var; bu yayının özeti artık koşmuyor"))
+						break
+					}
+					a.yaz(s.Dagitim, rapor.Yeni("sonra", u.Ad, rapor.Kaldi, "koşan görevler artık yayının özetinde değil"))
+				}
+			}
+		}
+		if _, err := a.Gunluk.SonraSonuc(s, sonuc); err != nil {
+			a.tam("[%d] sonra sonucu yazılamadı: %v", s.Dagitim, err)
+		}
+	}
+}
+
+// Calis ajanın servis döngüsüdür: her aralıkta yoklar, süren işleri sürer, sonra denetimlerini koşar.
+func (a *Ajan) Calis(ctx context.Context, aralik time.Duration) error {
+	for {
+		islenen := a.Yokla(ctx)
+		a.SurenleriSur(ctx, islenen)
+		a.SonraKos(ctx)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(aralik):
+		}
+	}
+}

@@ -131,3 +131,9 @@ func TestEvreSahipSatiriYazilamazsaIsSurer(t *testing.T) {
 		t.Fatalf("%v %v %v", err, yazdi, *bildirim)
 	}
 }
+
+func TestAjanAdi(t *testing.T) {
+	if a := sahipAdi(AjanAdi("production", 9001, "skymail-frontend")); a != "production/9001 skymail-frontend" {
+		t.Fatal(a)
+	}
+}

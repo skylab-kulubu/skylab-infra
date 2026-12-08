@@ -176,6 +176,24 @@ func TestKanitsizYazanAdimReddedilir(t *testing.T) {
 	}
 }
 
+func TestAyniBeklemeBirKezYazilir(t *testing.T) {
+	_, k := kayit(t)
+	s := &sahne{bekleNeden: "gece-yedegi"}
+	var yeni []bool
+	for i := 0; i < 3; i++ {
+		err := (&Yurutucu{Kayit: k}).Yurut(context.Background(), s.adimlar())
+		var b *Bekle
+		if !errors.As(err, &b) {
+			t.Fatal(err)
+		}
+		yeni = append(yeni, b.Yeni)
+	}
+	a, _ := k.Adimlar()
+	if len(a) != 1 || !slices.Equal(yeni, []bool{true, false, false}) {
+		t.Fatalf("günlük %v, yeni %v", a, yeni)
+	}
+}
+
 // Önceki koşuda düşmüş yazan adım (ör. yazdı ama zaman aşımıyla hata döndü): yeniden yazmadan önce kanıta bakılır.
 func TestDusmusYazanAdimOnceKanitaBakar(t *testing.T) {
 	_, k := kayit(t)
@@ -222,5 +240,24 @@ func TestKanitTutmuyorKalicidir(t *testing.T) {
 		if slices.Contains(s.cagri, "uygula") {
 			t.Fatalf("%d. sürmede yazan adım yeniden koştu: %v", i+1, s.cagri)
 		}
+	}
+}
+
+// Ajan arada gölge ayarıyla açılsa bile "kanıt tutmuyor" silinmez; canlıya dönünce adım yine koşmaz.
+func TestKanitTutmuyorGolgeArasindaKalir(t *testing.T) {
+	_, k := kayit(t)
+	s := &sahne{}
+	_ = (&Yurutucu{Kayit: k}).Yurut(context.Background(), s.adimlar())
+	s.yerinde = false
+	_ = (&Yurutucu{Kayit: k}).Yurut(context.Background(), s.adimlar())
+	s.cagri = nil
+	if err := (&Yurutucu{Kayit: k, Golge: true}).Yurut(context.Background(), s.adimlar()); !errors.Is(err, ErrKanitTutmuyor) {
+		t.Fatalf("gölge: %v", err)
+	}
+	if err := (&Yurutucu{Kayit: k}).Yurut(context.Background(), s.adimlar()); !errors.Is(err, ErrKanitTutmuyor) {
+		t.Fatalf("canlıya dönüş: %v", err)
+	}
+	if slices.Contains(s.cagri, "uygula") {
+		t.Fatalf("yazan adım yeniden koştu: %v", s.cagri)
 	}
 }
