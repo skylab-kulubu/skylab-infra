@@ -38,6 +38,8 @@ const (
 	sayfaBoyu  = 100
 	enCokSayfa = 30
 	enCokGovde = 8 << 20
+	// GitHub PR'ın commit listesini 250'de keser; sınıra varan liste eksik olabilir, göç commit'i ölçülemez.
+	enCokCommit = 250
 )
 
 func (i *Istemci) al(ctx context.Context, yol string, v any) error {
@@ -96,17 +98,22 @@ type dosya struct {
 	PreviousFilename string `json:"previous_filename"`
 }
 
-// Oku PR'ın yazarını, birleştireni, gövdesini, etiketlerini ve etiket olaylarını okur. gocMu verilmişse ve PR göç
-// dosyası taşıyorsa, göç dosyasına dokunan son commit'in zamanını da bulur (commit'in committer zamanı; commit'i
-// yazan belirler, push zamanı değildir: kapının güvencesi etiketi ekipten birinin koymasıdır).
+// Oku PR'ın yazarını, birleştireni, taban dalını, gövdesini, etiketlerini ve etiket olaylarını okur. gocMu
+// verilmişse ve PR göç dosyası taşıyorsa, PR'ın kendi göç dosyalarına dokunan son commit'in zamanını da bulur
+// (yalnız PR'ın dosya listesindeki göç yolları sayılır: dala main'den birleştirilen başka göçler sayılmaz).
+// Zaman commit'in committer tarihidir; commit'i yapan belirler, push zamanı değildir (tren/etiket belgesine bak).
+// Commit ya da dosya listesi GitHub sınırına varırsa hata döner.
 func (i *Istemci) Oku(ctx context.Context, sahip, depo string, no int, gocMu func(string) bool) (Bilgi, error) {
 	k := "/repos/" + url.PathEscape(sahip) + "/" + url.PathEscape(depo)
 	var p struct {
-		User     kisi    `json:"user"`
-		Merged   bool    `json:"merged"`
-		MergedBy *kisi   `json:"merged_by"`
-		Body     *string `json:"body"`
-		Labels   []struct {
+		User     kisi  `json:"user"`
+		Merged   bool  `json:"merged"`
+		MergedBy *kisi `json:"merged_by"`
+		Base     struct {
+			Ref string `json:"ref"`
+		} `json:"base"`
+		Body   *string `json:"body"`
+		Labels []struct {
 			Name string `json:"name"`
 		} `json:"labels"`
 		Head struct {
@@ -116,7 +123,7 @@ func (i *Istemci) Oku(ctx context.Context, sahip, depo string, no int, gocMu fun
 	if err := i.al(ctx, fmt.Sprintf("%s/pulls/%d", k, no), &p); err != nil {
 		return Bilgi{}, err
 	}
-	b := Bilgi{BasSHA: p.Head.SHA, PR: etiket.PR{Depo: depo, No: no, Yazar: p.User.Login, Birlesti: p.Merged}}
+	b := Bilgi{BasSHA: p.Head.SHA, PR: etiket.PR{Depo: depo, No: no, Taban: p.Base.Ref, Yazar: p.User.Login, Birlesti: p.Merged}}
 	if p.MergedBy != nil {
 		b.PR.Birlestiren = p.MergedBy.Login
 	}
@@ -154,19 +161,23 @@ func (i *Istemci) Oku(ctx context.Context, sahip, depo string, no int, gocMu fun
 		return b, nil
 	}
 
-	dokunur := func(d []dosya) bool {
+	// PR'ın kendi göç yolları (yeni ve eski ad).
+	gocYollari := map[string]bool{}
+	err = sayfali(ctx, i, fmt.Sprintf("%s/pulls/%d/files", k, no), func(d []dosya) {
 		for _, f := range d {
-			if gocMu(f.Filename) || (f.PreviousFilename != "" && gocMu(f.PreviousFilename)) {
-				return true
+			for _, y := range []string{f.Filename, f.PreviousFilename} {
+				if y != "" && gocMu(y) {
+					gocYollari[y] = true
+				}
 			}
 		}
-		return false
-	}
-	err = sayfali(ctx, i, fmt.Sprintf("%s/pulls/%d/files", k, no), func(d []dosya) {
-		b.PR.Goc = b.PR.Goc || dokunur(d)
 	})
-	if err != nil || !b.PR.Goc {
-		return b, err
+	if err != nil {
+		return Bilgi{}, err
+	}
+	b.PR.Goc = len(gocYollari) > 0
+	if !b.PR.Goc {
+		return b, nil
 	}
 	type commit struct {
 		SHA    string `json:"sha"`
@@ -180,17 +191,40 @@ func (i *Istemci) Oku(ctx context.Context, sahip, depo string, no int, gocMu fun
 	if err := sayfali(ctx, i, fmt.Sprintf("%s/pulls/%d/commits", k, no), func(c []commit) { commitler = append(commitler, c...) }); err != nil {
 		return Bilgi{}, err
 	}
+	if len(commitler) >= enCokCommit {
+		return Bilgi{}, fmt.Errorf("%s#%d: %d commit (GitHub sınırı): göç dosyasının son commit'i ölçülemez", depo, no, len(commitler))
+	}
 	for j := len(commitler) - 1; j >= 0; j-- {
-		var c struct {
-			Files []dosya `json:"files"`
-		}
-		if err := i.al(ctx, k+"/commits/"+url.PathEscape(commitler[j].SHA), &c); err != nil {
+		dokunur, err := i.commitDokunur(ctx, k, commitler[j].SHA, gocYollari)
+		if err != nil {
 			return Bilgi{}, err
 		}
-		if dokunur(c.Files) {
+		if dokunur {
 			b.PR.GocSonCommit = commitler[j].Commit.Committer.Date
-			break
+			return b, nil
 		}
 	}
 	return b, nil
+}
+
+// commitDokunur commit'in dosyalarını sayfa sayfa okur (dala birleştirilen main commit'leri yüzlerce dosya taşır;
+// GitHub tek commit'te en çok 3000 dosya verir) ve yollardan birine dokunup dokunmadığını söyler.
+func (i *Istemci) commitDokunur(ctx context.Context, k, sha string, yollar map[string]bool) (bool, error) {
+	for s := 1; s <= enCokSayfa; s++ {
+		var c struct {
+			Files []dosya `json:"files"`
+		}
+		if err := i.al(ctx, fmt.Sprintf("%s/commits/%s?per_page=%d&page=%d", k, url.PathEscape(sha), sayfaBoyu, s), &c); err != nil {
+			return false, err
+		}
+		for _, f := range c.Files {
+			if yollar[f.Filename] || (f.PreviousFilename != "" && yollar[f.PreviousFilename]) {
+				return true, nil
+			}
+		}
+		if len(c.Files) < sayfaBoyu {
+			return false, nil
+		}
+	}
+	return false, fmt.Errorf("commit %s: %d sayfadan uzun dosya listesi: göç dosyasının son commit'i ölçülemez", sha, enCokSayfa)
 }

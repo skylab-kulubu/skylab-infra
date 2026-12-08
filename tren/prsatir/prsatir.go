@@ -8,9 +8,12 @@
 //
 // Dilbilgisi e-skylab'ın ortak iş akışı pr-yayin-satirlari.yml ile birebir aynıdır; testdata/ortak altındaki
 // fikstürler oradan alınmıştır ve iki uygulama aynı sonuç satırlarını üretir. Baştaki ve sondaki boşluklar
-// atılır; satır tam olarak öneklerden biriyle başlamıyorsa serbesttir. Önekin yanlış yazılmış hali (Türkçe
-// harfler ve ASCII büyük harf katlanınca önek, ardından iki nokta) hatadır. Kod bloğu (``` ya da ~~~) ve
-// HTML yorumu içindeki satırlar sayılmaz. Aynı sonuç satırı iki kez yazılırsa ikincisi hatadır.
+// atılır; satır tam olarak öneklerden biriyle başlamıyorsa serbesttir. Tren okumayacağı için şunlar hatadır:
+// önekin yanlış yazılmış hali (Türkçe harfler ve ASCII büyük harf katlanınca önek, ardından iki nokta) ve liste
+// imi (- * + >) ya da kalın yazı (**) kaldırılınca geçerli olan satır. Kod bloğu (``` ya da ~~~) ve HTML yorumu
+// içindeki satırlar sayılmaz. Aynı sonuç satırı iki kez yazılırsa ikincisi hatadır. Depo sahip önekiyle
+// (skylab-kulubu/core-backend#582) yazılabilir; sonuçta önek atılır. PR numarası en çok 9 hane; rol açıklamasında
+// ' ` | ve denetim karakteri olmaz.
 package prsatir
 
 import (
@@ -101,8 +104,8 @@ func (s Sonuc) Gecerli() bool { return len(s.Hatalar) == 0 }
 func (s Sonuc) Satirlar() []string { return append([]string(nil), s.satirlar...) }
 
 var (
-	reBag  = regexp.MustCompile(`^([a-z0-9][a-z0-9._-]*)#([1-9][0-9]*)$`)
-	reRol  = regexp.MustCompile("^(~?)([a-z][a-z0-9_-]*(?::[a-z0-9_*-]+)*)[|]([A-Za-z0-9_-]+(?: [A-Za-z0-9_-]+)*)(?:([|])([^'`|]+))?$")
+	reBag  = regexp.MustCompile(`^(?:skylab-kulubu/)?(([a-z0-9][a-z0-9._-]*)#([1-9][0-9]{0,8}))$`)
+	reRol  = regexp.MustCompile("^(~?)([a-z][a-z0-9_-]*(?::[a-z0-9_*-]+)*)[|]([A-Za-z0-9_-]+(?: [A-Za-z0-9_-]+)*)(?:([|])([^'`|[:cntrl:]]+))?$")
 	reAyar = regexp.MustCompile(`^([a-z0-9][a-z0-9-]*)[.]([A-Z][A-Z0-9_]*)$`)
 	reOnek = regexp.MustCompile(`^(bagimlilik(lar)?|keycloak[ _-]*rol(u|leri)?|ayar(lar)?)[\t\n\v\f\r ]*:`)
 
@@ -122,6 +125,54 @@ func asciiKucuk(s string) string {
 		}
 	}
 	return string(b)
+}
+
+// cozum: önekle başlayan bir satırın çözümü. Geçerliyse sonuc sonuç satırıdır ve ekle alanları doldurur;
+// değilse kod hata kodudur.
+type cozum struct {
+	sonuc string
+	kod   string
+	ekle  func(s *Sonuc, no int)
+}
+
+// coz önekle başlayan satırı çözer; satır öneklerden biriyle başlamıyorsa false döner.
+func coz(t string) (cozum, bool) {
+	switch {
+	case strings.HasPrefix(t, OnekBagimlilik):
+		m := reBag.FindStringSubmatch(strings.TrimLeft(strings.TrimPrefix(t, OnekBagimlilik), bosluk))
+		if m == nil {
+			return cozum{kod: KodBagimlilikBicim}, true
+		}
+		n, err := strconv.Atoi(m[3])
+		if err != nil {
+			return cozum{kod: KodBagimlilikBicim}, true
+		}
+		return cozum{sonuc: "bagimlilik " + m[1], ekle: func(s *Sonuc, no int) {
+			s.Bagimliliklar = append(s.Bagimliliklar, Bagimlilik{Depo: m[2], No: n, Satir: no})
+		}}, true
+	case strings.HasPrefix(t, OnekRol):
+		v := strings.TrimLeft(strings.TrimPrefix(t, OnekRol), bosluk)
+		m := reRol.FindStringSubmatch(v)
+		if m == nil {
+			return cozum{kod: KodRolBicim}, true
+		}
+		return cozum{sonuc: "rol " + v, ekle: func(s *Sonuc, no int) {
+			s.Roller = append(s.Roller, KeycloakRolu{
+				Rol: m[2], Gruplar: strings.Split(m[3], " "), Aciklama: m[5], AciklamaVar: m[4] != "",
+				Yumusak: m[1] == "~", Satir: no,
+			})
+		}}, true
+	case strings.HasPrefix(t, OnekAyar):
+		v := strings.TrimLeft(strings.TrimPrefix(t, OnekAyar), bosluk)
+		m := reAyar.FindStringSubmatch(v)
+		if m == nil {
+			return cozum{kod: KodAyarBicim}, true
+		}
+		return cozum{sonuc: "ayar " + v, ekle: func(s *Sonuc, no int) {
+			s.Ayarlar = append(s.Ayarlar, Ayar{Uygulama: m[1], Ad: m[2], Satir: no})
+		}}, true
+	}
+	return cozum{}, false
 }
 
 // Ayristir gövdeyi satır satır okur. Hata döndürmez: yanlış satırlar Sonuc.Hatalar'dadır, karar çağıranındır.
@@ -172,49 +223,31 @@ func Ayristir(govde string) Sonuc {
 			yorum = !strings.Contains(t[4:], "-->")
 			continue
 		}
-		switch {
-		case strings.HasPrefix(t, OnekBagimlilik):
-			v := strings.TrimLeft(strings.TrimPrefix(t, OnekBagimlilik), bosluk)
-			m := reBag.FindStringSubmatch(v)
-			if m == nil {
-				hata(no, KodBagimlilikBicim, 0)
-				continue
+		if c, ok := coz(t); ok {
+			if c.kod != "" {
+				hata(no, c.kod, 0)
+			} else if kayit(no, c.sonuc) {
+				c.ekle(&s, no)
 			}
-			n, err := strconv.Atoi(m[2])
-			if err != nil {
-				hata(no, KodBagimlilikBicim, 0)
-				continue
+			continue
+		}
+		// Liste imi ya da kalın yazıyla yazılmış, yoksa geçerli satır: tren okumaz, hata.
+		d := t
+		for _, im := range []string{"- ", "* ", "+ ", "> "} {
+			if strings.HasPrefix(d, im) {
+				d = strings.TrimLeft(d[len(im):], bosluk)
+				break
 			}
-			if kayit(no, "bagimlilik "+v) {
-				s.Bagimliliklar = append(s.Bagimliliklar, Bagimlilik{Depo: m[1], No: n, Satir: no})
-			}
-		case strings.HasPrefix(t, OnekRol):
-			v := strings.TrimLeft(strings.TrimPrefix(t, OnekRol), bosluk)
-			m := reRol.FindStringSubmatch(v)
-			if m == nil {
-				hata(no, KodRolBicim, 0)
-				continue
-			}
-			if kayit(no, "rol "+v) {
-				s.Roller = append(s.Roller, KeycloakRolu{
-					Rol: m[2], Gruplar: strings.Split(m[3], " "), Aciklama: m[5], AciklamaVar: m[4] != "",
-					Yumusak: m[1] == "~", Satir: no,
-				})
-			}
-		case strings.HasPrefix(t, OnekAyar):
-			v := strings.TrimLeft(strings.TrimPrefix(t, OnekAyar), bosluk)
-			m := reAyar.FindStringSubmatch(v)
-			if m == nil {
-				hata(no, KodAyarBicim, 0)
-				continue
-			}
-			if kayit(no, "ayar "+v) {
-				s.Ayarlar = append(s.Ayarlar, Ayar{Uygulama: m[1], Ad: m[2], Satir: no})
-			}
-		default:
-			if reOnek.MatchString(asciiKucuk(turkce.Replace(t))) {
+		}
+		d = strings.ReplaceAll(d, "**", "")
+		if d != t {
+			if c, ok := coz(d); ok && c.kod == "" {
 				hata(no, KodOnekYazimi, 0)
+				continue
 			}
+		}
+		if reOnek.MatchString(asciiKucuk(turkce.Replace(t))) {
+			hata(no, KodOnekYazimi, 0)
 		}
 	}
 	return s

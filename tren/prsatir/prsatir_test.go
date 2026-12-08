@@ -190,3 +190,13 @@ func TestSihirbazHatalari(t *testing.T) {
 		t.Fatalf("boş: %q %q %v", deps, kc, err)
 	}
 }
+
+func TestSahipOnekiVeIsaretliSatir(t *testing.T) {
+	s := Ayristir("Bağımlılık: skylab-kulubu/core-backend#583\n- Bağımlılık: core-backend#1\n**Ayar:** a.B\n- Bağımlılık: core PR'ı ayrı")
+	if want := []Bagimlilik{{Depo: "core-backend", No: 583, Satir: 1}}; !reflect.DeepEqual(s.Bagimliliklar, want) {
+		t.Errorf("bağımlılıklar %+v", s.Bagimliliklar)
+	}
+	if want := []Hata{{Satir: 2, Kod: KodOnekYazimi}, {Satir: 3, Kod: KodOnekYazimi}}; !reflect.DeepEqual(s.Hatalar, want) {
+		t.Errorf("hatalar %+v", s.Hatalar)
+	}
+}

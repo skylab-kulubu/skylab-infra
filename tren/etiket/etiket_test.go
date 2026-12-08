@@ -21,7 +21,7 @@ func kaldir(e, yapan string, n int) Olay {
 	return Olay{Tur: Kaldirildi, Etiket: e, Yapan: yapan, Zaman: dk(n)}
 }
 func pr(yazar, birlestiren string) PR {
-	return PR{Depo: "core-frontend", No: 7, Yazar: yazar, Birlestiren: birlestiren, Birlesti: true}
+	return PR{Depo: "core-frontend", No: 7, Taban: "main", Yazar: yazar, Birlestiren: birlestiren, Birlesti: true}
 }
 func (p PR) olay(o ...Olay) PR     { p.Olaylar = append(p.Olaylar, o...); return p }
 func (p PR) etiket(e ...string) PR { p.Etiketler = append(p.Etiketler, e...); return p }
@@ -58,6 +58,9 @@ func TestDenetle(t *testing.T) {
 		{ad: "izinsiz bot", pr: pr("renovate[bot]", "yustyy"), neden: "izin listesinde olmayan bir bot"},
 		{ad: "ekip dışı bot birleştirdi", pr: pr("yustyy", "github-actions[bot]"), neden: "birleştiren github-actions[bot] bir bot"},
 		{ad: "birleşmemiş", pr: PR{Depo: "core-frontend", No: 7, Yazar: "yustyy"}, neden: "birleşmemiş"},
+		{ad: "başka dala birleşmiş", pr: func() PR { p := pr("yustyy", "yustyy"); p.Taban = "production"; return p }(), neden: `"production" dalına birleşmiş`},
+		{ad: "taban bilinmiyor", pr: func() PR { p := pr("yustyy", "yustyy"); p.Taban = ""; return p }(), neden: `"" dalına birleşmiş`},
+		{ad: "etiket adı harf farkı", pr: pr("kaan", "yustyy").olay(ekle("Yayina-Hazir", "kaan", 1)).etiket("yayina-hazir"), gecer: true, gereken: []string{"kaan"}},
 		{ad: "yayin-engeli", pr: pr("yustyy", "yustyy").olay(ekle(YayinEngeli, "yustyy", 1)).etiket(YayinEngeli), neden: "yayin-engeli etiketli"},
 		{ad: "yayin-engeli kaldırılmış", pr: pr("yustyy", "yustyy").olay(ekle(YayinEngeli, "kaan", 1), kaldir(YayinEngeli, "yustyy", 2)), gecer: true},
 		{ad: "ekip PR'ında gereksiz yayina-hazir", pr: pr("yustyy", "yustyy").olay(ekle(YayinaHazir, "yustyy", 1)).etiket(YayinaHazir), gecer: true, uyari: "yayina-hazir gerekmez"},
@@ -87,6 +90,20 @@ func TestDenetle(t *testing.T) {
 				t.Errorf("gereken koyanlar %q, beklenen %q", k.GerekenKoyanlar, tc.gereken)
 			}
 		})
+	}
+}
+
+func TestVarsayilanlarVeBosEkip(t *testing.T) {
+	// Botlar ve Otomasyon verilmezse varsayılanlar: Dependabot geçer, yustyy'nin etiketi sayılmaz.
+	if k := Denetle(pr("dependabot[bot]", "yustyy"), Kurallar{Ekip: []string{"yustyy"}}); !k.Gecer {
+		t.Errorf("Dependabot: %q", k.Nedenler)
+	}
+	k := Denetle(pr("fatih", "kaan").olay(ekle(YayinaHazir, "yustyy", 1)).etiket(YayinaHazir), Kurallar{Ekip: []string{"kaan2"}, Otomasyon: nil})
+	if k.Gecer || !strings.Contains(strings.Join(k.Nedenler, "\n"), "otomasyon hesabı yustyy") {
+		t.Errorf("otomasyon varsayılanı: %q", k.Nedenler)
+	}
+	if k := Denetle(pr("yustyy", "yustyy"), Kurallar{}); k.Gecer || !strings.Contains(strings.Join(k.Nedenler, "\n"), "ekip listesi boş") {
+		t.Errorf("boş ekip: %q", k.Nedenler)
 	}
 }
 

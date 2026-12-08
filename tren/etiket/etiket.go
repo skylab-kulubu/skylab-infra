@@ -4,7 +4,7 @@
 // karar çıkar. GitHub'dan okuma ayrı ince katmandadır (tren/ghpr).
 //
 // Kurallar:
-//   - PR main'e birleşmiş olmalı.
+//   - PR main'e birleşmiş olmalı (taban dalı main).
 //   - yayin-engeli etiketi varsa DUR (neden PR yorumunda).
 //   - yayina-hazir (G23): yazar ekip dışıysa etiketi yazar, birleştiren ekip dışıysa birleştiren koyar
 //     (labeled olayının yapanı). Otomasyon hesabı (yustyy) hiçbir zaman koyamaz. İzin listesindeki botların
@@ -13,9 +13,11 @@
 //     da birleştiren de ekipteyse etiket aranmaz. Yazar ve birleştiren ekip dışında ve ayrı kişilerse etiketi
 //     ikisinden biri koyar (etiket bir kez konur).
 //   - goc-incelendi (G6): PR göç dosyası taşıyorsa etiketi ekip listesindeki biri, göç dosyalarına dokunan son
-//     commit'ten SONRA koymuş olmalı.
+//     commit'ten SONRA koymuş olmalı. Commit zamanı commit'in içindeki committer tarihidir: commit'i yapan
+//     belirler, push zamanı değildir. Geriye tarihlenmiş bir göç commit'i etiketten sonra itilirse bu kapı onu
+//     ayırt edemez; göç içeriğine bağlı güvence trenin onay ekranındaki göç listesidir (yol + sha256, bilet 05/08).
 //
-// Etiketin kimin koyduğu olay kaydından okunur: her etiketin geçerli olayı, ardından kaldırılmamış son labeled
+// Etiket adları büyük/küçük harf duyarsız karşılaştırılır (GitHub'da da öyle). Etiketin kimin koyduğu olay kaydından okunur: her etiketin geçerli olayı, ardından kaldırılmamış son labeled
 // olayıdır. Olay kaydının sonucu PR'ın bugünkü etiketleriyle tutmazsa (ör. etiket depodan silinip yeniden
 // açılmış) DUR: kimin koyduğu bilinmeyen etikete güvenilmez.
 package etiket
@@ -61,6 +63,7 @@ type Olay struct {
 type PR struct {
 	Depo        string
 	No          int
+	Taban       string // PR'ın birleştiği dal
 	Yazar       string
 	Birlestiren string
 	Birlesti    bool
@@ -72,12 +75,15 @@ type PR struct {
 	GocSonCommit time.Time
 }
 
-// Kurallar: ekip ve izin listeleri.
+// Kurallar: ekip ve izin listeleri. Botlar ya da Otomasyon nil ise varsayılanlar kullanılır; Ekip boşsa DUR.
 type Kurallar struct {
 	Ekip      []string // skylab-infra ekip.liste
 	Botlar    []string // yazar yönünden etiket aramayan botlar
 	Otomasyon []string // yayina-hazir koyamayan hesaplar
 }
+
+// AnaDal: trenin yayınladığı dal.
+const AnaDal = "main"
 
 // Koyan: bir etiketin geçerli olayı.
 type Koyan struct {
@@ -133,7 +139,7 @@ func botMu(ad string) bool {
 	return strings.HasSuffix(strings.ToLower(ad), "[bot]") || strings.HasPrefix(strings.ToLower(ad), "app/")
 }
 
-// GecerliEtiketler olay kaydından her etiketin geçerli olayını çıkarır (kaldırılmış etiketler yok).
+// GecerliEtiketler olay kaydından her etiketin geçerli olayını çıkarır (kaldırılmış etiketler yok; anahtar küçük harf).
 func GecerliEtiketler(olaylar []Olay) map[string]Koyan {
 	o := append([]Olay(nil), olaylar...)
 	sort.SliceStable(o, func(i, j int) bool { return o[i].Zaman.Before(o[j].Zaman) })
@@ -141,9 +147,9 @@ func GecerliEtiketler(olaylar []Olay) map[string]Koyan {
 	for _, x := range o {
 		switch x.Tur {
 		case Eklendi:
-			g[x.Etiket] = Koyan{Yapan: x.Yapan, Zaman: x.Zaman}
+			g[strings.ToLower(x.Etiket)] = Koyan{Yapan: x.Yapan, Zaman: x.Zaman}
 		case Kaldirildi:
-			delete(g, x.Etiket)
+			delete(g, strings.ToLower(x.Etiket))
 		}
 	}
 	return g
@@ -156,8 +162,20 @@ func Denetle(pr PR, k Kurallar) Karar {
 	uyar := func(f string, a ...any) { kr.Uyarilar = append(kr.Uyarilar, fmt.Sprintf(f, a...)) }
 	ad := fmt.Sprintf("%s#%d", pr.Depo, pr.No)
 
-	if !pr.Birlesti || pr.Birlestiren == "" {
-		dur("%s main'e birleşmemiş", ad)
+	if k.Botlar == nil {
+		k.Botlar = VarsayilanBotlar
+	}
+	if k.Otomasyon == nil {
+		k.Otomasyon = VarsayilanOtomasyon
+	}
+	if len(k.Ekip) == 0 {
+		dur("ekip listesi boş")
+	}
+	switch {
+	case !pr.Birlesti || pr.Birlestiren == "":
+		dur("%s birleşmemiş", ad)
+	case pr.Taban != AnaDal:
+		dur("%s %s'e değil %q dalına birleşmiş", ad, AnaDal, pr.Taban)
 	}
 
 	gecerli := GecerliEtiketler(pr.Olaylar)
