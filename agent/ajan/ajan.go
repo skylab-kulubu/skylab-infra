@@ -19,6 +19,7 @@ import (
 	"github.com/skylab-kulubu/skylab-infra/agent/adim"
 	"github.com/skylab-kulubu/skylab-infra/agent/github"
 	"github.com/skylab-kulubu/skylab-infra/agent/gunluk"
+	"github.com/skylab-kulubu/skylab-infra/agent/icerik"
 	"github.com/skylab-kulubu/skylab-infra/agent/kayit"
 	"github.com/skylab-kulubu/skylab-infra/agent/kilit"
 	"github.com/skylab-kulubu/skylab-infra/agent/motor"
@@ -31,6 +32,11 @@ import (
 // GitHub ajanın GitHub'dan okuduklarıdır.
 type GitHub interface {
 	Dagitimlar(ctx context.Context, ortam string) ([]github.Dagitim, error)
+}
+
+// Icerik onaylı bir commit'in ayar dosyalarını sunucuda salt okur bir dizine açar (icerik paketi).
+type Icerik interface {
+	Hazirla(ctx context.Context, sha string) (string, error)
 }
 
 // Ulasim Dokploy API'sine ulaşılıp anahtarın kabul edildiğini söyler.
@@ -50,7 +56,9 @@ type Ajan struct {
 	Dokploy    Ulasim
 	Denetci    *sunucu.Denetci
 	Motorlar   []motor.Motor
-	Tam        *rapor.TamGunluk
+	// Icerik ayar motorlarına onaylı commit'in içeriğini verir.
+	Icerik Icerik
+	Tam    *rapor.TamGunluk
 	// Cikti özet satırlarının yazıldığı yer (servis olarak systemd günlüğü).
 	Cikti io.Writer
 	Saat  func() time.Time
@@ -324,7 +332,11 @@ func (a *Ajan) planAdimi(id int64, b gunluk.Bilgi) adim.Adim {
 			a.yaz(id, rapor.Yeni("plan", "", rapor.Kaldi, "kayıtlı ayar motoru yok; motorlar sonraki biletlerle gelir"))
 			return "motor yok", errors.New("motor yok")
 		}
-		planlar, err := motor.HepsiniPlanla(ctx, a.Motorlar, motor.Girdi{Commit: b.SHA})
+		g, err := a.girdi(ctx, id, b, "plan")
+		if err != nil {
+			return "", err
+		}
+		planlar, err := motor.HepsiniPlanla(ctx, a.Motorlar, g)
 		if err != nil {
 			a.tam("[%d] plan: %v", id, err)
 			a.yaz(id, rapor.Yeni("plan", "", rapor.Kaldi, "bir motor planlayamadı"))
@@ -337,6 +349,26 @@ func (a *Ajan) planAdimi(id int64, b gunluk.Bilgi) adim.Adim {
 		a.yaz(id, planSatirlari(planlar, ozet)...)
 		return "plan " + rapor.KisaOzet(ozet), nil
 	}}
+}
+
+// girdi motorların girdisini hazırlar: onaylı commit'in içeriği sunucuya alınır. GitHub'a o an ulaşılamıyorsa kayıt
+// alındıktan sonraki bir saat boyunca beklenir; sonra adım düşer.
+func (a *Ajan) girdi(ctx context.Context, id int64, b gunluk.Bilgi, adimAdi string) (motor.Girdi, error) {
+	g := motor.Girdi{Commit: b.SHA}
+	if a.Icerik == nil {
+		return g, nil
+	}
+	d, err := a.Icerik.Hazirla(ctx, b.SHA)
+	if err != nil {
+		a.tam("[%d] içerik: %v", id, err)
+		if !errors.Is(err, icerik.ErrArsiv) && a.simdi().Before(b.Alindi.Add(time.Hour)) {
+			return g, &adim.Bekle{Neden: "onaylı commit'in içeriği alınamadı; yeniden denenecek"}
+		}
+		a.yaz(id, rapor.Yeni(adimAdi, "", rapor.Kaldi, "onaylı commit'in içeriği alınamadı ya da kurallara uymuyor"))
+		return g, errors.New("içerik")
+	}
+	g.Dizin = d
+	return g, nil
 }
 
 func planSatirlari(planlar []motor.Plan, ozet string) []rapor.Satir {
@@ -355,7 +387,11 @@ func planSatirlari(planlar []motor.Plan, ozet string) []rapor.Satir {
 // yenidenPlanAdimi onaydan sonra planı yeniden hesaplar: onaylananla aynı değilse uygulanmaz (canlı arada değişti).
 func (a *Ajan) yenidenPlanAdimi(id int64, b gunluk.Bilgi) adim.Adim {
 	return adim.Adim{Ad: "yeniden-plan", Kos: func(ctx context.Context) (string, error) {
-		planlar, err := motor.HepsiniPlanla(ctx, a.Motorlar, motor.Girdi{Commit: b.SHA})
+		g, err := a.girdi(ctx, id, b, "yeniden-plan")
+		if err != nil {
+			return "", err
+		}
+		planlar, err := motor.HepsiniPlanla(ctx, a.Motorlar, g)
 		if err != nil {
 			a.tam("[%d] yeniden plan: %v", id, err)
 			a.yaz(id, rapor.Yeni("yeniden-plan", "", rapor.Kaldi, "bir motor planlayamadı"))
@@ -376,7 +412,11 @@ func (a *Ajan) ayarUygulaAdimi(b gunluk.Bilgi) adim.Adim {
 			return "", errors.New("canlı yazım bu sürümde yok (bilet 13)")
 		},
 		Kanit: func(ctx context.Context) (bool, error) {
-			planlar, err := motor.HepsiniPlanla(ctx, a.Motorlar, motor.Girdi{Commit: b.SHA})
+			g, err := a.girdi(ctx, b.ID, b, "uygula")
+			if err != nil {
+				return false, err
+			}
+			planlar, err := motor.HepsiniPlanla(ctx, a.Motorlar, g)
 			if err != nil {
 				return false, err
 			}

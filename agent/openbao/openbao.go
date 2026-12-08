@@ -30,6 +30,20 @@ type Token struct{ deger *string }
 func (Token) String() string   { return "[gizli]" }
 func (Token) GoString() string { return "[gizli]" }
 
+// SabitToken bir dizeden token kurar: yalnız testler ve CI'daki geçici OpenBao içindir (sunucuda token yalnız
+// Giris'ten gelir).
+func SabitToken(s string) Token { return Token{deger: &s} }
+
+// Basliga token'ı isteğin X-Vault-Token başlığına koyar (ajanın yerel vekili OpenTofu'nun isteklerine ekler; değer
+// başka hiçbir yere çıkmaz). Boş token'da false döner.
+func (t Token) Basliga(r *http.Request) bool {
+	if t.deger == nil || *t.deger == "" {
+		return false
+	}
+	r.Header.Set("X-Vault-Token", *t.deger)
+	return true
+}
+
 func (i *Istemci) istek(ctx context.Context, yontem, yol string, govde []byte, tok Token) (*http.Response, error) {
 	var r io.Reader
 	if govde != nil {

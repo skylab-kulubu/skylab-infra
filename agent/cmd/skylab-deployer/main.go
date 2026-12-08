@@ -18,6 +18,8 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -28,9 +30,13 @@ import (
 	"github.com/skylab-kulubu/skylab-infra/agent/ghcr"
 	"github.com/skylab-kulubu/skylab-infra/agent/github"
 	"github.com/skylab-kulubu/skylab-infra/agent/gunluk"
+	"github.com/skylab-kulubu/skylab-infra/agent/icerik"
 	"github.com/skylab-kulubu/skylab-infra/agent/kayit"
 	"github.com/skylab-kulubu/skylab-infra/agent/kilit"
 	"github.com/skylab-kulubu/skylab-infra/agent/motor"
+	"github.com/skylab-kulubu/skylab-infra/agent/motor/tofu"
+	"github.com/skylab-kulubu/skylab-infra/agent/motor/tofu/arac"
+	"github.com/skylab-kulubu/skylab-infra/agent/motor/tofu/sabitler"
 	"github.com/skylab-kulubu/skylab-infra/agent/openbao"
 	"github.com/skylab-kulubu/skylab-infra/agent/politika"
 	"github.com/skylab-kulubu/skylab-infra/agent/rapor"
@@ -45,6 +51,11 @@ type ayar struct {
 	kip, gunluk, tamGunluk, baoAdresi, baoMount, appYolu, dokployYolu, dokployAlani, dokployAdresi string
 	aralik                                                                                         time.Duration
 	yenidenDenetle                                                                                 bool
+
+	// OpenTofu motorları (ayar planı): araçlar ve state, onaylı commit içerikleri, state'in yedek kopyası, yalıtım.
+	tofu, tofuYalitim                                         bool
+	tofuDizini, icerikDizini, tofuYedekHedefi, tofuYedekAyari string
+	tofuYerelDegiskenler, tofuKullanici                       string
 }
 
 func main() {
@@ -55,6 +66,14 @@ func main() {
 	komut := os.Args[1]
 	if komut == "surum" {
 		fmt.Println(surum)
+		return
+	}
+	if komut == "tofu-sarmal" {
+		// OpenTofu'nun yalıtımlı biriminin içinde: ortamı standart girişten alıp OpenTofu'yu başlatır.
+		if err := tofu.SarmalayiciCalistir(os.Args[2:], os.Stdin); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(70)
+		}
 		return
 	}
 	var a ayar
@@ -70,6 +89,14 @@ func main() {
 	fs.StringVar(&a.dokployAdresi, "dokploy-adresi", "", "Dokploy API adresi (boşsa Docker'dan algılanır: http://127.0.0.1:<port>)")
 	fs.DurationVar(&a.aralik, "aralik", 30*time.Second, "yoklama aralığı")
 	fs.BoolVar(&a.yenidenDenetle, "yeniden-denetle", false, "geçmiş salt okur denetimleri yeniden koştur")
+	fs.BoolVar(&a.tofu, "tofu", true, "OpenTofu ayar motorları (ayar planı kayıtlarında plan hesaplar)")
+	fs.StringVar(&a.tofuDizini, "tofu-dizini", "/var/lib/skylab-deployer/tofu", "OpenTofu araçları, state'ler ve çalışma dizinleri")
+	fs.StringVar(&a.icerikDizini, "icerik-dizini", "/var/lib/skylab-deployer/icerik", "onaylı commit içerikleri (salt okur açılır)")
+	fs.StringVar(&a.tofuYedekHedefi, "tofu-yedek-hedefi", "", "şifreli state kopyasının rclone hedefi (<uzak>:<kova>/<önek>); boşsa kopya yok")
+	fs.StringVar(&a.tofuYedekAyari, "tofu-yedek-ayari", "/etc/skylab-db-backup/rclone.conf", "rclone ayar dosyası (gece yedeğinin)")
+	fs.BoolVar(&a.tofuYalitim, "tofu-yalitim", true, "OpenTofu'yu root olmayan, ağı yalnız 127.0.0.1'e açık geçici systemd biriminde koş")
+	fs.StringVar(&a.tofuKullanici, "tofu-kullanici", "skylab-tofu", "OpenTofu'nun koştuğu sistem kullanıcısı (yalıtımda)")
+	fs.StringVar(&a.tofuYerelDegiskenler, "tofu-yerel-degiskenler", "/etc/skylab-infra/yerel.tfvars", "public depoya yazılmayan değişken değerleri (varsa)")
 	_ = fs.Parse(os.Args[2:])
 
 	ctx, dur := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
@@ -117,6 +144,49 @@ func calistir(ctx context.Context, komut string, a ayar, cikti io.Writer) error 
 	}
 	dp := &dokploy.Istemci{Taban: dokployAdresi, Anahtar: gizli.dokployAnahtari}
 
+	motorlar := motor.Motorlar()
+	var ic ajan.Icerik
+	if a.tofu {
+		ic = &icerik.Kaynak{GitHub: gh, Kok: a.icerikDizini, Dizinler: []string{sabitler.AyarDizini}}
+		kurucu := &arac.Kurucu{Dizin: filepath.Join(a.tofuDizini, "araclar")}
+		var calistirici tofu.Calistirici = tofu.Dogrudan{}
+		gizle := filepath.Dir(a.gunluk)
+		if a.tofuYalitim {
+			// Yalıtımlı birimde ajanın durum dizini gizlenir; OpenTofu'nun dizinleri onun altında olmalı (yoksa başka
+			// köklerin state'i birimde görünürdü).
+			for _, d := range []string{a.tofuDizini, a.icerikDizini} {
+				if r, err := filepath.Rel(gizle, d); err != nil || r == "." || strings.HasPrefix(r, "..") {
+					return fmt.Errorf("%s ajanın durum dizininin (%s) altında olmalı", d, gizle)
+				}
+			}
+			kendi, err := os.Executable()
+			if err != nil {
+				return err
+			}
+			calistirici = tofu.Systemd{Kullanici: a.tofuKullanici, Sarmalayici: kendi, Gizle: gizle, Araclar: kurucu.Dizin}
+		}
+		var yedek tofu.Yedekleyici
+		if a.tofuYedekHedefi != "" {
+			yedek = tofu.Rclone{Ayar: a.tofuYedekAyari, Hedef: a.tofuYedekHedefi}
+		}
+		for _, k := range sabitler.Kokler {
+			motorlar = append(motorlar, &tofu.Motor{
+				Kok:              k,
+				Kurucu:           kurucu,
+				State:            filepath.Join(a.tofuDizini, "state", k.Ad),
+				Calisma:          filepath.Join(a.tofuDizini, "calisma", k.Ad),
+				BaoAdresi:        a.baoAdresi,
+				BaoGiris:         gizli.giris,
+				DokployAdresi:    dokployAdresi,
+				Dokploy:          gizli.dokployAnahtari,
+				YerelDegiskenler: a.tofuYerelDegiskenler,
+				Yedek:            yedek,
+				Calistirici:      calistirici,
+				Gunluk:           func(f string, x ...any) { _ = tam.Yaz(f, x...) },
+			})
+		}
+	}
+
 	ag := &ajan.Ajan{
 		GitHub:      gh,
 		Dogrulayici: &kayit.Dogrulayici{GitHub: gh, Gunluk: g, AjanSurumu: surum},
@@ -127,7 +197,8 @@ func calistir(ctx context.Context, komut string, a ayar, cikti io.Writer) error 
 		Dokploy:     dp,
 		Denetci: &sunucu.Denetci{Dokploy: dp, Docker: dk, GHCR: &ghcr.Istemci{}, Saglik: sunucu.HTTPSaglik{},
 			Iz: sunucu.GitHubIz{}, SaglikAraligi: 5 * time.Second},
-		Motorlar:       motor.Motorlar(),
+		Motorlar:       motorlar,
+		Icerik:         ic,
 		Tam:            tam,
 		Cikti:          cikti,
 		YenidenDenetle: a.yenidenDenetle,

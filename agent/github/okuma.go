@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"time"
 )
 
@@ -236,6 +237,62 @@ func (i *Istemci) YapitDosyasi(ctx context.Context, id int64, ad string, sinir i
 	}
 	return tekDosya(arsiv, ad, sinir)
 }
+
+// Arsiv bir commit'in depo içeriğini (tar.gz) indirir. GitHub arşivi kısa ömürlü bir adrese yönlendirir: yönlendirme
+// elle izlenir, o adrese Authorization gönderilmez ve adres hata iletisine girmez. Arşiv sinir baytı aşarsa hata.
+// İçeriği doğrulamak ve açmak çağıranın işidir (icerik paketi).
+func (i *Istemci) Arsiv(ctx context.Context, sha string, sinir int64) ([]byte, error) {
+	if !reSHA.MatchString(sha) {
+		return nil, errors.New("commit tam SHA olmalı")
+	}
+	yol := fmt.Sprintf("%s/tarball/%s", i.depoYolu(), sha)
+	req, err := i.istek(ctx, http.MethodGet, yol, nil)
+	if err != nil {
+		return nil, err
+	}
+	h := *i.http()
+	h.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	res, err := h.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("GET %s: %w", yolAdi(yol), err)
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, enCokGovde))
+	res.Body.Close()
+	if res.StatusCode != http.StatusFound {
+		return nil, &HTTPHatasi{Yontem: http.MethodGet, Yol: yolAdi(yol), Kod: res.StatusCode}
+	}
+	hedef, err := url.Parse(res.Header.Get("Location"))
+	if err != nil || !i.yapitAdresiUygun(hedef) {
+		return nil, fmt.Errorf("%w: yönlendirme adresi https değil", ErrYapitBicimi)
+	}
+	req2, err := http.NewRequestWithContext(ctx, http.MethodGet, hedef.String(), nil)
+	if err != nil {
+		return nil, errors.New("arşiv isteği kurulamadı")
+	}
+	req2.Header.Set("User-Agent", "skylab-deployer")
+	res2, err := h.Do(req2)
+	if err != nil {
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err
+		}
+		return nil, fmt.Errorf("arşiv indirilemedi: %v", err)
+	}
+	defer res2.Body.Close()
+	if res2.StatusCode != http.StatusOK {
+		return nil, &HTTPHatasi{Yontem: http.MethodGet, Yol: "depo arşivi", Kod: res2.StatusCode}
+	}
+	b, err := io.ReadAll(io.LimitReader(res2.Body, sinir+1))
+	if err != nil {
+		return nil, errors.New("arşiv okunamadı")
+	}
+	if int64(len(b)) > sinir {
+		return nil, fmt.Errorf("%w: arşiv sınırı aşıyor", ErrYapitBicimi)
+	}
+	return b, nil
+}
+
+var reSHA = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
 // yapitAdresiUygun: yönlendirme https olmalı. Tek istisna API tabanının kendisi http ise (yalnız testteki yerel sahte
 // sunucu) aynı köken; production tabanı https olduğu için bu istisna orada hiç uygulanmaz.

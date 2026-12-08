@@ -283,6 +283,25 @@ func TestYasakYapilar(t *testing.T) {
   }
 }`, KuralKimlik},
 		{"gizli tf dosyası", "tofu/dokploy/.gizli.tf", `locals {}`, KuralDosya},
+		{"zaman damgası", "tofu/dokploy/x.tf", `locals {
+  a = plantimestamp()
+}`, KuralIslev},
+		{"uuid", "tofu/dokploy/x.tf", `locals {
+  a = uuid()
+}`, KuralIslev},
+		{"durağan olmayan import hedefi", "tofu/dokploy/x.tf", `import {
+  for_each = toset(["a"])
+  to       = terraform_data.x[each.key]
+  id       = "x"
+}`, KuralKaynak},
+		{"izinsiz import hedefi", "tofu/dokploy/x.tf", `import {
+  to = dokploy_api_key.y
+  id = "x"
+}`, KuralKaynak},
+		{"modüldeki izinsiz import hedefi", "tofu/dokploy/x.tf", `import {
+  to = module.m.dokploy_compose.y
+  id = "x"
+}`, KuralKaynak},
 		{"yedek tf dosyası", "tofu/dokploy/x.tf~", `locals {}`, KuralDosya},
 		{"emacs dosyası", "tofu/dokploy/#x.tf#", `locals {}`, KuralDosya},
 		{"ikinci değişken bildirimi", "tofu/dokploy/-degisken.tf", `variable "dokploy_anahtari" {
