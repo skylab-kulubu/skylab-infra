@@ -1,0 +1,63 @@
+# OpenTofu ile platform ayarları
+
+Bu dizin platformun Dokploy (ve ileride Cloudflare) ayarlarının istenen durumudur. Hedeflenen akış: bir değişiklik PR
+ile gelir, main'e birleşince sunucudaki yayın ajanı planı (ne değişecek) hesaplar; onaylayıcı GitHub'da
+`production-config` onayını verince ajan planı yeniden hesaplar ve onaylananla değerleri dahil aynıysa uygular.
+Uygulamadan sonra plan boş olmalı. Ajan tarafı (motor ve ayar iş akışı) ayrı bir değişiklikle gelir; bugün bu dizin
+yalnız CI'da denetlenir.
+
+Bugün `tofu/dokploy` boştur: hiçbir Dokploy kaynağı yönetilmiyor. Topluluk sağlayıcısının bizim alanlarımızı karşılayıp
+karşılamadığı ayrıca değerlendiriliyor.
+
+## Kök modüller
+
+Her kök modül ayrı bir state ve ayrı bir şifreleme anahtarı demektir. Kökler, sağlayıcılar (sürüm ve dosya özetiyle) ve
+anahtar adları ajanın kodunda sabittir (`agent/motor/tofu/sabitler`); bu dizine yeni bir kök klasörü eklemek tek başına
+bir şey açmaz, CI reddeder.
+
+| Kök | Sağlayıcı | State |
+|---|---|---|
+| `tofu/dokploy` | `ahmedali6/dokploy` 0.8.0 (topluluk sağlayıcısı) | sunucuda, şifreli |
+
+Paylaşılan modüller yalnız `tofu/moduller/<ad>` altında olur ve yerel yoldan çağrılır.
+
+## State ve şifreleme
+
+- State sunucuda, yalnız ajanın okuyabildiği dizinde tutulacak. Her başarılı uygulamadan sonra şifreli kopyası gece
+  yedeğinin nesne deposuna ayrı bir önek altında konacak; kopya kova kilidi süresince silinemez. State değişmese de
+  haftada bir yeni kopya konacak.
+- State ve plan dosyası OpenTofu'nun istemci tarafı şifrelemesiyle yazılır (AES-GCM). Ana anahtar OpenBao transit
+  motorunda durur ve dışarı çıkmaz; her yazımda yeni bir veri anahtarı üretilir. Her kökün kendi anahtarı vardır.
+- Şifreleme ayarını ajan verir. Kökteki `encryption` bloğu yalnız "zorunlu" der: ayar gelmezse OpenTofu state ve planı
+  şifresiz yazmayı reddeder.
+
+## Kurallar (CI ve sunucu aynı denetimi koşar)
+
+`agent/motor/tofu/denetim` hem PR'da hem sunucuda, ajan bir commit'i OpenTofu'ya vermeden önce koşar:
+
+- Yalnız `.tf`, `.md` ve `.terraform.lock.hcl` dosyaları. `.tofu`, `.tf.json`, override dosyaları, `.tfvars`, state,
+  sembolik bağlantı ve OpenTofu'nun yok saydığı adlar (`.` ile başlayan, `~` ile biten, `#…#`) yok; aynı değişken iki
+  kez bildirilemez.
+- `backend "local" {}` boş (yolu ajan verir); `encryption` yalnız `state { enforced = true }` ve
+  `plan { enforced = true }`; `cloud` ve başka backend yok.
+- Sağlayıcılar yalnız izinli listeden, tam sürümle (`= x.y.z`); kilit dosyası sabit özetlerle aynı.
+- Sağlayıcı ayarında yalnız ajanın tanıdığı öznitelikler olur ve her biri tam olarak ajanın verdiği değişkendir
+  (`host = var.dokploy_adresi`; ifade, işlev ya da sabit değer yok). Bu değişkenler `sensitive = true` ve
+  `ephemeral = true`: plan ve state dosyasına girmez.
+- Kaynak ve veri kaynağı türleri kök başına ajanın listesinden; Dokploy kökünde bugün hiçbir tür izinli değil.
+- Yasak: provisioner ve connection, `external`, `http`, `local`, `null` gibi sağlayıcılar, `terraform_remote_state`,
+  `templatefile`, `templatestring`, `fileset` ve `pathexpand`, sağlayıcı tanımlı işlevler; dosya okuyan işlevlerde mutlak
+  yol, `..` ve değişkenli yol;
+  uzak modül kaynağı.
+- Public depoya yazılmayan değerler (köken adresi, IP aralığı, kişi e-postası gibi) `sensitive` değişkendir; değeri
+  sunucudaki yerel değişken dosyasında durur.
+
+## Yerelde denetim
+
+```bash
+go run ./agent/cmd/tofu-arac denetle .
+ci/tofu.sh denetim   # Linux'ta: OpenTofu'yu sabit sürümle kurar; fmt, init (yalnız yerel aynadan), validate, tflint
+```
+
+Sağlayıcı sürümü değişince kilit dosyası `go run ./agent/cmd/tofu-arac kilit ahmedali6/dokploy` ile üretilir; özetler
+ajanın kodunda değişir ve CI yayımcının imzalı özet listesiyle karşılaştırır.
