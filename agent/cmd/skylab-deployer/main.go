@@ -276,11 +276,15 @@ func dokployOlc(ctx context.Context, a ayar, gizli *sirlar, tam *rapor.TamGunluk
 	kurucu := &arac.Kurucu{Dizin: filepath.Join(a.tofuDizini, "araclar")}
 	var calistirici tofu.Calistirici = tofu.Dogrudan{}
 	if a.tofuYalitim {
+		gizle := filepath.Dir(a.gunluk)
+		if r, err := filepath.Rel(gizle, a.tofuDizini); err != nil || r == "." || strings.HasPrefix(r, "..") {
+			return fmt.Errorf("%s ajanın durum dizininin (%s) altında olmalı", a.tofuDizini, gizle)
+		}
 		kendi, err := os.Executable()
 		if err != nil {
 			return err
 		}
-		calistirici = tofu.Systemd{Kullanici: a.tofuKullanici, Sarmalayici: kendi, Gizle: filepath.Dir(a.gunluk), Araclar: kurucu.Dizin}
+		calistirici = tofu.Systemd{Kullanici: a.tofuKullanici, Sarmalayici: kendi, Gizle: gizle, Araclar: kurucu.Dizin}
 	}
 	var haric []string
 	for _, h := range strings.Split(a.olcumHaric, ",") {

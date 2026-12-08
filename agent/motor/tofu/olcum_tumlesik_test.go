@@ -52,15 +52,20 @@ func TestTumlesikDokployOlcumu(t *testing.T) {
 		yaz := func(v any) { _ = json.NewEncoder(w).Encode(v) }
 		switch r.URL.Path {
 		case "/api/project.all":
-			yaz([]any{map[string]any{"projectId": "p1", "name": "sky-lab", "environments": []any{map[string]any{
-				"environmentId": "env1", "name": "production",
+			// Dokploy v0.30.7 biçimi: yalnız kimlikler (appName yok).
+			yaz([]any{map[string]any{"projectId": "p1", "name": "sky-lab", "env": "ORTAK_TOKEN=duz", "environments": []any{map[string]any{
+				"environmentId": "env1", "name": "production", "isDefault": true,
 				"applications": []any{
-					map[string]any{"applicationId": "app1", "appName": "sky-lab-production-skymail-frontend-abc123"},
-					map[string]any{"applicationId": "app2", "appName": "sky-lab-production-forms-backend-x"},
+					map[string]any{"applicationId": "app1", "name": "skymail-frontend", "applicationStatus": "done"},
+					map[string]any{"applicationId": "app2", "name": "forms", "applicationStatus": "done"},
 				},
-				"postgres": []any{}, "redis": []any{},
+				"postgres": []any{}, "redis": []any{}, "compose": []any{map[string]any{"composeId": "c1"}},
 			}}}})
 		case "/api/application.one":
+			if r.URL.Query().Get("applicationId") == "app2" {
+				yaz(map[string]any{"applicationId": "app2", "appName": "sky-lab-production-forms-backend-x"})
+				return
+			}
 			yaz(uygulama)
 		case "/api/application.readTraefikConfig":
 			yaz("http:\n  routers: {}\n")
@@ -97,7 +102,10 @@ func TestTumlesikDokployOlcumu(t *testing.T) {
 	if r.Uygulama != 1 || len(r.Haric) != 1 || r.Kaynaklar["dokploy_application"] != 1 || r.Kaynaklar["dokploy_domain"] != 1 {
 		t.Fatalf("rapor: %+v", r)
 	}
-	if r.DuzSir["sky-lab-production-skymail-frontend-abc123 env"] != 1 {
+	if r.KapsamDisi["compose"] != 1 {
+		t.Fatalf("kapsam dışı servis sayılmadı: %v", r.KapsamDisi)
+	}
+	if r.DuzSir["sky-lab-production-skymail-frontend-abc123 env"] != 1 || r.DuzSir["ortak sky-lab env"] != 1 {
 		t.Fatalf("düz sır sayımı: %v", r.DuzSir)
 	}
 	for _, yasak := range []string{"duz", "gercek-anahtar", "posta.example.org", "268435456"} {

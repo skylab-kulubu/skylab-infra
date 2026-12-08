@@ -248,7 +248,11 @@ Ayar planı ve ayar kayıtlarında ajan şunları yapar (`motor/tofu`, `icerik`)
    Uygulamadan sonra plan boş olmalı. Sonra şifreli state'in kopyası gece yedeğinin nesne deposuna
    (`-tofu-yedek-hedefi`) gider; state değişmese de haftada bir.
 
-<<<<<<< HEAD
+Plan özetinin iş akışına dönüşü (canlı kip): ajan plan kaydına `success` durumu yazar, açıklaması
+`plan <64 onaltılık özet>`; değişen kaynakların satırları check run'a gider. `ayar-uygula.yml` bu açıklamayı yalnız
+ajanın App'inin yazdığı durumdan okur ve onaydan sonra ayar kaydının `plan_sha256` alanına koyar. Gölge kipte özet
+yazılmaz; uygula işi koşmaz, onay istenmez.
+
 ### Dokploy sağlayıcısının salt okur ölçümü (`skylab-deployer dokploy-olc`)
 
 Topluluk sağlayıcısının bizim kurulumumuzu karşılayıp karşılamadığını canlıda ölçer; hiçbir şey yazmaz, state
@@ -257,16 +261,22 @@ parçaları) dışarıda bırakır; geri kalanlar için geçici bir kökte içe 
 yapılandırmayı canlıdan ürettirip aynı koşuda planlatır (sağlayıcı okuduğunu doğru geri yazabiliyorsa her kaynak
 "yalnız içe aktar" çıkar). Rapor: kaynak sayıları, sıfır fark sayısı, fark veren öznitelik adları ve kaç kaynakta,
 okunamayan kaynaklar ve hata başlıkları, Dokploy'da dolu olup sağlayıcıda karşılığı olmayan alan adları, ortam
-metinlerinde OpenBao referansı olmayan PASSWORD/SECRET/TOKEN satırı sayısı ve vekilin reddettiği istek sayısı; değer
+metinlerinde (proje ve ortam düzeyi dahil) OpenBao referansı olmayan parola/sır/token/API anahtarı satırları ve
+kullanıcı adı-parola taşıyan adresler, vekilin reddettiği istek sayısı; değer
 basılmaz. Vekil yalnız sağlayıcının okuma uçlarına GET geçirir, plan dosyası koşuya özgü rastgele parolayla şifrelenir,
 çalışma dizini koşu bitince silinir. JSON raporu `-olcum-raporu` (0600).
 
-=======
->>>>>>> origin/main
-Plan özetinin iş akışına dönüşü (canlı kip): ajan plan kaydına `success` durumu yazar, açıklaması
-`plan <64 onaltılık özet>`; değişen kaynakların satırları check run'a gider. `ayar-uygula.yml` bu açıklamayı yalnız
-ajanın App'inin yazdığı durumdan okur ve onaydan sonra ayar kaydının `plan_sha256` alanına koyar. Gölge kipte özet
-yazılmaz; uygula işi koşmaz, onay istenmez.
+Kapsam: uygulamalar (alan adları ve bağlarıyla), Postgres ve Redis. Compose, MariaDB, Mongo, MySQL ve libsql servisleri
+ölçülmez, yalnız sayılır. Dokploy'un proje listesi yalnız kimlik verdiği için adlar ve ayrıntı her servisin kendi
+okuma ucundan (`application.one`, `postgres.one`, `redis.one`) okunur. Sadakat denetimi: Dokploy'da dolu olup
+sağlayıcının içe aktardığı state'te boş kalan alanlar ayrıca sayılır (yapılandırma state'ten üretildiği için "sıfır
+fark" tek başına yeterli değildir).
+
+Nasıl koşulur: sunucuda root olarak, servisle aynı OpenBao kimliğiyle (`LoadCredential=role_id:…`,
+`LoadCredential=secret_id:…`) geçici bir systemd biriminde:
+`systemd-run --wait --pipe --collect -p LoadCredential=role_id:<role_id dosyası> -p LoadCredential=secret_id:<secret_id dosyası> /usr/local/sbin/skylab-deployer dokploy-olc -bao-adresi <OpenBao geçidi>`.
+OpenTofu ve sağlayıcı yalıtımlı birimde (`skylab-tofu` kullanıcısı) koşar.
+
 
 ## Kurulum için sözleşme (bilet 07)
 

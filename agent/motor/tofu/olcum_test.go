@@ -7,14 +7,27 @@ import (
 	"testing"
 )
 
-func TestDusenKaynaklar(t *testing.T) {
-	h := "Error: x\n\n  with dokploy_application.k3,\n  on uretilen.tf line 1:\nError: y\n  with dokploy_redis.k1,\n  with dokploy_application.k3,"
-	d := dusenKaynaklar(h)
-	if len(d) != 2 || d[0] != "dokploy_application.k3" || d[1] != "dokploy_redis.k1" {
-		t.Fatalf("%v", d)
+func TestHataBloklari(t *testing.T) {
+	h := "╷\n│ Error: Missing Configuration for Required Attribute\n│\n│   with dokploy_postgres.k1,\n│   on uretilen.tf line 3:\n│    3: database_password = null\n╵\n╷\n│ Error: json: cannot unmarshal array\n│\n│   with dokploy_application.k3,\n╵\nError: Cannot import non-existent remote object\n"
+	b := hataBloklari(h)
+	if len(b) != 3 || b[0].adres != "dokploy_postgres.k1" || b[1].adres != "dokploy_application.k3" || b[2].adres != "" ||
+		b[0].baslik != "Missing Configuration for Required Attribute" {
+		t.Fatalf("%+v", b)
 	}
-	if o := hataOzetleri(h); len(o) != 2 || o[0] != "x" {
-		t.Fatalf("%v", o)
+	if k := kaynakSatirlariniAt([]byte(h)); strings.Contains(k, "database_password = null") {
+		t.Fatalf("kaynak satırı atılmadı: %s", k)
+	}
+}
+
+func TestHaricMi(t *testing.T) {
+	haric := []string{"forms", "arge", "skylab-site"}
+	for ad, beklenen := range map[string]bool{
+		"sky-lab-production-forms-backend-x": true, "sky-lab-production-arge-1": true, "skylab-site-abc": true,
+		"sky-lab-production-platforms-x": false, "sky-lab-production-large-x": false, "sky-lab-skynotify-backend-x": false,
+	} {
+		if haricMi(ad, haric) != beklenen {
+			t.Fatalf("%s: %v", ad, !beklenen)
+		}
 	}
 }
 
