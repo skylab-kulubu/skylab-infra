@@ -1,6 +1,6 @@
 name: Go
 
-# Yayın treninin Go paketleri (tren/): gofmt, go vet, go test. Go sürümü go.mod'dan (tam sürüm, sabit).
+# Toplu yayının (release train) Go paketleri (toplu/): gofmt, go vet, go test. Go sürümü go.mod'dan (tam sürüm, sabit).
 # Yol süzgeci yok: zorunlu denetim olabilsin diye her PR'da ve main'de koşar (bir dakikadan kısa).
 on:
   pull_request:
