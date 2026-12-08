@@ -102,3 +102,48 @@ func TestRotatorUyarisi(t *testing.T) {
 		t.Fatal("izinsiz konu gönderildi")
 	}
 }
+
+func TestGercekBoyTokenVeGizliBicimler(t *testing.T) {
+	kotu := []string{
+		"token ghs_" + strings.Repeat("aB3", 12), // GitHub kurulum token'ı, 40 karakter
+		"ghp_" + strings.Repeat("Zz9", 12),       // kişisel token
+		"github_pat_11ABCDEFG",                   // ince taneli kişisel token öneki
+		"anahtar " + strings.Repeat("Ab1_-", 8),  // Cloudflare biçiminde 40 karakter
+		"hvs.CAESIabc",                           // OpenBao token'ı
+		"eyJhbGciOiJSUzI1NiJ9",                   // JWT başı
+		"AKIAABCDEFGHIJKLMNOP",                   // AWS anahtar kimliği
+		"１９２.１６８.１.１",                            // tam genişlikte IP
+		"۱۹۲.۱۶۸.۱.۱",                            // Arapça-Hint rakamlarla IP
+		"makine ip-10-0-0-5 yanıt vermedi",       // IP taşıyan makine adı
+		"ｇｈｓ_ｘ",                                  // tam genişlikte harfler
+		"Ωmega",                                  // Latin olmayan harf
+	}
+	for _, k := range kotu {
+		if Temiz(k) == nil {
+			t.Errorf("geçti: %q", k)
+		}
+	}
+	for _, iyi := range []string{
+		"commit " + strings.Repeat("a1", 20),
+		"özet " + strings.Repeat("c", 64),
+		"İş akışı ağır, çağrı şimdi ölçülüyor; ÖÇŞĞÜ",
+	} {
+		if err := Temiz(iyi); err != nil {
+			t.Errorf("izinli ileti reddedildi: %q (%v)", iyi, err)
+		}
+	}
+}
+
+// Satır Yeni'den geçmeden kurulsa bile yazılırken bütün alanlar süzülür.
+func TestDogrudanKurulanSatirSuzulur(t *testing.T) {
+	s := Satir{Adim: "10.0.0.5", Urun: "ops@example.com", Sonuc: "x=y", Ileti: "ghs_" + strings.Repeat("a", 36)}
+	m := s.Metin()
+	for _, yasak := range []string{"10.0.0.5", "@", "=", "ghs_"} {
+		if strings.Contains(m, yasak) {
+			t.Fatalf("%q sızdı: %q", yasak, m)
+		}
+	}
+	if err := (RotatorUyarisi{Komut: func(context.Context, string, []string, []byte) error { return nil }}).Gonder(context.Background(), "--to x", nil); err == nil {
+		t.Fatal("seçenek gibi başlayan konu gönderildi")
+	}
+}

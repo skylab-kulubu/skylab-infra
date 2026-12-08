@@ -29,8 +29,9 @@ func TestKilitTutuluykenIkinciIsBekler(t *testing.T) {
 	if _, err := Dene(yol); !errors.Is(err, ErrTutuluyor) {
 		t.Fatalf("ikinci iş kilidi aldı ya da başka hata: %v", err)
 	}
+	// Sözleşme: 0644 (root olmayan sihirbaz salt okur açıp kilitleyebilsin), umask ne olursa olsun.
 	fi, _ := os.Stat(yol)
-	if fi.Mode().Perm() != 0o600 {
+	if fi.Mode().Perm() != 0o644 {
 		t.Fatalf("kilit dosyası %v", fi.Mode().Perm())
 	}
 	if err := k1.Birak(); err != nil {
@@ -143,6 +144,8 @@ func TestCakismaKapisiBekletir(t *testing.T) {
 		{"gece rotasyonu", []Birim{{Ad: BirimRotasyon}}, nil, false, []string{NedenRotasyon}},
 		{"gece yedeği", []Birim{{Ad: BirimYedek}}, nil, false, []string{NedenYedek}},
 		{"aylık bakım", []Birim{{Ad: "skylab-aylik-bakim.service"}}, nil, false, []string{NedenBakim}},
+		{"aylık bakımın zamanlayıcısı bekletmez", []Birim{{Ad: "skylab-aylik-bakim.timer", Aciklama: "SKY LAB: aylık bakım"}}, nil, false, nil},
+		{"sihirbazın geri alma zamanlayıcısı", []Birim{{Ad: "run-u42.timer", Aciklama: "SKY LAB cf-kenar: geri alma", Gecici: true}}, nil, false, []string{NedenSihirbaz}},
 		{"yazan sihirbaz birimi", []Birim{{Ad: "skylab-toplu-20261208-ozet-sf.service", Aciklama: "SKY LAB skylab-toplu-20261208: ozet-sf", Gecici: true}}, nil, false, []string{NedenSihirbaz}},
 		{"kalıcı SKY LAB servisi bekletmez", []Birim{{Ad: "skylab-rabbitmq-bekci.service", Aciklama: "SKY LAB RabbitMQ bekçisi"}}, nil, false, nil},
 		{"ajanın kendi birimi bekletmez", []Birim{{Ad: "skylab-deployer-adim.service", Aciklama: "SKY LAB deployer adım", Gecici: true}}, nil, false, nil},
@@ -197,5 +200,30 @@ func TestSystemdCiktisi(t *testing.T) {
 		if strings.HasSuffix(c, "skylab-deployer.service") {
 			t.Fatalf("ajanın birimi soruldu: %s", c)
 		}
+	}
+}
+
+func TestKilitDosyasiUmasktanBagimsiz(t *testing.T) {
+	eski := syscall.Umask(0o077)
+	defer syscall.Umask(eski)
+	yol := filepath.Join(t.TempDir(), "k.lock")
+	k, err := Dene(yol)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = k.Birak()
+	fi, _ := os.Stat(yol)
+	if fi.Mode().Perm() != 0o644 {
+		t.Fatalf("umask 077 ile %v", fi.Mode().Perm())
+	}
+	// Var olan dosyanın kipine ve içeriğine dokunulmaz.
+	_ = os.Chmod(yol, 0o640)
+	_ = os.WriteFile(yol, []byte("x"), 0o640)
+	k, _ = Dene(yol)
+	_ = k.Birak()
+	fi, _ = os.Stat(yol)
+	b, _ := os.ReadFile(yol)
+	if fi.Mode().Perm() != 0o640 || string(b) != "x" {
+		t.Fatalf("var olan dosya değişti: %v %q", fi.Mode().Perm(), b)
 	}
 }

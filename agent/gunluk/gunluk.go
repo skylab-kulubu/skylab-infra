@@ -25,6 +25,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/skylab-kulubu/skylab-infra/agent/politika"
@@ -87,6 +88,9 @@ func Ac(kok string) (*Gunluk, error) {
 		if !fi.IsDir() || fi.Mode().Perm()&0o077 != 0 {
 			return nil, fmt.Errorf("günlük dizini %s başkalarına açık ya da dizin değil", d)
 		}
+		if st, ok := fi.Sys().(*syscall.Stat_t); ok && int(st.Uid) != os.Geteuid() {
+			return nil, fmt.Errorf("günlük dizini %s ajanın kullanıcısına ait değil", d)
+		}
 	}
 	return &Gunluk{Kok: kok}, nil
 }
@@ -147,59 +151,95 @@ func var_(yol string) (bool, error) {
 	return false, err
 }
 
-// Sahiplen doğrulanmış bir kaydı günlüğe alır. İki adım da atomiktir (dizin oluşturma ve O_EXCL dosya): aynı kayıt
-// ya da aynı onay ikinci kez alınamaz; iki eşzamanlı ajan olsa bile biri ErrIslenmis alır. plan boş olabilir.
+// Sahiplen doğrulanmış bir kaydı günlüğe alır. Kayıt önce geçici bir dizinde kurulur (kayit.json, plan.json), sonra
+// onay (tür + koşu + deneme) O_EXCL bir dosyayla sahiplenilir, en son dizin yerine taşınır. Böylece yarıda kalan bir
+// sahiplenme yarım bir kayıt dizini bırakmaz; aynı kayıt ya da aynı onay ikinci kez alınamaz (eşzamanlı iki ajan olsa
+// bile biri ErrIslenmis alır). Sahip dosyası kayıt kimliğini taşır: taşımadan önce ölen ajan yeniden başlayınca aynı
+// kaydı yeniden alabilir. Geçici bir hata (disk dolu, izin) kaydı reddedilmiş yazmaz; geçici dizin geri alınır.
 func (g *Gunluk) Sahiplen(b Bilgi, plan []byte) (*Kayit, error) {
 	dir := g.kayitDizini(b.ID)
-	if err := os.Mkdir(dir, 0o700); err != nil {
-		if errors.Is(err, fs.ErrExist) {
-			return nil, ErrIslenmis
-		}
-		return nil, err
-	}
-	sahip := filepath.Join(g.Kok, "sahip", sahipAdi(b.Tur, b.Kosu, b.Deneme))
-	f, err := os.OpenFile(sahip, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		// Onay başka bir kayda verilmiş: bu kayıt reddedilmiş olarak kalır (bir daha alınmaz).
-		k := &Kayit{g: g, ID: b.ID, dir: dir}
-		b.Durum, b.Neden = DurumReddedildi, "islenmis"
-		b.Alindi, b.Guncelleme = g.simdi(), g.simdi()
-		_ = k.bilgiYaz(b)
-		if errors.Is(err, fs.ErrExist) {
-			return nil, ErrIslenmis
-		}
-		return nil, err
-	}
-	_, werr := f.WriteString(strconv.FormatInt(b.ID, 10) + "\n")
-	cerr := f.Close()
-	if werr != nil || cerr != nil {
-		return nil, errors.Join(werr, cerr)
-	}
-	k := &Kayit{g: g, ID: b.ID, dir: dir}
-	if len(plan) > 0 {
-		if err := atomikYaz(filepath.Join(dir, "plan.json"), plan); err != nil {
+	if b, err := var_(dir); err != nil || b {
+		if err != nil {
 			return nil, err
 		}
+		return nil, ErrIslenmis
 	}
-	b.Durum, b.Alindi, b.Guncelleme = DurumSuruyor, g.simdi(), g.simdi()
-	if err := k.bilgiYaz(b); err != nil {
+	gecici, err := os.MkdirTemp(g.Kok, ".yeni-")
+	if err != nil {
 		return nil, err
 	}
-	return k, nil
+	geriAl := func(e error) (*Kayit, error) {
+		_ = os.RemoveAll(gecici)
+		return nil, e
+	}
+	b.Durum, b.Alindi, b.Guncelleme = DurumSuruyor, g.simdi(), g.simdi()
+	if len(plan) > 0 {
+		if err := atomikYaz(filepath.Join(gecici, "plan.json"), plan); err != nil {
+			return geriAl(err)
+		}
+	}
+	if err := (&Kayit{g: g, ID: b.ID, dir: gecici}).bilgiYaz(b); err != nil {
+		return geriAl(err)
+	}
+	sahip := filepath.Join(g.Kok, "sahip", sahipAdi(b.Tur, b.Kosu, b.Deneme))
+	kimlik := strconv.FormatInt(b.ID, 10)
+	f, err := os.OpenFile(sahip, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+	switch {
+	case err == nil:
+		_, werr := f.WriteString(kimlik + "\n")
+		if err := errors.Join(werr, f.Sync(), f.Close()); err != nil {
+			_ = os.Remove(sahip)
+			return geriAl(err)
+		}
+	case errors.Is(err, fs.ErrExist):
+		// Onay sahiplenilmiş: bu kaydın kendisi mi (taşımadan önce ölmüş ajan), başka kayıt mı?
+		onceki, rerr := os.ReadFile(sahip)
+		if rerr != nil || strings.TrimSpace(string(onceki)) != kimlik {
+			_ = os.RemoveAll(gecici)
+			if rerr == nil {
+				_ = g.Reddet(b, "islenmis")
+			}
+			return nil, ErrIslenmis
+		}
+	default:
+		return geriAl(err)
+	}
+	if err := os.Rename(gecici, dir); err != nil {
+		_ = os.RemoveAll(gecici)
+		if b, _ := var_(dir); b {
+			return nil, ErrIslenmis
+		}
+		return nil, err
+	}
+	dizinSenkron(g.Kok)
+	return &Kayit{g: g, ID: b.ID, dir: dir}, nil
 }
 
 // Reddet doğrulamadan geçmeyen bir kaydı günlüğe "reddedildi" olarak yazar; aynı kayıt bir daha raporlanmaz.
 // Onayı (koşu + deneme) sahiplenmez: geçerli kayıt sonra gelebilir.
 func (g *Gunluk) Reddet(b Bilgi, neden string) error {
 	dir := g.kayitDizini(b.ID)
-	if err := os.Mkdir(dir, 0o700); err != nil {
-		if errors.Is(err, fs.ErrExist) {
-			return ErrIslenmis
+	if v, err := var_(dir); err != nil || v {
+		if err != nil {
+			return err
 		}
+		return ErrIslenmis
+	}
+	gecici, err := os.MkdirTemp(g.Kok, ".yeni-")
+	if err != nil {
 		return err
 	}
 	b.Durum, b.Neden, b.Alindi, b.Guncelleme = DurumReddedildi, neden, g.simdi(), g.simdi()
-	return (&Kayit{g: g, ID: b.ID, dir: dir}).bilgiYaz(b)
+	if err := (&Kayit{g: g, ID: b.ID, dir: gecici}).bilgiYaz(b); err != nil {
+		_ = os.RemoveAll(gecici)
+		return err
+	}
+	if err := os.Rename(gecici, dir); err != nil {
+		_ = os.RemoveAll(gecici)
+		return ErrIslenmis
+	}
+	dizinSenkron(g.Kok)
+	return nil
 }
 
 // Kayit günlükteki bir kaydı açar.
@@ -234,9 +274,30 @@ func (g *Gunluk) durumdakiler(durumlar ...string) ([]int64, error) {
 		k := &Kayit{g: g, ID: id, dir: filepath.Join(g.Kok, e.Name())}
 		b, err := k.Bilgi()
 		if err != nil {
-			return nil, fmt.Errorf("günlük kaydı %d okunamadı: %w", id, err)
+			// Bozuk ya da yarım kayıt öbürlerini engellemez; Bozuklar onu ayrıca bildirir.
+			continue
 		}
 		if slices.Contains(durumlar, b.Durum) {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids, nil
+}
+
+// Bozuklar kayit.json'u okunamayan kayıt dizinleridir (insan bakmalı; ajan onlara dokunmaz).
+func (g *Gunluk) Bozuklar() ([]int64, error) {
+	girdiler, err := os.ReadDir(g.Kok)
+	if err != nil {
+		return nil, err
+	}
+	var ids []int64
+	for _, e := range girdiler {
+		id, err := strconv.ParseInt(e.Name(), 10, 64)
+		if err != nil || !e.IsDir() {
+			continue
+		}
+		if _, err := (&Kayit{g: g, ID: id, dir: filepath.Join(g.Kok, e.Name())}).Bilgi(); err != nil {
 			ids = append(ids, id)
 		}
 	}
@@ -327,9 +388,16 @@ func (k *Kayit) AdimYaz(adim, sonuc, kanit string) error {
 	if err != nil {
 		return err
 	}
-	f, err := os.OpenFile(filepath.Join(k.dir, "adimlar.jsonl"), os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+	f, err := os.OpenFile(filepath.Join(k.dir, "adimlar.jsonl"), os.O_RDWR|os.O_APPEND|os.O_CREATE|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return err
+	}
+	// Önceki yazım yarım kaldıysa (son bayt satır sonu değil) yeni satır onun devamına eklenmesin.
+	if fi, err := f.Stat(); err == nil && fi.Size() > 0 {
+		son := make([]byte, 1)
+		if _, err := f.ReadAt(son, fi.Size()-1); err == nil && son[0] != '\n' {
+			ham = append([]byte{'\n'}, ham...)
+		}
 	}
 	_, werr := f.Write(append(ham, '\n'))
 	return errors.Join(werr, f.Sync(), f.Close())
@@ -402,7 +470,7 @@ func (k *Kayit) KurtarmaIsareti() (string, bool, error) {
 // atomikYaz dosyayı geçici adla yazar, fsync'ler ve yerine taşır (yarım dosya kalmaz).
 func atomikYaz(yol string, veri []byte) error {
 	gecici := yol + ".yeni"
-	f, err := os.OpenFile(gecici, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	f, err := os.OpenFile(gecici, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return err
 	}
@@ -411,5 +479,17 @@ func atomikYaz(yol string, veri []byte) error {
 		_ = os.Remove(gecici)
 		return err
 	}
-	return os.Rename(gecici, yol)
+	if err := os.Rename(gecici, yol); err != nil {
+		return err
+	}
+	dizinSenkron(filepath.Dir(yol))
+	return nil
+}
+
+// dizinSenkron dizini fsync'ler: yeni ad ya da taşıma elektrik kesintisinde kaybolmasın (en iyi çaba).
+func dizinSenkron(dizin string) {
+	if d, err := os.Open(dizin); err == nil {
+		_ = d.Sync()
+		_ = d.Close()
+	}
 }

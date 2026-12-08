@@ -55,6 +55,10 @@ type SonraTanim struct {
 
 // SonraEkle kayda sonra denetimlerini yazar: her biri yayının bitişinden Saat saat sonra.
 func (k *Kayit) SonraEkle(bitis time.Time, tanimlar []SonraTanim) error {
+	// Bir kez yazılır: adım yeniden koşarsa (sürme) sayaçlar ve kaymış zamanlar sıfırlanmaz.
+	if var_, err := k.sonraVar(); err != nil || var_ {
+		return err
+	}
 	isler := make([]SonraIs, 0, len(tanimlar))
 	for i, t := range tanimlar {
 		isler = append(isler, SonraIs{Dagitim: k.ID, Sira: i, Urun: t.Urun, Denetim: t.Denetim,
@@ -70,6 +74,8 @@ func (k *Kayit) sonraYaz(isler []SonraIs) error {
 	}
 	return atomikYaz(filepath.Join(k.dir, "sonra.json"), ham)
 }
+
+func (k *Kayit) sonraVar() (bool, error) { return var_(filepath.Join(k.dir, "sonra.json")) }
 
 // Sonra kaydın sonra denetimleridir.
 func (k *Kayit) Sonra() ([]SonraIs, error) {
@@ -96,6 +102,9 @@ func (g *Gunluk) SonraHazir(simdi time.Time) ([]SonraIs, error) {
 	var hazir []SonraIs
 	for _, id := range ids {
 		k := &Kayit{g: g, ID: id, dir: g.kayitDizini(id)}
+		if _, isaretli, _ := k.KurtarmaIsareti(); isaretli {
+			continue
+		}
 		isler, err := k.Sonra()
 		if err != nil {
 			return nil, err

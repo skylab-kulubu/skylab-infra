@@ -66,7 +66,7 @@ const VarsayilanRotator = "/usr/local/sbin/openbao-rotate"
 
 // Gonder postayı gönderir. Konu Temiz'den geçmezse gönderilmez.
 func (r RotatorUyarisi) Gonder(ctx context.Context, konu string, satirlar []Satir) error {
-	if Temiz(konu) != nil || konu == "" {
+	if Temiz(konu) != nil || konu == "" || strings.HasPrefix(konu, "-") {
 		return errors.New("uyarı konusu izinli biçimde değil")
 	}
 	var g bytes.Buffer

@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/skylab-kulubu/skylab-infra/agent/rapor"
 )
@@ -58,6 +59,10 @@ func (i *Istemci) DurumYaz(ctx context.Context, id int64, durum string, s rapor.
 
 // KontrolYaz kaydın commit'ine bitmiş bir check run yazar: başlık ve madde madde özet, yalnız izinli satırlar.
 func (i *Istemci) KontrolYaz(ctx context.Context, sha, ad string, basarili bool, baslik rapor.Satir, satirlar []rapor.Satir) error {
+	// Check run adı da public metindir: izinli değilse sabit ad.
+	if rapor.Temiz(ad) != nil || ad == "" || strings.HasPrefix(ad, "-") {
+		ad = "skylab-deployer"
+	}
 	sonuc := "failure"
 	if basarili {
 		sonuc = "success"

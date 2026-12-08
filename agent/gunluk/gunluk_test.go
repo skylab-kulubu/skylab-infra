@@ -218,3 +218,97 @@ func TestSonra(t *testing.T) {
 		t.Fatalf("yedi denemeden sonra %q", is.Durum)
 	}
 }
+
+func TestYarimSahiplenmeOburleriniEngellemez(t *testing.T) {
+	g, _ := yeniGunluk(t)
+	_, _ = g.Sahiplen(bilgi(1), nil)
+	// Eski bir sürümün ya da elle açılmış yarım dizini: kayit.json yok.
+	_ = os.Mkdir(filepath.Join(g.Kok, "2"), 0o700)
+	if ids, err := g.Suren(); err != nil || len(ids) != 1 || ids[0] != 1 {
+		t.Fatalf("süren %v %v", ids, err)
+	}
+	if b, err := g.Bozuklar(); err != nil || len(b) != 1 || b[0] != 2 {
+		t.Fatalf("bozuklar %v %v", b, err)
+	}
+	if _, err := g.SonraHazir(time.Now()); err != nil {
+		t.Fatalf("sonra: %v", err)
+	}
+	// Geçici dizin kalıntısı (taşınmadan ölmüş ajan) sayılmaz.
+	_ = os.Mkdir(filepath.Join(g.Kok, ".yeni-123"), 0o700)
+	if ids, _ := g.Suren(); len(ids) != 1 {
+		t.Fatalf("geçici dizin sayıldı %v", ids)
+	}
+}
+
+func TestSahiplenmeTasimadanOnceOlduysa(t *testing.T) {
+	g, _ := yeniGunluk(t)
+	// Onay bu kayda verilmiş ama dizin taşınmadan ajan ölmüş: aynı kayıt yeniden alınabilir.
+	_ = os.WriteFile(filepath.Join(g.Kok, "sahip", "toplu-42-1"), []byte("3\n"), 0o600)
+	if _, err := g.Sahiplen(bilgi(3), nil); err != nil {
+		t.Fatalf("kendi onayı: %v", err)
+	}
+	// Başka kaydın onayı: reddedilir.
+	if _, err := g.Sahiplen(bilgi(4), nil); !errors.Is(err, ErrIslenmis) {
+		t.Fatalf("başka kayıt: %v", err)
+	}
+}
+
+func TestGeciciHataKaydiReddetmez(t *testing.T) {
+	g, _ := yeniGunluk(t)
+	sahip := filepath.Join(g.Kok, "sahip")
+	_ = os.Chmod(sahip, 0o500)
+	defer os.Chmod(sahip, 0o700)
+	if os.Geteuid() == 0 {
+		t.Skip("root izinleri atlar")
+	}
+	if _, err := g.Sahiplen(bilgi(5), nil); err == nil || errors.Is(err, ErrIslenmis) {
+		t.Fatalf("geçici hata: %v", err)
+	}
+	if b, _ := g.DagitimIslendi(5); b {
+		t.Fatal("geçici hatada kayıt işlenmiş sayıldı")
+	}
+	girdiler, _ := os.ReadDir(g.Kok)
+	for _, e := range girdiler {
+		if e.Name() != "sahip" && e.Name() != "ayar-plan" {
+			t.Fatalf("geçici hatadan kalıntı: %s", e.Name())
+		}
+	}
+	_ = os.Chmod(sahip, 0o700)
+	if _, err := g.Sahiplen(bilgi(5), nil); err != nil {
+		t.Fatalf("düzelince alınamadı: %v", err)
+	}
+}
+
+func TestYarimSatirdanSonraEkleme(t *testing.T) {
+	g, _ := yeniGunluk(t)
+	k, _ := g.Sahiplen(bilgi(6), nil)
+	_ = k.AdimYaz("a", SonucGecti, "")
+	f, _ := os.OpenFile(filepath.Join(g.Kok, "6", "adimlar.jsonl"), os.O_APPEND|os.O_WRONLY, 0o600)
+	_, _ = f.WriteString(`{"adim":"b","sonuc":"bas`)
+	_ = f.Close()
+	_ = k.AdimYaz("b", SonucBasladi, "")
+	if s, ok, _ := k.SonAdim("b"); !ok || s.Sonuc != SonucBasladi {
+		t.Fatalf("yarım satırdan sonraki satır kayboldu: %+v %v", s, ok)
+	}
+	if a, _ := k.Adimlar(); len(a) != 2 {
+		t.Fatalf("%v", a)
+	}
+}
+
+func TestSonraBirKezYazilirVeIsaretliKayitAtlanir(t *testing.T) {
+	g, simdi := yeniGunluk(t)
+	k, _ := g.Sahiplen(bilgi(11), nil)
+	bitis := *simdi
+	tanim := []SonraTanim{{Urun: "skymail-frontend", Denetim: "dis-saglik", Saat: 1}}
+	_ = k.SonraEkle(bitis, tanim)
+	h, _ := g.SonraHazir(bitis.Add(time.Hour))
+	s, _ := g.SonraSonuc(h[0], SonraKosulYok)
+	_ = k.SonraEkle(bitis, tanim)
+	if isler, _ := k.Sonra(); isler[0].Deneme != 1 || !isler[0].Zaman.Equal(s.Zaman) {
+		t.Fatalf("ikinci ekleme sıfırladı: %+v", isler[0])
+	}
+	_ = os.WriteFile(filepath.Join(g.Kok, "11", "elle-kurtarildi"), []byte("tamamlandi"), 0o600)
+	if h, _ := g.SonraHazir(bitis.Add(100 * time.Hour)); len(h) != 0 {
+		t.Fatalf("elle kurtarılmış kaydın denetimi hazır: %v", h)
+	}
+}

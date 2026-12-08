@@ -41,7 +41,8 @@ var ErrKanitTutmuyor = errors.New("geçmiş adımın kanıtı artık tutmuyor")
 // Yurutucu adımları bir günlük kaydı üzerinde koşturur.
 type Yurutucu struct {
 	Kayit *gunluk.Kayit
-	// Golge: yazan adımlar koşmaz, günlüğe "atlandi" yazılır.
+	// Golge: yazan adımlar koşmaz, günlüğe "atlandi" yazılır. Kayıt gölge kipte alınmışsa (Bilgi.Kip) ajan sonra canlı
+	// kipe geçse bile o kaydın yazan adımları koşmaz: o yayını sihirbaz yaptı, ikinci kez yazılmaz.
 	Golge bool
 	// YenidenDenetle: geçmiş salt okur adımlar da yeniden koşar (açık istek).
 	YenidenDenetle bool
@@ -54,50 +55,55 @@ func (y *Yurutucu) Yurut(ctx context.Context, adimlar []Adim) error {
 			return fmt.Errorf("yazan adım %s kanıtsız", a.Ad)
 		}
 	}
+	b, err := y.Kayit.Bilgi()
+	if err != nil {
+		return err
+	}
+	golge := y.Golge || b.Kip != "canli"
 	for _, a := range adimlar {
 		if sonuc, ok, err := y.Kayit.KurtarmaIsareti(); err != nil {
 			return err
 		} else if ok {
 			return &ElleKurtarildi{Sonuc: sonuc}
 		}
-		if err := y.adim(ctx, a); err != nil {
+		if err := y.adim(ctx, a, golge); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (y *Yurutucu) adim(ctx context.Context, a Adim) error {
+func (y *Yurutucu) adim(ctx context.Context, a Adim, golge bool) error {
 	son, var_, err := y.Kayit.SonAdim(a.Ad)
 	if err != nil {
 		return err
 	}
-	if a.Yazar && y.Golge {
+	if a.Yazar && golge {
 		if !var_ || son.Sonuc != gunluk.SonucAtlandi {
 			return y.Kayit.AdimYaz(a.Ad, gunluk.SonucAtlandi, "gölge kip: yazılmadı")
 		}
 		return nil
 	}
-	if var_ && (son.Sonuc == gunluk.SonucGecti || (a.Yazar && son.Sonuc == gunluk.SonucBasladi)) {
-		if a.Yazar {
-			ok, err := a.Kanit(ctx)
-			if err != nil {
-				return err
-			}
-			if ok {
-				if son.Sonuc == gunluk.SonucBasladi {
-					return y.Kayit.AdimYaz(a.Ad, gunluk.SonucGecti, "sürüldü: sonuç yerinde")
-				}
-				return nil
-			}
-			if son.Sonuc == gunluk.SonucGecti {
-				_ = y.Kayit.AdimYaz(a.Ad, gunluk.SonucKaldi, "kanıt tutmuyor")
-				return ErrKanitTutmuyor
-			}
-			// Yarıda kalmış yazım: sonuç yerinde değil, adım yeniden koşar (adımlar yeniden koşmaya dayanıklı yazılır).
-		} else if !y.YenidenDenetle {
-			return nil
+	switch {
+	case a.Yazar && var_:
+		// Yazan adım daha önce başlamışsa (geçmiş, yarıda kalmış, düşmüş ya da beklemiş) önce sonucun yerinde olup
+		// olmadığına bakılır: yerindeyse yeniden yazılmaz.
+		ok, err := a.Kanit(ctx)
+		if err != nil {
+			return err
 		}
+		switch {
+		case ok && son.Sonuc == gunluk.SonucGecti:
+			return nil
+		case ok:
+			return y.Kayit.AdimYaz(a.Ad, gunluk.SonucGecti, "sürüldü: sonuç yerinde")
+		case son.Sonuc == gunluk.SonucGecti:
+			_ = y.Kayit.AdimYaz(a.Ad, gunluk.SonucKaldi, "kanıt tutmuyor")
+			return ErrKanitTutmuyor
+		}
+		// Sonuç yerinde değil: adım yeniden koşar (adımlar yeniden koşmaya dayanıklı yazılır).
+	case !a.Yazar && var_ && son.Sonuc == gunluk.SonucGecti && !y.YenidenDenetle:
+		return nil
 	}
 	if a.Yazar {
 		if err := y.Kayit.AdimYaz(a.Ad, gunluk.SonucBasladi, ""); err != nil {

@@ -49,7 +49,7 @@ func kayit(t *testing.T) (*gunluk.Gunluk, *gunluk.Kayit) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	k, err := g.Sahiplen(gunluk.Bilgi{ID: 1, Tur: politika.Toplu, Kosu: 1, Deneme: 1}, nil)
+	k, err := g.Sahiplen(gunluk.Bilgi{ID: 1, Tur: politika.Toplu, Kosu: 1, Deneme: 1, Kip: "canli"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,5 +173,37 @@ func TestKanitsizYazanAdimReddedilir(t *testing.T) {
 	err := (&Yurutucu{Kayit: k}).Yurut(context.Background(), []Adim{{Ad: "x", Yazar: true, Kos: func(context.Context) (string, error) { return "", nil }}})
 	if err == nil {
 		t.Fatal("kanıtsız yazan adım kabul edildi")
+	}
+}
+
+// Önceki koşuda düşmüş yazan adım (ör. yazdı ama zaman aşımıyla hata döndü): yeniden yazmadan önce kanıta bakılır.
+func TestDusmusYazanAdimOnceKanitaBakar(t *testing.T) {
+	_, k := kayit(t)
+	s := &sahne{uygulaHata: errors.New("zaman aşımı")}
+	if err := (&Yurutucu{Kayit: k}).Yurut(context.Background(), s.adimlar()); err == nil {
+		t.Fatal("hata bekleniyordu")
+	}
+	s.uygulaHata, s.yerinde, s.cagri = nil, true, nil // yazım aslında yerine ulaşmıştı
+	if err := (&Yurutucu{Kayit: k}).Yurut(context.Background(), s.adimlar()); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(s.cagri, []string{"uygula-kanit", "dogrula"}) {
+		t.Fatalf("düşmüş yazan adım kanıtsız yeniden koştu: %v", s.cagri)
+	}
+}
+
+// Gölge kipte alınmış bir kayıt, ajan canlı kipe geçip yeniden başlasa bile yazan adımını koşmaz.
+func TestGolgedeAlinanKayitCanlidaYazmaz(t *testing.T) {
+	g, err := gunluk.Ac(filepath.Join(t.TempDir(), "g"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	k, _ := g.Sahiplen(gunluk.Bilgi{ID: 2, Tur: politika.Toplu, Kosu: 2, Deneme: 1, Kip: "golge"}, nil)
+	s := &sahne{}
+	if err := (&Yurutucu{Kayit: k, Golge: false}).Yurut(context.Background(), s.adimlar()); err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(s.cagri, "uygula") || slices.Contains(s.cagri, "uygula-kanit") {
+		t.Fatalf("gölge kaydı canlıda yazdı: %v", s.cagri)
 	}
 }

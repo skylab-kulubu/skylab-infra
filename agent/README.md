@@ -94,22 +94,34 @@ yazılır: ağ hatası metni sunucunun yerel adresini taşıyabilir.
 
 ## Aynı anda tek yazıcı
 
-Ajan ve sihirbazlar sunucuya aynı anda yazmasın diye ikisi de aynı kilidi alır: `/run/skylab-yayin.lock`, `flock`,
-özel ve beklemesiz. Adı burada sabittir; sihirbaz tarafı (tek-komut.sh ve kanonik kütüphane) bilet 27'de aynı adı
-kullanır. Kilit tutuluyorsa ajan bekler ve sonra yeniden dener.
+Ajan ve sihirbazlar sunucuya aynı anda yazmasın diye ikisi de aynı kilidi alır. Sözleşmenin tamamı bilet 27'de
+("Ortak kilit sözleşmesi v1"); ajan tarafı `kilit` paketindedir:
 
-Ajan ayrıca şu işler koşarken bekler (saat penceresi yok; yalnız iş gerçekten koşarken):
+- Dosya `/run/skylab-yayin.lock` (adı burada sabit), `flock` özel kilit. Dosya yoksa ilk alan oluşturur: 0644 (root
+  olmayan sihirbaz da salt okur açıp kilitleyebilsin), içine yazılmaz, kesilmez.
+- Ajan kilidi yalnız bir yazım evresi boyunca tutar (hazırlık, uygulama ya da geri alma; her biri ayrı) ve evre bitince
+  bırakır (`kilit.Evre`). Kilit tutuluyorsa 30 saniye arayla yeniden dener; 60 dakikada alamazsa hiçbir şey yazmadan
+  "ortak kilit boşalmadı" der. Beklerken durum "ortak kilit bekleniyor"dur.
+- Kilidi aldıktan sonra çakışan işlere bakar; biri koşuyorsa kilidi bırakır ve aynı biçimde bekler (araya başka bir yazım
+  girmiş olabilir, her alışta yeniden bakılır). Sonra `/run/skylab-yayin.sahip` dosyasına bilgi satırı yazar:
+  `ajan|<ortam>/<dağıtım> <ürün>|<pid>|<UTC>`.
+- Sihirbaz tarafı beklemez: kilit tutuluysa "sonra" der.
+
+Çakışan işler (saat penceresi yok; yalnız iş gerçekten koşarken beklenir):
 
 | Ne | Nasıl anlaşılır |
 |---|---|
 | Gece OpenBao rotasyonu | `openbao-rotate.service` etkin ya da `/run/lock/openbao-rotate.lock` tutuluyor |
 | Gece veritabanı yedeği | `skylab-db-backup.service` etkin |
-| Yazan bir sihirbaz adımı | açıklaması `SKY LAB ` ile başlayan geçici bir systemd birimi etkin (kanonik kütüphanenin uzun adımları; ön plandaki sihirbaz ölse de birim sürer) |
-| Aylık bakım (her ayın ilk pazartesi 22:00) | adı `skylab-aylik-bakim` ile başlayan bir birim etkin |
+| Yazan bir sihirbaz adımı | açıklaması `SKY LAB ` ile başlayan geçici bir systemd servisi ya da zamanlayıcısı etkin (kanonik kütüphanenin uzun adımları ve bağlantı koparsa ayarı geri alan zamanlayıcılar; ön plandaki sihirbaz ölse de birim sürer) |
+| Aylık bakım (her ayın ilk pazartesi 22:00) | adı `skylab-aylik-bakim` ile başlayan bir servis etkin (zamanlayıcısı bekletmez) |
 
-Birimler okunamazsa da bekler. Kilitlerin durumu kilidi almadan, çekirdeğin kilit tablosundan (`/proc/locks`)
-okunur: kilidi bir anlığına almak bile o anda başlayan bir sihirbazı ya da rotasyonu durdurabilirdi. Gölge kipte ajan
-ortak kilidi hiç almaz, yalnız durumunu raporlar (sihirbazın yayını sırasında yanında koşabilsin).
+Birimler okunamazsa da beklenir. Ajanın kendi birimleri (`skylab-deployer` önekli) bekletmez; ajanın yazan işleri
+`skylab-deployer-<iş>.service` birimlerinde, yalnız kilit tutulurken koşar (canlı kip). Rotator kilidinin ve ortak
+kilidin durumu kilidi almadan, çekirdeğin kilit tablosundan (`/proc/locks`) okunur: bir anlığına almak bile o anda
+başlayan bir sihirbazı ya da rotasyonu durdurabilirdi. Gölge kipte ajan ortak kilidi hiç almaz, yalnız durumunu okur;
+sihirbazın yayını sırasında yanında koşabilsin. Veritabanına dokunan okumalar (göçlü ürünlerin hazırlığındaki döküm,
+bilet 15) bir göçü bekletebileceği için gölge kipte de yazan adım sayılmalı.
 
 ## Günlük ve kaldığı yerden sürme
 
@@ -121,13 +133,17 @@ Günlük `/var/lib/skylab-deployer/gunluk` altındadır (dizinler 0700, dosyalar
 <dağıtım>/adimlar.jsonl    adım adım sonuç ve kanıt
 <dağıtım>/sonra.json       yayından saatler sonra yapılacak denetimler
 <dağıtım>/elle-kurtarildi  kurtarma sihirbazının işareti (bilet 28): "tamamlandi" ya da "geri-donuldu"
-sahip/<tür>-<koşu>-<deneme>  bu onayın hangi kayda verildiği (atomik: aynı onay iki kayda verilemez)
+sahip/<tür>-<koşu>-<deneme>  bu onayın hangi kayda verildiği (içinde kayıt kimliği)
 ayar-plan/<koşu>-<deneme>.json  ajanın o ayar koşusu için hesapladığı planın özeti ve anı
 ```
 
+- Kayıt önce geçici bir dizinde kurulur, onay O_EXCL bir dosyayla sahiplenilir, sonra dizin yerine taşınır: aynı onay
+  iki kayda verilemez, yarıda kalan bir sahiplenme yarım dizin bırakmaz, disk dolu gibi geçici bir hata kaydı
+  reddedilmiş yazmaz. Okunamayan bir kayıt öbürlerini engellemez; ayrıca bildirilir.
+- Kayıt gölge kipte alındıysa, ajan sonra canlı kipe geçse bile o kaydın yazan adımları koşmaz: o yayını sihirbaz yaptı.
 - Ajan yeniden başlarsa geçmiş adımları yeniden koşmaz. Sunucuya yazan bir adımın sonucunu bir iki ucuz okumayla
-  doğrular; tutmuyorsa (arada biri değiştirdi) durur. Yarıda kalmış bir yazımı, sonucu yerinde değilse yeniden koşar
-  (adımlar yeniden koşmaya dayanıklı yazılır). Salt okur adımlar yeniden koşmaz; pahalı denetimleri yeniden koşmak
+  doğrular; tutmuyorsa (arada biri değiştirdi) durur. Yarıda kalmış, düşmüş ya da beklemiş bir yazan adımı da önce
+  kanıtla dener; sonuç yerinde değilse yeniden koşar (adımlar yeniden koşmaya dayanıklı yazılır). Salt okur adımlar yeniden koşmaz; pahalı denetimleri yeniden koşmak
   yalnız açık istekle olur.
 - Her adımdan önce kurtarma işaretine bakılır. Kurtarma sihirbazı işi elle tamamladıysa ya da geri döndüyse ajan o
   işte hiçbir şey yazmaz, yalnız kaydı "elle kurtarıldı" diye kapatır. İşaret düz, küçük, yalnız sahibinin yazabildiği
@@ -138,12 +154,14 @@ ayar-plan/<koşu>-<deneme>.json  ajanın o ayar koşusu için hesapladığı pla
 
 ## GitHub'a giden özetler
 
-Depo herkese açık. GitHub'a (dağıtım durumu, check run) yalnız şu biçimde satırlar gider: `adım ürün: SONUÇ — ileti`.
-Adım ve ürün adları küçük harf, rakam ve `-`; ileti harf, rakam, boşluk ve `.,:;()[]/_+-—→#'` işaretlerinden oluşur, en
-çok 200 karakterdir; IPv4, IPv6, adres (`://`), e-posta (`@`), ayar değeri (`=`) ve 40 karakterden uzun tek parça
-(token, imza) taşıyamaz. Uymayan ileti `[ayrıntı sunucu günlüğünde]` olur. Ayrıntı sunucuda
-`/var/log/skylab-deployer/` altındaki 0600 tam günlükte kalır. Hata postası yalnız Yusuf'a, bugünkü uyarı yolundan
-(`openbao-rotate --send-alert`) gider; gölge kipte posta yoktur.
+Depo herkese açık. GitHub'a (dağıtım durumu, check run) yalnız `adım ürün: SONUÇ — ileti` biçiminde satırlar gider.
+İletiler koddaki sabit metinlerden, sayılardan ve kısaltılmış özetlerden kurulur; dışarıdan gelen hata metni iletiye
+girmez. Yazılırken her satır ayrıca süzülür (son süzgeç): adım ve ürün adlarında yalnız küçük harf, rakam ve `-`;
+iletide Latin harfleri (Türkçe dahil), 0–9 rakamları ve `.,:;()[]/_+-—→#'` işaretleri, en çok 200 karakter; IPv4 ve
+IPv6 adresi, IP taşıyan makine adı, adres (`://`), e-posta (`@`), ayar değeri (`=`), bilinen token önekleri ve 24
+karakterden uzun tek parça (40 ya da 64 karakterlik commit ve özet hariç) yok. Uymayan ileti
+`[ayrıntı sunucu günlüğünde]` olur. Ayrıntı sunucuda `/var/log/skylab-deployer/` altındaki 0600 tam günlükte kalır.
+Hata postası yalnız Yusuf'a, bugünkü uyarı yolundan (`openbao-rotate --send-alert`) gider; gölge kipte posta yoktur.
 
 ## Kimlik
 

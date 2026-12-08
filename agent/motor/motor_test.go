@@ -61,6 +61,12 @@ func TestKayitVeOzet(t *testing.T) {
 	if _, err := HepsiniPlanla(context.Background(), m, Girdi{}); err == nil {
 		t.Fatal("eksik plan onaya gidebilirdi")
 	}
+	if _, err := HepsiniPlanla(context.Background(), nil, Girdi{}); err == nil {
+		t.Fatal("motorsuz plan kabul edildi")
+	}
+	if (Plan{Motor: "a", Bos: true}).Ozet() == (Plan{Motor: "a"}).Ozet() {
+		t.Fatal("boş olma özete girmiyor")
+	}
 	if a.uyg != 0 || b.uyg != 0 {
 		t.Fatal("planlama uyguladı")
 	}

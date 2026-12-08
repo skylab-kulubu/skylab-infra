@@ -24,10 +24,12 @@ const (
 	// BakimOneki aylık bakım işinin birim adı önekidir (her ayın ilk pazartesi 22:00; işi bilet 29 ve 20 kurar).
 	BakimOneki = "skylab-aylik-bakim"
 	// SihirbazAciklamaOneki: kanonik sihirbaz kütüphanesi uzun adımları "SKY LAB <önek>: <adım>" açıklamalı geçici
-	// systemd birimlerinde koşar. Böyle bir birim etkinken bir sihirbaz sunucuya yazıyor olabilir; ön plandaki
-	// sihirbaz ölse bile birim sürer.
+	// systemd birimlerinde koşar (servis ya da geri alma zamanlayıcısı). Böyle bir birim etkinken bir sihirbaz sunucuya
+	// yazıyor olabilir; ön plandaki sihirbaz ölse bile birim sürer.
 	SihirbazAciklamaOneki = "SKY LAB "
-	// AjanOneki ajanın kendi birimlerinin önekidir; kendi birimleri için beklemez.
+	// AjanOneki ajanın kendisinin (skylab-deployer.service) ve yazan birimlerinin (skylab-deployer-<iş>.service)
+	// önekidir; ajan kendi birimleri için beklemez. Salt okur birimler bu öneki almaz ve açıklamaları "SKY LAB " ile
+	// başlamaz (sihirbazları boşuna bekletmesinler).
 	AjanOneki = "skylab-deployer"
 )
 
@@ -50,9 +52,10 @@ func (s Systemd) koş(ctx context.Context, arg ...string) ([]byte, error) {
 	return exec.CommandContext(ctx, "systemctl", arg...).Output()
 }
 
-// Etkin şu an etkin, başlayan ya da durmakta olan servis birimlerini verir.
+// Etkin şu an etkin, başlayan ya da durmakta olan servis ve zamanlayıcı birimlerini verir. Zamanlayıcı: bazı
+// sihirbazlar bağlantı koparsa ayarı kendiliğinden geri alan bir zamanlayıcı kurar; beklerken yalnız o etkindir.
 func (s Systemd) Etkin(ctx context.Context) ([]Birim, error) {
-	out, err := s.koş(ctx, "list-units", "--type=service", "--state=active,activating,deactivating,reloading",
+	out, err := s.koş(ctx, "list-units", "--type=service,timer", "--state=active,activating,deactivating,reloading",
 		"--plain", "--no-legend", "--no-pager", "--full")
 	if err != nil {
 		return nil, err
@@ -60,7 +63,7 @@ func (s Systemd) Etkin(ctx context.Context) ([]Birim, error) {
 	var birimler []Birim
 	for _, satir := range strings.Split(string(out), "\n") {
 		alan := strings.Fields(satir)
-		if len(alan) < 4 || !strings.HasSuffix(alan[0], ".service") {
+		if len(alan) < 4 || !(strings.HasSuffix(alan[0], ".service") || strings.HasSuffix(alan[0], ".timer")) {
 			continue
 		}
 		b := Birim{Ad: alan[0], Aciklama: strings.Join(alan[4:], " ")}
@@ -118,7 +121,8 @@ func (k Kapilar) Denetle(ctx context.Context) Karar {
 			ekle(NedenRotasyon)
 		case b.Ad == BirimYedek:
 			ekle(NedenYedek)
-		case strings.HasPrefix(b.Ad, BakimOneki):
+		case strings.HasPrefix(b.Ad, BakimOneki) && strings.HasSuffix(b.Ad, ".service"):
+			// Bakımın zamanlayıcısı hep etkindir (sıradaki ayı bekler); yalnız işin kendisi koşarken beklenir.
 			ekle(NedenBakim)
 		case b.Gecici && strings.HasPrefix(b.Aciklama, SihirbazAciklamaOneki) && !strings.HasPrefix(b.Ad, AjanOneki):
 			ekle(NedenSihirbaz)

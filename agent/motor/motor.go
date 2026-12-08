@@ -36,12 +36,17 @@ type Plan struct {
 	Bos bool
 }
 
-// Ozet planın sha256'sıdır (motor adı + ham plan). Onaylanan plan ile onaydan sonra yeniden hesaplanan plan bu özetle
+// Ozet planın sha256'sıdır (motor adı + boş mu + ham plan). Onaylanan plan ile onaydan sonra yeniden hesaplanan plan bu özetle
 // karşılaştırılır; aynı değilse uygulanmaz (canlı arada değişti; yeni onay gerekir).
 func (p Plan) Ozet() string {
 	h := sha256.New()
 	h.Write([]byte(p.Motor))
 	h.Write([]byte{0})
+	if p.Bos {
+		h.Write([]byte{'b'})
+	} else {
+		h.Write([]byte{'d'})
+	}
 	h.Write(p.Ham)
 	return hex.EncodeToString(h.Sum(nil))
 }
@@ -110,6 +115,10 @@ func BirlesikOzet(planlar []Plan) string {
 
 // HepsiniPlanla bütün kayıtlı motorların planını hesaplar. Bir motor düşerse hata döner (eksik plan onaya gitmez).
 func HepsiniPlanla(ctx context.Context, motorlar []Motor, g Girdi) ([]Plan, error) {
+	if len(motorlar) == 0 {
+		// Hiç motor yokken "boş plan" onaylanmasın: onay bir şeye verilir.
+		return nil, errors.New("kayıtlı motor yok")
+	}
 	var planlar []Plan
 	for _, m := range motorlar {
 		p, err := m.Planla(ctx, g)

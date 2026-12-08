@@ -17,7 +17,8 @@ func TestYazmaIzinliSatirlar(t *testing.T) {
 	if err := i.DurumYaz(ctx, 5, "failure", kotu); err != nil {
 		t.Fatal(err)
 	}
-	if err := i.KontrolYaz(ctx, strings.Repeat("a", 40), "yayın ajanı", false, kotu, []rapor.Satir{kotu}); err != nil {
+	dogrudan := rapor.Satir{Adim: "198.51.100.7", Urun: "ops@example.com", Sonuc: rapor.Kaldi}
+	if err := i.KontrolYaz(ctx, strings.Repeat("a", 40), "ad 198.51.100.8", false, kotu, []rapor.Satir{kotu, dogrudan}); err != nil {
 		t.Fatal(err)
 	}
 	if err := i.DurumYaz(ctx, 5, "approved", kotu); err == nil {
@@ -27,7 +28,7 @@ func TestYazmaIzinliSatirlar(t *testing.T) {
 		t.Fatalf("yazımlar %v", gh.Yazimlar)
 	}
 	for _, g := range gh.YazimGovdeleri {
-		if strings.Contains(g, "192.0.2.7") {
+		if strings.Contains(g, "192.0.2.7") || strings.Contains(g, "198.51.100") || strings.Contains(g, "@") {
 			t.Fatalf("public metne adres gitti: %s", g)
 		}
 	}

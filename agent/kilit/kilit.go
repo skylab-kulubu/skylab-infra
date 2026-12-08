@@ -16,9 +16,13 @@ import (
 )
 
 // OrtakKilit, ajanın ve sihirbazların (tek-komut.sh ve kanonik sihirbaz kütüphanesi, bilet 27) aynı anda sunucuya
-// yazmasın diye aldığı tek kilit dosyasıdır: flock, özel (LOCK_EX), beklemesiz. Adı burada sabitlenir; değiştirilmez.
-// Dosyanın içeriği boştur; kilidi dosyanın kendisi değil, açık tutulan tanıtıcı üzerindeki flock taşır.
+// yazmasın diye aldığı tek kilit dosyasıdır. Adı burada sabitlenir; değiştirilmez. Sözleşme (bilet 27, "Ortak kilit
+// sözleşmesi v1"): flock(2) LOCK_EX; dosya yoksa ilk alan oluşturur, sahibi root, kip 0644 (root olmayan sihirbaz da
+// salt okur açıp kilitleyebilsin); içine yazılmaz, kesilmez. Kilidi dosya değil, açık tutulan tanıtıcı taşır.
 const OrtakKilit = "/run/skylab-yayin.lock"
+
+// SahipDosyasi, kilidi alanın kendini yazdığı bilgi satırıdır (doğruluk flock'tadır; satır eski kalabilir).
+const SahipDosyasi = "/run/skylab-yayin.sahip"
 
 // RotatorKilidi, OpenBao rotasyonunun (openbao-rotate) koşarken tuttuğu kilittir.
 const RotatorKilidi = "/run/lock/openbao-rotate.lock"
@@ -31,11 +35,22 @@ type Kilit struct {
 	f *os.File
 }
 
-// Dene kilidi beklemeden almaya çalışır. Tutuluyorsa ErrTutuluyor döner; o zaman çağıran "bekle" der ve sonra yeniden
-// dener. Dosya yoksa 0600 olarak oluşturulur.
+// Dene kilidi beklemeden almaya çalışır. Tutuluyorsa ErrTutuluyor döner. Dosya yoksa 0644 oluşturulur (umask'tan
+// bağımsız); var olan dosyanın kipine ve içeriğine dokunulmaz.
 func Dene(yol string) (*Kilit, error) {
-	f, err := os.OpenFile(yol, os.O_RDWR|os.O_CREATE|syscall.O_CLOEXEC, 0o600)
-	if err != nil {
+	f, err := os.OpenFile(yol, os.O_RDWR|os.O_CREATE|os.O_EXCL|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0o644)
+	switch {
+	case err == nil:
+		if err := f.Chmod(0o644); err != nil {
+			f.Close()
+			return nil, fmt.Errorf("kilit dosyasının kipi: %w", err)
+		}
+	case errors.Is(err, os.ErrExist):
+		f, err = os.OpenFile(yol, os.O_RDWR|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0)
+		if err != nil {
+			return nil, fmt.Errorf("kilit dosyası açılamadı: %w", err)
+		}
+	default:
 		return nil, fmt.Errorf("kilit dosyası açılamadı: %w", err)
 	}
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
@@ -105,7 +120,7 @@ func TutuluMu(yol, procLocks string) Durum {
 	defer f.Close()
 	dev := uint64(st.Dev) // Linux'ta uint64, macOS'ta int32
 	maj := ((dev >> 8) & 0xfff) | ((dev >> 32) &^ 0xfff)
-	min := (dev & 0xff) | ((dev >> 12) &^ 0xff)
+	min := (dev & 0xff) | ((dev >> 12) & 0xffffff00)
 	return kilitTablosunda(f, maj, min, uint64(st.Ino))
 }
 
