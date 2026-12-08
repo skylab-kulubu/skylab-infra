@@ -1,5 +1,7 @@
-// Package github yayın ajanının GitHub REST istemcisidir: App kimliğiyle kurulum token'ı (bellekte) ve platform
-// deposunu okuyan çağrılar. Hata iletileri yanıt gövdesi, token ya da başlık taşımaz; yalnız yöntem, yol ve HTTP kodu.
+// Package github, yayın ajanının GitHub ile konuştuğu katmandır: App kimliğiyle bir saatlik kurulum token'ı alır
+// (yalnız bellekte) ve platform deposunu okur. Hata iletileri yanıt gövdesi, token ya da başlık taşımaz; yalnız
+// yöntem, yol ve HTTP kodu. Ağ hatası ayrıntısı (adres, bağlantı noktası) iç günlükte kalabilir; GitHub'a giden
+// özetlere yalnız HataSinifi gider.
 package github
 
 import (
@@ -8,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -50,6 +53,40 @@ func YokMu(err error) bool {
 func GittiMi(err error) bool {
 	var h *HTTPHatasi
 	return errors.As(err, &h) && h.Kod == http.StatusGone
+}
+
+// HataSinifi bir hatanın, public depoya yazılabilecek sabit sınıfıdır: adres, yol, gövde ya da değer taşımaz.
+func HataSinifi(err error) string {
+	var h *HTTPHatasi
+	switch {
+	case err == nil:
+		return "yok"
+	case errors.As(err, &h):
+		switch {
+		case h.Kod == http.StatusTooManyRequests:
+			return "github-sinir"
+		case h.Kod == http.StatusUnauthorized || h.Kod == http.StatusForbidden:
+			return "github-yetki"
+		case h.Kod == http.StatusNotFound || h.Kod == http.StatusGone:
+			return "github-yok"
+		case h.Kod >= 500:
+			return "github-sunucu"
+		default:
+			return "github-istek"
+		}
+	case errors.Is(err, context.DeadlineExceeded):
+		return "zaman-asimi"
+	case errors.Is(err, ErrYapitBicimi):
+		return "yapit-bicimi"
+	}
+	var ne net.Error
+	if errors.As(err, &ne) {
+		if ne.Timeout() {
+			return "zaman-asimi"
+		}
+		return "ag"
+	}
+	return "diger"
 }
 
 // Istemci platform deposunu okuyan istemcidir.

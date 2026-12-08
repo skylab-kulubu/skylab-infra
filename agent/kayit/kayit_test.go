@@ -21,7 +21,11 @@ const (
 	dagitimNo  = 9001
 	yapitNo    = 77
 	ajanSurumu = "v0.1.0"
+	yusufID    = 72147465
 )
+
+// adimlar koşmuş bir işin adımlarıdır (koşmamış işte boş).
+var adimlar = []any{map[string]any{"name": "Set up job", "status": "completed", "conclusion": "success"}}
 
 var (
 	sha       = sahtegithub.SHA(0xa1)
@@ -37,7 +41,7 @@ var (
 
 func z(dk int) string { return saat0.Add(time.Duration(dk) * time.Minute).Format(time.RFC3339) }
 
-// sahteGunluk AJ-1'in günlük sorularıdır.
+// sahteGunluk doğrulamanın ajanın günlüğüne sorduklarına sabit yanıt verir.
 type sahteGunluk struct {
 	islenmis     map[int64]bool
 	kosuIslenmis map[string]bool
@@ -69,6 +73,15 @@ type senaryo struct {
 	commitler []any
 	gunluk    *sahteGunluk
 	ozetiBoz  bool
+	enSon     int64
+	ekDeneme  map[int]ekDeneme
+	yukHam    []byte
+}
+
+// ekDeneme koşunun ikinci (ya da sonraki) denemesidir.
+type ekDeneme struct {
+	deneme map[string]any
+	isler  []any
 }
 
 func depo(ad string) map[string]any { return map[string]any{"full_name": ad} }
@@ -99,10 +112,10 @@ func topluSenaryo() *senaryo {
 		kosu:   k,
 		deneme: kopya(k),
 		isler: []any{
-			map[string]any{"id": 1, "name": "plan", "run_id": kosuNo, "run_attempt": 1, "status": "completed", "conclusion": "success", "created_at": z(1), "started_at": z(1), "completed_at": z(6)},
-			map[string]any{"id": 2, "name": "yayin", "run_id": kosuNo, "run_attempt": 1, "status": "in_progress", "conclusion": nil, "created_at": z(6), "started_at": z(20), "completed_at": nil},
+			map[string]any{"id": 1, "name": "plan", "run_id": kosuNo, "run_attempt": 1, "status": "completed", "conclusion": "success", "created_at": z(1), "started_at": z(1), "completed_at": z(6), "runner_id": 11, "steps": adimlar},
+			map[string]any{"id": 2, "name": "yayin", "run_id": kosuNo, "run_attempt": 1, "status": "in_progress", "conclusion": nil, "created_at": z(6), "started_at": z(20), "completed_at": nil, "runner_id": 12, "steps": adimlar},
 		},
-		onaylar: []any{map[string]any{"state": "approved", "user": map[string]any{"login": "yustyy", "type": "User"}, "environments": []any{map[string]any{"name": "production"}}}},
+		onaylar: []any{map[string]any{"state": "approved", "user": map[string]any{"login": "yustyy", "id": yusufID, "type": "User"}, "environments": []any{map[string]any{"name": "production"}}}},
 		yapitlar: []any{map[string]any{
 			"id": yapitNo, "name": "plan-1", "size_in_bytes": 600, "expired": false, "created_at": z(5),
 			"workflow_run": map[string]any{"id": kosuNo, "head_sha": sha},
@@ -128,7 +141,7 @@ func planSenaryo() *senaryo {
 	s.dagitim["task"], s.dagitim["environment"] = "plan", "plan"
 	s.dagitim["creator"] = map[string]any{"login": "github-actions[bot]", "type": "Bot"}
 	s.dagitim["created_at"] = z(2)
-	s.isler = []any{map[string]any{"id": 1, "name": "plan", "run_id": kosuNo, "run_attempt": 1, "status": "in_progress", "conclusion": nil, "created_at": z(1), "started_at": z(1), "completed_at": nil}}
+	s.isler = []any{map[string]any{"id": 1, "name": "plan", "run_id": kosuNo, "run_attempt": 1, "status": "in_progress", "conclusion": nil, "created_at": z(1), "started_at": z(1), "completed_at": nil, "runner_id": 11, "steps": adimlar}}
 	s.onaylar, s.yapitlar, s.plan = []any{}, []any{}, nil
 	return s
 }
@@ -139,12 +152,51 @@ func ayarSenaryo() *senaryo {
 	s.dagitim["task"], s.dagitim["environment"] = "deploy:ayar", "production-config"
 	s.dagitim["created_at"] = z(21)
 	s.isler = []any{
-		map[string]any{"id": 1, "name": "plan", "run_id": kosuNo, "run_attempt": 1, "status": "completed", "conclusion": "success", "created_at": z(1), "started_at": z(1), "completed_at": z(5)},
-		map[string]any{"id": 2, "name": "uygula", "run_id": kosuNo, "run_attempt": 1, "status": "in_progress", "conclusion": nil, "created_at": z(6), "started_at": z(20), "completed_at": nil},
+		map[string]any{"id": 1, "name": "plan", "run_id": kosuNo, "run_attempt": 1, "status": "completed", "conclusion": "success", "created_at": z(1), "started_at": z(1), "completed_at": z(5), "runner_id": 11, "steps": adimlar},
+		map[string]any{"id": 2, "name": "uygula", "run_id": kosuNo, "run_attempt": 1, "status": "in_progress", "conclusion": nil, "created_at": z(6), "started_at": z(20), "completed_at": nil, "runner_id": 12, "steps": adimlar},
 	}
-	s.onaylar = []any{map[string]any{"state": "approved", "user": map[string]any{"login": "yustyy"}, "environments": []any{map[string]any{"name": "production-config"}}}}
+	s.onaylar = []any{map[string]any{"state": "approved", "user": map[string]any{"login": "yustyy", "id": yusufID}, "environments": []any{map[string]any{"name": "production-config"}}}}
 	s.yuk["plan_sha256"] = strings.Repeat("7", 64)
 	s.gunluk.ayarOzet, s.gunluk.ayarZaman, s.gunluk.ayarVar = strings.Repeat("7", 64), saat0.Add(3*time.Minute), true
+	return s
+}
+
+// gorevSenaryo onaylı tek seferlik görev kaydıdır (gorev.yml, workflow_dispatch, production-config onayı).
+func gorevSenaryo() *senaryo {
+	s := topluSenaryo()
+	k := kosuNesnesi(".github/workflows/gorev.yml", "workflow_dispatch")
+	s.kosu, s.deneme = k, kopya(k)
+	s.dagitim["task"], s.dagitim["environment"] = "deploy:gorev", "production-config"
+	s.dagitim["creator"] = map[string]any{"login": "github-actions[bot]", "type": "Bot"}
+	s.isler[1].(map[string]any)["name"] = "gorev"
+	s.onaylar = []any{map[string]any{"state": "approved", "user": map[string]any{"login": "yustyy", "id": yusufID}, "environments": []any{map[string]any{"name": "production-config"}}}}
+	s.plan = map[string]any{
+		"surum": 1, "tur": "gorev", "ortam": "production-config", "kosu": kosuNo, "deneme": 1, "kaynak_commit": sha,
+		"ajan_surumu": ajanSurumu, "olusturma": z(4), "son_gecerlilik": saat0.Add(2 * time.Hour).Format(time.RFC3339),
+		"gorev": map[string]any{"ad": "olgu"},
+	}
+	return s
+}
+
+// ikinciDeneme: koşunun tamamı yeniden koşturulmuş (deneme 2); kayıt ve plan 2. denemenin.
+func ikinciDeneme() *senaryo {
+	s := topluSenaryo()
+	s.kosu["run_attempt"] = 2
+	d2 := kopya(s.kosu)
+	d2["run_started_at"] = z(30)
+	s.ekDeneme = map[int]ekDeneme{2: {deneme: d2, isler: []any{
+		map[string]any{"id": 3, "name": "plan", "run_id": kosuNo, "run_attempt": 2, "status": "completed", "conclusion": "success", "created_at": z(31), "started_at": z(31), "completed_at": z(33), "runner_id": 13, "steps": adimlar},
+		map[string]any{"id": 4, "name": "yayin", "run_id": kosuNo, "run_attempt": 2, "status": "in_progress", "conclusion": nil, "created_at": z(33), "started_at": z(40), "completed_at": nil, "runner_id": 14, "steps": adimlar},
+	}}}
+	s.yuk["deneme"] = 2
+	s.plan["deneme"] = 2
+	s.plan["olusturma"] = z(32)
+	s.yapitlar = []any{map[string]any{
+		"id": yapitNo, "name": "plan-2", "size_in_bytes": 600, "expired": false, "created_at": z(32),
+		"workflow_run": map[string]any{"id": kosuNo, "head_sha": sha},
+	}}
+	s.dagitim["created_at"] = z(41)
+	s.onaylar = append(s.onaylar, s.onaylar[0])
 	return s
 }
 
@@ -159,6 +211,14 @@ func (s *senaryo) kur(t *testing.T) (*sahtegithub.Sunucu, github.Dagitim, *Dogru
 	gh.Yanit[fmt.Sprintf("%s/actions/runs/%d/approvals", depoYolu, kosuNo)] = s.onaylar
 	gh.Yanit[fmt.Sprintf("%s/actions/runs/%d/artifacts", depoYolu, kosuNo)] = map[string]any{"total_count": len(s.yapitlar), "artifacts": s.yapitlar}
 	gh.Commitler = s.commitler
+	if s.enSon == 0 {
+		s.enSon = kosuNo
+	}
+	gh.Yanit[depoYolu+"/actions/workflows/ayar-uygula.yml/runs"] = map[string]any{"workflow_runs": []any{map[string]any{"id": s.enSon}}}
+	for n, d := range s.ekDeneme {
+		gh.Yanit[fmt.Sprintf("%s/actions/runs/%d/attempts/%d", depoYolu, kosuNo, n)] = d.deneme
+		gh.Yanit[fmt.Sprintf("%s/actions/runs/%d/attempts/%d/jobs", depoYolu, kosuNo, n)] = map[string]any{"total_count": len(d.isler), "jobs": d.isler}
+	}
 	if s.plan != nil {
 		ham, err := json.Marshal(s.plan)
 		if err != nil {
@@ -177,6 +237,9 @@ func (s *senaryo) kur(t *testing.T) (*sahtegithub.Sunucu, github.Dagitim, *Dogru
 		}
 	}
 	yuk, _ := json.Marshal(s.yuk)
+	if s.yukHam != nil {
+		yuk = s.yukHam
+	}
 	dm := kopya(s.dagitim)
 	dm["payload"] = json.RawMessage(yuk)
 	ham, _ := json.Marshal(dm)
@@ -219,6 +282,12 @@ func TestGecerliKayitlar(t *testing.T) {
 	if _, err := dogrula(t, ayarSenaryo()); err != nil {
 		t.Fatalf("geçerli ayar kaydı: %v", err)
 	}
+	if g, err := dogrula(t, gorevSenaryo()); err != nil || g.Kural.Tur != politika.Gorev || g.Plan == nil {
+		t.Fatalf("geçerli görev kaydı: %v", err)
+	}
+	if g, err := dogrula(t, ikinciDeneme()); err != nil || g.Yuk.Deneme != 2 {
+		t.Fatalf("geçerli ikinci deneme: %v", err)
+	}
 }
 
 // Kabul ölçütleri (bilet 06) ve öbür red yolları: her satır geçerli senaryodan tek bir şeyi bozar.
@@ -254,10 +323,10 @@ func TestRet(t *testing.T) {
 		// Kabul: sahte onaysız koşu reddedilir.
 		{"onay geçmişi boş", topluSenaryo, func(s *senaryo) { s.onaylar = []any{} }, NedenOnay},
 		{"onay reddedilmiş", topluSenaryo, func(s *senaryo) {
-			s.onaylar = []any{map[string]any{"state": "rejected", "user": map[string]any{"login": "yustyy"}, "environments": []any{map[string]any{"name": "production"}}}}
+			s.onaylar = []any{map[string]any{"state": "rejected", "user": map[string]any{"login": "yustyy", "id": yusufID}, "environments": []any{map[string]any{"name": "production"}}}}
 		}, NedenOnay},
 		{"onay başka ortam için", topluSenaryo, func(s *senaryo) {
-			s.onaylar = []any{map[string]any{"state": "approved", "user": map[string]any{"login": "yustyy"}, "environments": []any{map[string]any{"name": "production-keycloak"}}}}
+			s.onaylar = []any{map[string]any{"state": "approved", "user": map[string]any{"login": "yustyy", "id": yusufID}, "environments": []any{map[string]any{"name": "production-keycloak"}}}}
 		}, NedenOnay},
 		{"onaylayan listede değil", topluSenaryo, func(s *senaryo) {
 			s.onaylar = append(s.onaylar, map[string]any{"state": "approved", "user": map[string]any{"login": "baskasi"}, "environments": []any{map[string]any{"name": "production"}}})
@@ -281,6 +350,46 @@ func TestRet(t *testing.T) {
 		{"ayar planı yok", ayarSenaryo, func(s *senaryo) { s.gunluk.ayarVar = false }, NedenPlan},
 		{"ayar planı onay beklemesinden sonra", ayarSenaryo, func(s *senaryo) { s.gunluk.ayarZaman = saat0.Add(7 * time.Minute) }, NedenYapitZamani},
 
+		// 1. deneme onaylandı, tam yeniden koşu (2. deneme) reddedildi: reddedilen kapı işi koşmamıştır (koşucu ve
+		// adım yok); 1. denemenin onayı 2. denemenin kaydını geçirmez.
+		{"reddedilen yeniden koşu", ikinciDeneme, func(s *senaryo) {
+			s.onaylar = []any{s.onaylar[0], map[string]any{"state": "rejected", "user": map[string]any{"login": "yustyy", "id": yusufID}, "environments": []any{map[string]any{"name": "production"}}}}
+			is := s.ekDeneme[2].isler[1].(map[string]any)
+			is["status"], is["conclusion"], is["runner_id"], is["steps"], is["completed_at"] = "completed", "failure", nil, []any{}, z(41)
+			is["started_at"] = z(41)
+		}, NedenIs},
+		{"yalnız başarısız işler yeniden koşturulmuş (kopya iş)", ikinciDeneme, func(s *senaryo) {
+			is := s.ekDeneme[2].isler[1].(map[string]any)
+			is["created_at"], is["started_at"] = z(40), z(20)
+		}, NedenIs},
+		{"onaylayanın adı tutuyor kimliği tutmuyor", topluSenaryo, func(s *senaryo) {
+			s.onaylar = []any{map[string]any{"state": "approved", "user": map[string]any{"login": "yustyy", "id": 1}, "environments": []any{map[string]any{"name": "production"}}}}
+		}, NedenOnaylayan},
+		{"production onayı production-keycloak kaydını geçirmez", topluSenaryo, func(s *senaryo) { s.dagitim["environment"] = "production-keycloak" }, NedenOnay},
+		{"kayıt dal adıyla açılmış", topluSenaryo, func(s *senaryo) { s.dagitim["ref"] = "main" }, NedenSHA},
+		{"daha yeni ayar koşusu var", ayarSenaryo, func(s *senaryo) { s.enSon = kosuNo + 1 }, NedenEski},
+		{"daha yeni plan koşusu var", planSenaryo, func(s *senaryo) { s.enSon = kosuNo + 1 }, NedenEski},
+		{"ayar koşusunun daha yeni denemesi var", ayarSenaryo, func(s *senaryo) { s.kosu["run_attempt"] = 2 }, NedenEski},
+		{"ayar planının süresi dolmuş", ayarSenaryo, func(s *senaryo) { s.gunluk.ayarZaman = simdiSaat.Add(-25 * time.Hour) }, NedenPlanSuresi},
+		{"kayıt iş bittikten sonra açılmış", topluSenaryo, func(s *senaryo) {
+			s.isler[1].(map[string]any)["status"], s.isler[1].(map[string]any)["conclusion"] = "completed", "success"
+			s.isler[1].(map[string]any)["completed_at"] = z(20)
+		}, NedenZaman},
+		{"yük dize", topluSenaryo, func(s *senaryo) { s.yukHam = []byte(`"{\"surum\":1}"`) }, NedenYuk},
+		{"yükte büyük harfli anahtar", topluSenaryo, func(s *senaryo) {
+			s.yukHam = []byte(`{"surum":1,"KOSU":4242,"deneme":1,"plan_sha256":"` + strings.Repeat("a", 64) + `"}`)
+		}, NedenYuk},
+		{"yükte yinelenen anahtar", topluSenaryo, func(s *senaryo) {
+			s.yukHam = []byte(`{"surum":1,"kosu":1,"kosu":4242,"deneme":1,"plan_sha256":"` + strings.Repeat("a", 64) + `"}`)
+		}, NedenYuk},
+		{"görev planı toplu türünde", gorevSenaryo, func(s *senaryo) {
+			s.plan = topluSenaryo().plan
+			s.plan["ortam"] = "production-config"
+			delete(s.plan, "urunler")
+		}, NedenPlan},
+		{"görevi skylab-release açmış", gorevSenaryo, func(s *senaryo) {
+			s.dagitim["creator"] = map[string]any{"login": "skylab-release[bot]", "type": "Bot"}
+		}, NedenOlusturan},
 		{"oluşturan kişi (GitHub'ın ortam kaydı gibi)", topluSenaryo, func(s *senaryo) {
 			s.dagitim["creator"] = map[string]any{"login": "yustyy", "type": "User"}
 		}, NedenOlusturan},

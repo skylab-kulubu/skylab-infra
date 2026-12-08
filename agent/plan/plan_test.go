@@ -102,3 +102,23 @@ func TestOzet(t *testing.T) {
 		t.Fatal("sha256 yanlış")
 	}
 }
+
+func TestKatiAnahtarlar(t *testing.T) {
+	for _, gecer := range []string{`{}`, `[]`, `{"a":[{"b":1},{"b":2}],"c":{"d":"D","e":[1,"x",{}]}}`, `"x"`} {
+		if err := KatiAnahtarlar([]byte(gecer)); err != nil {
+			t.Errorf("%s: %v", gecer, err)
+		}
+	}
+	for _, kalir := range []string{`{"a":1,"a":2}`, `{"A":1}`, `{"x":{"b":1,"b":1}}`, `{"x":[{"c":1,"c":2}]}`, `{"a":`, `{"ğ":1}`} {
+		if err := KatiAnahtarlar([]byte(kalir)); err == nil {
+			t.Errorf("%s kabul edildi", kalir)
+		}
+	}
+	// Ayristir da reddeder: Go'nun çözücüsü "KOSU"yu kosu'ya eşlerdi.
+	m := gecerli()
+	delete(m, "kosu")
+	m["KOSU"] = 42
+	if _, err := Ayristir(ham(t, m)); err == nil {
+		t.Error("büyük harfli anahtar kabul edildi")
+	}
+}

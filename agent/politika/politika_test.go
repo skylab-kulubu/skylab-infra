@@ -35,12 +35,12 @@ func TestKuralBul(t *testing.T) {
 }
 
 func TestKurallarinOlusturanlari(t *testing.T) {
-	// Ürün kayıtlarını trenin App'i, ayar/plan/görev kayıtlarını GITHUB_TOKEN açar (production-config'de trenin
-	// anahtarı yok). Onaysız tür yalnız plan.
+	// Ürün kayıtlarını toplu yayının App'i (skylab-release), ayar, plan ve görev kayıtlarını iş akışının kendi
+	// token'ı açar (production-config ortamında toplu yayının anahtarı yok). Onaysız tür yalnız plan.
 	for _, k := range kurallar {
 		bek := olusturanActions
 		if k.Tur == Toplu {
-			bek = olusturanTren
+			bek = olusturanToplu
 		}
 		if k.Olusturan != bek {
 			t.Errorf("%s oluşturanı %s", k.Tur, k.Olusturan)
@@ -50,6 +50,9 @@ func TestKurallarinOlusturanlari(t *testing.T) {
 		}
 		if !strings.HasPrefix(k.IsAkisi, ".github/workflows/") || k.Is == "" {
 			t.Errorf("%s iş akışı/iş eksik", k.Tur)
+		}
+		if k.EnSon != (k.Tur == Plan || k.Tur == Ayar) {
+			t.Errorf("%s en son koşu kuralı %v", k.Tur, k.EnSon)
 		}
 	}
 }
@@ -61,14 +64,18 @@ func TestIzlenenOrtamlar(t *testing.T) {
 }
 
 func TestListeler(t *testing.T) {
-	if !OnaylayiciMi("yustyy") || OnaylayiciMi("github-actions[bot]") || OnaylayiciMi("") {
+	if !OnaylayiciMi("yustyy", 72147465) || OnaylayiciMi("github-actions[bot]", 41898282) || OnaylayiciMi("", 0) {
 		t.Fatal("onaylayıcı listesi")
 	}
-	if !GuvenilirPlanYazariMi("yustyy") || GuvenilirPlanYazariMi("dependabot[bot]") {
+	// Ad tek başına yetmez: adı başka bir hesap alırsa kimlik numarası tutmaz.
+	if OnaylayiciMi("yustyy", 1) {
+		t.Fatal("onaylayıcı yalnız adla tanındı")
+	}
+	if !GuvenilirPlanYazariMi("yustyy", 72147465) || GuvenilirPlanYazariMi("dependabot[bot]", 49699333) {
 		t.Fatal("güvenilir plan yazarları")
 	}
 	if _, ok := UrunBul("forms-backend"); ok {
-		t.Fatal("Forms katalogda (W9)")
+		t.Fatal("Forms katalogda: Forms'un sahibi Fatih, otomatik hatta alınmaz")
 	}
 	if u, ok := UrunBul("skymail-frontend"); !ok || u.Goc || u.Ortam != OrtamProduction {
 		t.Fatalf("pilot ürün %+v", u)

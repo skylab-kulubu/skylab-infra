@@ -1,6 +1,8 @@
-// Package plan onaylı işin plan dosyasıdır (plan.json, sürüm 1). Toplu yayında tren TR-8'de üretir ve "plan-<deneme>"
-// yapıtı olarak onaydan önce yükler; sha256'sı onay ekranının başında ve Deployment yükündedir (spec §6.1). Ajan
-// dosyayı katı ayrıştırır: bilinmeyen alan, eksik alan, biçimsiz değer ya da katalog dışı ürün reddedilir.
+// Package plan, onaylı bir işin plan dosyasıdır (plan.json, sürüm 1). Toplu yayında plan, ürünlerin hangi test
+// edilmiş imajla çıkacağını yazar; yayın iş akışı onu onaydan önce "plan-<deneme>" yapıtı olarak yükler, sha256'sını
+// onay ekranının başına ve dağıtım kaydına koyar. Yusuf'un onayı bu dosyaya verilmiştir; ajan yalnız onu uygular.
+// Ajan dosyayı katı ayrıştırır: bilinmeyen, yinelenen ya da büyük harfli alan, eksik alan, biçimsiz değer ya da
+// ajanın kataloğunda olmayan ürün reddedilir.
 package plan
 
 import (
@@ -43,14 +45,16 @@ type Urun struct {
 	// KaynakSHA ürünün main'de yayınlanan commit'i, Agac onun ağacı.
 	KaynakSHA string `json:"kaynak_sha"`
 	Agac      string `json:"agac"`
-	// HedefOzet test edilmiş imajın dizin özeti (P12: dağıtılan özet budur).
+	// HedefOzet, main'de test edilmiş imajın özeti; production'a yalnız bu özet dağıtılır.
 	HedefOzet string `json:"hedef_ozet"`
-	// OncekiOzet yayın öncesi GHCR :production özeti (G3; geri dönüş hedefi), OncekiProduction yayın öncesi production başı.
+	// OncekiOzet yayından önce production'da koşan imajın özeti (geri dönüşün hedefi); OncekiProduction yayından önce
+	// ürün deposunun production dalının başı (arada başka bir yayın girmediğini anlamak için).
 	OncekiOzet       string `json:"onceki_ozet"`
 	OncekiProduction string `json:"onceki_production"`
 }
 
-// Sonra AJ-11: yayından saat saat sonra koşacak salt okur denetim (bugünkü tek-komut "sonra|" satırları).
+// Sonra, yayından Saat saat sonra yeniden koşulacak salt okur bir denetimdir (ör. ilk gerçek trafikten sonra sağlık;
+// bugün tek-komut planlarındaki "sonra|" satırları).
 type Sonra struct {
 	Urun    string `json:"urun"`
 	Denetim string `json:"denetim"`
@@ -64,9 +68,10 @@ func Ozet(ham []byte) string {
 }
 
 var (
-	reSHA   = regexp.MustCompile(`^[0-9a-f]{40}$`)
-	reOzet  = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
-	reSurum = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$|^dev$`)
+	reSHA     = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	reOzet    = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+	reSurum   = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$`)
+	reAnahtar = regexp.MustCompile(`^[a-z0-9_]+$`)
 )
 
 // Hata plan dosyasının neden reddedildiğidir. Katalog dışı ürün ayrı bir türdür (raporda ayrı neden).
@@ -84,6 +89,9 @@ func hata(format string, a ...any) error { return &Hata{Ileti: fmt.Sprintf(forma
 func Ayristir(ham []byte) (*Plan, error) {
 	if len(ham) > politika.EnBuyukPlan {
 		return nil, hata("sınırdan büyük")
+	}
+	if err := KatiAnahtarlar(ham); err != nil {
+		return nil, hata("%v", err)
 	}
 	dec := json.NewDecoder(bytes.NewReader(ham))
 	dec.DisallowUnknownFields()
@@ -155,4 +163,69 @@ func Ayristir(ham []byte) (*Plan, error) {
 		}
 	}
 	return &p, nil
+}
+
+// KatiAnahtarlar JSON'daki her nesnenin anahtarlarının küçük harf (a-z, 0-9, _) ve tekil olduğunu denetler. Go'nun
+// çözücüsü anahtarları büyük/küçük harf ayırmadan eşler ve yinelenen anahtarda sonuncuyu alır; iki okuyucunun aynı
+// dosyayı farklı anlamasını önlemek için ikisi de reddedilir.
+func KatiAnahtarlar(ham []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(ham))
+	dec.UseNumber()
+	type kat struct {
+		nesne    bool
+		anahtar  bool
+		gorulmus map[string]bool
+	}
+	var yigin []*kat
+	for {
+		tok, err := dec.Token()
+		if errors.Is(err, io.EOF) {
+			if len(yigin) != 0 {
+				return errors.New("JSON yarım")
+			}
+			return nil
+		}
+		if err != nil {
+			return errors.New("JSON çözülemedi")
+		}
+		var ust *kat
+		if len(yigin) > 0 {
+			ust = yigin[len(yigin)-1]
+		}
+		// Bir nesnede sıradaki belirteç anahtarsa (değer beklenmiyorsa) denetle.
+		if ust != nil && ust.nesne && ust.anahtar {
+			if d, ok := tok.(json.Delim); ok && d == '}' {
+				yigin = yigin[:len(yigin)-1]
+				ust = nil
+				if len(yigin) > 0 {
+					yigin[len(yigin)-1].anahtar = yigin[len(yigin)-1].nesne
+				}
+				continue
+			}
+			a, _ := tok.(string)
+			if !reAnahtar.MatchString(a) {
+				return errors.New("anahtar küçük harf değil")
+			}
+			if ust.gorulmus[a] {
+				return errors.New("yinelenen anahtar")
+			}
+			ust.gorulmus[a] = true
+			ust.anahtar = false
+			continue
+		}
+		switch tok {
+		case json.Delim('{'):
+			yigin = append(yigin, &kat{nesne: true, anahtar: true, gorulmus: map[string]bool{}})
+			continue
+		case json.Delim('['):
+			yigin = append(yigin, &kat{})
+			continue
+		case json.Delim(']'):
+			yigin = yigin[:len(yigin)-1]
+		}
+		// Bir değer bitti: üst nesne yeniden anahtar bekler.
+		if len(yigin) > 0 {
+			yigin[len(yigin)-1].anahtar = yigin[len(yigin)-1].nesne
+		}
+	}
 }

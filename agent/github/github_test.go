@@ -276,3 +276,78 @@ func TestHataIletisiSorguVeGovdeTasimaz(t *testing.T) {
 		t.Fatal("403 yok sayıldı")
 	}
 }
+
+func TestUygulamaBasilincaTokenGorunmez(t *testing.T) {
+	a := denemeAnahtari(t)
+	gh := sahtegithub.Yeni(t)
+	gh.TokenYaniti = func(g map[string]any) (int, any) {
+		return http.StatusCreated, map[string]any{"token": "ghs_cokgizlideger", "expires_at": "2026-12-08T13:00:00Z",
+			"permissions": g["permissions"], "repositories": []any{map[string]any{"name": "skylab-infra"}}}
+	}
+	simdi := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	u := &Uygulama{Taban: gh.URL, Kimlik: YeniKimlik("Iv23deneme", 55, a), Depolar: []string{"skylab-infra"}, Izinler: GolgeIzinleri(), Saat: func() time.Time { return simdi }}
+	if _, err := u.Jeton(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{fmt.Sprintf("%v", u), fmt.Sprintf("%+v", u), fmt.Sprintf("%#v", u), fmt.Sprintf("%s", u), fmt.Sprintf("%v", u.jeton)} {
+		if strings.Contains(s, "cokgizli") || strings.Contains(s, "PRIVATE") {
+			t.Fatalf("basılan metin token ya da anahtar taşıyor: %q", s)
+		}
+	}
+}
+
+func TestHataSinifi(t *testing.T) {
+	durumlar := map[string]error{
+		"github-sinir":  &HTTPHatasi{Kod: 429},
+		"github-yetki":  &HTTPHatasi{Kod: 403},
+		"github-yok":    &HTTPHatasi{Kod: 410},
+		"github-sunucu": &HTTPHatasi{Kod: 502},
+		"github-istek":  &HTTPHatasi{Kod: 422},
+		"zaman-asimi":   context.DeadlineExceeded,
+		"yapit-bicimi":  fmt.Errorf("%w: x", ErrYapitBicimi),
+		"diger":         errors.New("x"),
+	}
+	for bek, err := range durumlar {
+		if got := HataSinifi(err); got != bek {
+			t.Errorf("%v: %s, beklenen %s", err, got, bek)
+		}
+	}
+	// Ağ hatası: iletisi adres ve bağlantı noktası taşır; sınıf taşımaz.
+	i := &Istemci{Taban: "http://127.0.0.1:1", Sahip: "o", Depo: "r"}
+	_, err := i.Kosu(context.Background(), 1)
+	if err == nil || HataSinifi(err) != "ag" {
+		t.Fatalf("ağ hatası sınıfı: %q %v", HataSinifi(err), err)
+	}
+}
+
+func TestEnSonKosu(t *testing.T) {
+	gh := sahtegithub.Yeni(t)
+	gh.Yanit["/repos/o/r/actions/workflows/ayar-uygula.yml/runs"] = map[string]any{"workflow_runs": []any{map[string]any{"id": 7, "head_sha": "x"}}}
+	i := &Istemci{Taban: gh.URL, Sahip: "o", Depo: "r"}
+	k, err := i.EnSonKosu(context.Background(), "ayar-uygula.yml", "main", "push")
+	if err != nil || k.ID != 7 {
+		t.Fatalf("%v %v", k, err)
+	}
+	gh.Yanit["/repos/o/r/actions/workflows/ayar-uygula.yml/runs"] = map[string]any{"workflow_runs": []any{}}
+	if k, err := i.EnSonKosu(context.Background(), "ayar-uygula.yml", "main", "push"); err != nil || k.ID != 0 {
+		t.Fatalf("boş liste: %v %v", k, err)
+	}
+}
+
+func TestImzaliAdresGitmis(t *testing.T) {
+	var api *httptest.Server
+	api = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/blob") {
+			w.WriteHeader(http.StatusGone)
+			return
+		}
+		w.Header().Set("Location", api.URL+"/blob?imza=gizli-imza")
+		w.WriteHeader(http.StatusFound)
+	}))
+	defer api.Close()
+	i := &Istemci{Taban: api.URL, Sahip: "o", Depo: "r"}
+	_, err := i.YapitDosyasi(context.Background(), 1, "plan.json", 1000)
+	if !GittiMi(err) || strings.Contains(err.Error(), "gizli-imza") {
+		t.Fatalf("410 gitmiş sayılmadı ya da imza iletide: %v", err)
+	}
+}

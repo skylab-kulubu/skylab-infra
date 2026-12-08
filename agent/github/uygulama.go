@@ -22,8 +22,9 @@ import (
 	"time"
 )
 
-// Kimlik skylab-deployer App'inin kimliğidir. OpenBao kv/ops deployer/github-app kaydından okunur (github-uygulamalari
-// sihirbazı yazar: app_id, client_id, slug, private_key, installation_id). Anahtar yalnız bellekte durur.
+// Kimlik, ajanın GitHub App'inin (skylab-deployer) kimliğidir. OpenBao'daki kv/ops → deployer/github-app kaydından
+// okunur (github-uygulamalari sihirbazı yazar: app_id, client_id, slug, private_key, installation_id). Özel anahtar
+// yalnız bellekte durur; hiçbir metin çıktısına girmez.
 type Kimlik struct {
 	ClientID  string
 	KurulumID int64
@@ -94,8 +95,8 @@ func anahtarAyristir(p []byte) (*rsa.PrivateKey, error) {
 // Izinler kurulum token'ının izinleri (GitHub izin adı → read|write).
 type Izinler map[string]string
 
-// GolgeIzinleri gölge kipin izinleridir: yalnız okur. Token'ın kendisi yazamaz; gölge kipte yazımın sıfır olmasının
-// ikinci güvencesi budur (birincisi kodda yazıcının bağlanmaması).
+// GolgeIzinleri gölge kipin (ajan yalnız hesaplar ve raporlar) izinleridir: hepsi okuma. Bu token'la GitHub'a hiçbir
+// şey yazılamaz; gölge kipte yazımın sıfır olmasının ikinci güvencesi budur (birincisi kodun yazıcı bağlamaması).
 func GolgeIzinleri() Izinler {
 	return Izinler{"actions": "read", "contents": "read", "deployments": "read", "metadata": "read"}
 }
@@ -111,9 +112,23 @@ type Uygulama struct {
 	Saat    func() time.Time
 
 	mu    sync.Mutex
-	jeton string
+	jeton gizli
 	bitis time.Time
 }
+
+// gizli bir token'dır: fmt ile basıldığında değerini değil "[gizli]" yazar.
+type gizli string
+
+func (gizli) String() string   { return "[gizli]" }
+func (gizli) GoString() string { return "[gizli]" }
+
+// String Uygulama'yı basar; token ve anahtar yerine yalnız kimlik ve bitiş.
+func (u *Uygulama) String() string {
+	return fmt.Sprintf("Uygulama{%s, token bitişi %s}", u.Kimlik, u.bitis.Format(time.RFC3339))
+}
+
+// GoString %#v için de aynı.
+func (u *Uygulama) GoString() string { return u.String() }
 
 // yenilemePayi: token bitmeden bu kadar önce yenilenir (GitHub kurulum token'ı bir saat geçerlidir).
 const yenilemePayi = 5 * time.Minute
@@ -130,13 +145,13 @@ func (u *Uygulama) Jeton(ctx context.Context) (string, error) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	if u.jeton != "" && u.simdi().Add(yenilemePayi).Before(u.bitis) {
-		return u.jeton, nil
+		return string(u.jeton), nil
 	}
 	j, b, err := u.uret(ctx)
 	if err != nil {
 		return "", err
 	}
-	u.jeton, u.bitis = j, b
+	u.jeton, u.bitis = gizli(j), b
 	return j, nil
 }
 
@@ -147,7 +162,8 @@ func (u *Uygulama) Unut() {
 	u.mu.Unlock()
 }
 
-// JWT App JWT'sidir (RS256; iss = client_id; iat 60 sn geride saat kayması için; 9 dakika). GitHub en çok 10 dakika kabul eder.
+// JWT, App'in kendini GitHub'a tanıttığı kısa ömürlü imzalı belgedir (RS256; iss = client_id; saat kayması için 60 sn
+// geriden başlar; 9 dakika geçerli; GitHub en çok 10 dakika kabul eder). Yalnız kurulum token'ı istemekte kullanılır.
 func (u *Uygulama) JWT() (string, error) {
 	if u.Kimlik.anahtar == nil || u.Kimlik.ClientID == "" {
 		return "", errors.New("App kimliği eksik")

@@ -1,8 +1,13 @@
-// Package kayit AJ-1'dir: bir Deployment kaydının ajanın işi olup olmadığını ve onaylı olup olmadığını doğrular
-// (ADR 0105 karar 4, spec §5.3). Doğrulama her kayıt türünde aynı sıradadır: kural (ortam + görev), oluşturan, yük,
-// günlük, koşu (depo, iş akışı yolu, olay, dal, head_sha, deneme), main'in ilk ebeveyn zinciri, kaydı açan iş ve onay
-// geçmişi, plan (yapıt ya da ajanın kendi planı) ve süresi. İlk tutmayan kural kaydı kesin olarak reddeder (*Ret); ağ
-// ve GitHub hataları geçicidir (yeniden denenir).
+// Package kayit, sunucudaki yayın ajanının ilk adımıdır: GitHub'daki bir dağıtım kaydının (Deployment) gerçekten
+// ajanın işi olduğunu ve Yusuf'un onayından geçtiğini doğrular. Ajan sunucuya gelen bir bağlantı kabul etmez; işi
+// GitHub'dan kendisi çeker. Bu yüzden bir kaydı uygulamadan önce kimin açtığını, hangi iş akışından ve commit'ten
+// geldiğini, onayın kimden geldiğini ve onaylanan planın elindeki planla aynı olduğunu kendisi denetler (AJ-1;
+// [ADR 0105](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0105-production-changes-go-through-an-approved-github-pipeline-and-a-pull-agent-applies-them-on-the-server.md)).
+//
+// Denetim her kayıt türünde aynı sıradadır: kural (ortam + görev adı), kaydı açan kimlik, yük, günlük, koşu (depo,
+// iş akışı, tetikleyici, dal, commit, deneme), main'in doğrudan geçmişi, kaydı açan iş, onay geçmişi, plan ve süresi.
+// İlk tutmayan kural kaydı kesin olarak reddeder (*Ret, kısa sabit bir nedenle). Ağ ve GitHub hataları geçicidir:
+// kayıt sonraki yoklamada yeniden denenir.
 package kayit
 
 import (
@@ -12,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path"
 	"regexp"
 	"strconv"
 	"time"
@@ -35,6 +41,7 @@ const (
 	NedenOlay        Neden = "olay"
 	NedenDal         Neden = "dal"
 	NedenDeneme      Neden = "deneme"
+	NedenEski        Neden = "eski"
 	NedenIlkEbeveyn  Neden = "ilk-ebeveyn"
 	NedenIs          Neden = "is"
 	NedenZaman       Neden = "zaman"
@@ -56,16 +63,17 @@ var aciklamalar = map[Neden]string{
 	NedenSHA:         "kaydın commit'i koşunun commit'i değil",
 	NedenKosu:        "koşu yok ya da platform deposunun değil",
 	NedenIsAkisi:     "koşu beklenen iş akışından değil",
-	NedenOlay:        "koşunun olayı beklenen değil",
+	NedenOlay:        "koşunun tetikleyicisi beklenen değil",
 	NedenDal:         "koşunun dalı main değil",
 	NedenDeneme:      "koşunun denemesi kayıttakiyle tutmuyor",
-	NedenIlkEbeveyn:  "commit main'in ilk ebeveyn zincirinde değil",
-	NedenIs:          "kaydı açan iş yok, birden çok ya da koşmamış",
+	NedenEski:        "daha yeni bir koşu ya da deneme var; eski plan uygulanmaz",
+	NedenIlkEbeveyn:  "commit main'in doğrudan geçmişinde değil",
+	NedenIs:          "kaydı açan iş yok, birden çok ya da hiç koşmamış",
 	NedenZaman:       "kayıt, açması beklenen iş koşarken açılmamış",
 	NedenOnay:        "koşunun bu ortam için onayı yok",
-	NedenOnaylayan:   "onaylayan ajanın onaylayıcı listesinde değil",
-	NedenYapit:       "plan yapıtı yok, birden çok, süresi dolmuş ya da bozuk",
-	NedenYapitZamani: "plan onay beklemesi başlamadan önce yüklenmemiş",
+	NedenOnaylayan:   "onaylayan, ajanın onaylayıcı listesinde değil",
+	NedenYapit:       "plan dosyası yok, birden çok, süresi dolmuş ya da bozuk",
+	NedenYapitZamani: "plan, onay beklemesi başlamadan önce hazır değildi",
 	NedenPlanOzeti:   "planın özeti kayıttakiyle tutmuyor",
 	NedenPlan:        "plan dosyası geçersiz ya da kayıtla tutarsız",
 	NedenUrun:        "plandaki ürün ajanın kataloğunda değil",
@@ -99,14 +107,15 @@ func RetNedeni(err error) (Neden, bool) {
 	return "", false
 }
 
-// ErrBizimDegil: kayıt ajanın kurallarından birine uymuyor (ör. GitHub'ın ortam işi için açtığı task "deploy"
-// kaydı). Yok sayılır, GitHub'a hiçbir şey yazılmaz.
+// ErrBizimDegil: kayıt ajanın kurallarından hiçbirine uymuyor (ör. GitHub'ın ortam onayı bekleyen her iş için
+// kendiliğinden açtığı task "deploy" kaydı). Yok sayılır, GitHub'a hiçbir şey yazılmaz.
 var ErrBizimDegil = errors.New("kayıt ajanın değil")
 
-// Okuyucu AJ-1'in GitHub'dan okuduklarıdır (github.Istemci uyar).
+// Okuyucu, doğrulamanın GitHub'dan okuduklarıdır (github.Istemci uyar).
 type Okuyucu interface {
 	Kosu(ctx context.Context, id int64) (github.Kosu, error)
 	KosuDenemesi(ctx context.Context, id int64, n int) (github.Kosu, error)
+	EnSonKosu(ctx context.Context, isAkisiDosyasi, dal, olay string) (github.Kosu, error)
 	DenemeIsleri(ctx context.Context, id int64, n int) ([]github.Is, error)
 	Onaylar(ctx context.Context, id int64) ([]github.Onay, error)
 	Yapitlar(ctx context.Context, kosu int64, ad string) ([]github.Yapit, error)
@@ -114,17 +123,17 @@ type Okuyucu interface {
 	IlkEbeveynde(ctx context.Context, dal, sha string, sinir int) (bool, error)
 }
 
-// Gunluk ajanın günlüğünden AJ-1'in sorduklarıdır.
+// Gunluk, ajanın kendi günlüğünden doğrulamanın sorduklarıdır.
 type Gunluk interface {
 	// DagitimIslendi kayıt daha önce işlendi mi.
 	DagitimIslendi(id int64) (bool, error)
 	// KosuIslendi aynı türde aynı koşunun aynı denemesi başka bir kayıtla işlendi mi (bir onay tek kayıt açar).
 	KosuIslendi(tur politika.Tur, kosu int64, deneme int) (bool, error)
-	// AyarPlani ajanın bu koşu ve deneme için hesapladığı ayar planının özeti ve hesaplandığı an (plan kaydından).
+	// AyarPlani ajanın bu koşu ve deneme için hesapladığı ayar planının özeti ve hesaplandığı an.
 	AyarPlani(kosu int64, deneme int) (ozet string, zaman time.Time, ok bool, err error)
 }
 
-// Yuk Deployment kaydının yüküdür (sürüm 1). Tren ve ayar iş akışları bu biçimde açar.
+// Yuk dağıtım kaydının yüküdür (sürüm 1). Toplu yayın ve ayar iş akışları kaydı bu biçimde açar.
 type Yuk struct {
 	Surum      int    `json:"surum"`
 	Kosu       int64  `json:"kosu"`
@@ -132,19 +141,19 @@ type Yuk struct {
 	PlanSHA256 string `json:"plan_sha256,omitempty"`
 }
 
-// Dogrulanmis AJ-1'den geçmiş kayıttır.
+// Dogrulanmis doğrulamadan geçmiş kayıttır.
 type Dogrulanmis struct {
 	Kural   politika.Kural
 	Dagitim github.Dagitim
 	Yuk     Yuk
-	// PlanHam ve Plan: yapıttaki plan.json (toplu, gorev). Ayar kaydında plan ajanın günlüğündedir (yalnız PlanSHA256).
+	// PlanHam ve Plan: yapıttaki plan.json (toplu, gorev). Ayar kaydında plan ajanın günlüğündedir (yalnız özeti).
 	PlanHam []byte
 	Plan    *plan.Plan
-	// OnayBekleme: kaydı açan işin oluşturulduğu an (onaylı türlerde onay beklemesinin başı).
+	// OnayBekleme: kaydı açan işin oluşturulduğu an. Onaylı türlerde onay beklemesi bu anda başlar.
 	OnayBekleme time.Time
 }
 
-// Dogrulayici AJ-1'dir.
+// Dogrulayici kayıtları doğrular.
 type Dogrulayici struct {
 	GitHub     Okuyucu
 	Gunluk     Gunluk
@@ -173,7 +182,8 @@ func (v *Dogrulayici) Dogrula(ctx context.Context, d github.Dagitim) (Dogrulanmi
 	}
 	sonuc := Dogrulanmis{Kural: k, Dagitim: d}
 
-	// Oluşturan: ürün kayıtlarını trenin App'i, ayar/plan/görev kayıtlarını GITHUB_TOKEN açar.
+	// Ürün kayıtlarını toplu yayının App'i (skylab-release), ayar, plan ve görev kayıtlarını iş akışının kendi
+	// token'ı (github-actions) açar. "[bot]" sonekli adlar yalnız App'lere verilir.
 	if d.Olusturan.Login != k.Olusturan || d.Olusturan.Tur != "Bot" {
 		return sonuc, ret(NedenOlusturan)
 	}
@@ -182,11 +192,12 @@ func (v *Dogrulayici) Dogrula(ctx context.Context, d github.Dagitim) (Dogrulanmi
 		return sonuc, ret(NedenYuk)
 	}
 	sonuc.Yuk = y
-	if !reSHA.MatchString(d.SHA) {
+	// Kayıt koşunun tam commit'iyle açılır (ref = sha); dal adıyla açılsaydı GitHub o anki dal başını yazardı.
+	if !reSHA.MatchString(d.SHA) || d.Ref != d.SHA {
 		return sonuc, ret(NedenSHA)
 	}
 
-	// Günlük: aynı kayıt ya da aynı onay (koşu + deneme) ikinci kez işlenmez.
+	// Aynı kayıt ya da aynı onay (koşu + deneme) ikinci kez işlenmez.
 	if b, err := v.Gunluk.DagitimIslendi(d.ID); err != nil {
 		return sonuc, err
 	} else if b {
@@ -198,7 +209,7 @@ func (v *Dogrulayici) Dogrula(ctx context.Context, d github.Dagitim) (Dogrulanmi
 		return sonuc, ret(NedenIslenmis)
 	}
 
-	// Koşu ve kayıttaki deneme.
+	// Koşu ve kayıttaki deneme: platform deposunun (çatal değil), beklenen iş akışının, tetikleyicinin ve main'in.
 	kosu, err := v.GitHub.Kosu(ctx, y.Kosu)
 	if err != nil {
 		if github.YokMu(err) {
@@ -226,7 +237,21 @@ func (v *Dogrulayici) Dogrula(ctx context.Context, d github.Dagitim) (Dogrulanmi
 		return sonuc, err
 	}
 
-	// main'in ilk ebeveyn zinciri: birleşmemiş dal içeriği hiçbir zaman planlanmaz ya da uygulanmaz.
+	// Ayar koşularında eskimiş plan uygulanmaz: kayıt iş akışının en yeni koşusundan ve onun son denemesinden olmalı.
+	if k.EnSon {
+		if kosu.Deneme != y.Deneme {
+			return sonuc, ret(NedenEski)
+		}
+		son, err := v.GitHub.EnSonKosu(ctx, path.Base(k.IsAkisi), politika.AnaDal, k.Olay)
+		if err != nil {
+			return sonuc, err
+		}
+		if son.ID != y.Kosu {
+			return sonuc, ret(NedenEski)
+		}
+	}
+
+	// Commit main'in doğrudan geçmişinde olmalı: birleşmemiş dal içeriği hiçbir zaman planlanmaz ya da uygulanmaz.
 	zincirde, err := v.GitHub.IlkEbeveynde(ctx, politika.AnaDal, d.SHA, politika.IlkEbeveynSiniri)
 	if err != nil {
 		return sonuc, err
@@ -235,7 +260,7 @@ func (v *Dogrulayici) Dogrula(ctx context.Context, d github.Dagitim) (Dogrulanmi
 		return sonuc, ret(NedenIlkEbeveyn)
 	}
 
-	// Kaydı açan iş: bu denemede tek, koşmuş; kayıt o iş koşarken açılmış.
+	// Kaydı açan iş: bu denemede tek ve gerçekten koşmuş; kayıt o iş koşarken açılmış.
 	isler, err := v.GitHub.DenemeIsleri(ctx, y.Kosu, y.Deneme)
 	if err != nil {
 		return sonuc, err
@@ -249,7 +274,8 @@ func (v *Dogrulayici) Dogrula(ctx context.Context, d github.Dagitim) (Dogrulanmi
 	}
 	sonuc.OnayBekleme = is.Olusturma
 
-	// Onay geçmişi: bu ortam için en az bir onay; bu ortamı onaylayan her satır listedeki bir kişiden.
+	// Onay geçmişi: bu ortam için en az bir onay; bu ortamı onaylayan her satır listedeki bir kişiden. Onay geçmişi
+	// denemeye bağlı değildir; denemenin onayı, o denemenin kapı işinin gerçekten koşmasıyla (kayitIsi) bağlanır.
 	if k.Onay {
 		onaylar, err := v.GitHub.Onaylar(ctx, y.Kosu)
 		if err != nil {
@@ -289,6 +315,9 @@ func (v *Dogrulayici) Dogrula(ctx context.Context, d github.Dagitim) (Dogrulanmi
 
 // yukAyristir kayıt yükünü katı ayrıştırır. Onaylı türler planın özetini taşır; onaysız plan kaydı taşımaz.
 func yukAyristir(ham []byte, k politika.Kural) (Yuk, error) {
+	if err := plan.KatiAnahtarlar(ham); err != nil {
+		return Yuk{}, err
+	}
 	dec := json.NewDecoder(bytes.NewReader(ham))
 	dec.DisallowUnknownFields()
 	var y Yuk
@@ -301,8 +330,7 @@ func yukAyristir(ham []byte, k politika.Kural) (Yuk, error) {
 	if y.Surum != 1 || y.Kosu <= 0 || y.Deneme < 1 {
 		return Yuk{}, errors.New("sürüm, koşu ya da deneme")
 	}
-	planli := k.Onay
-	if planli != reHex.MatchString(y.PlanSHA256) || (!planli && y.PlanSHA256 != "") {
+	if k.Onay != reHex.MatchString(y.PlanSHA256) || (!k.Onay && y.PlanSHA256 != "") {
 		return Yuk{}, errors.New("plan_sha256")
 	}
 	return y, nil
@@ -327,6 +355,10 @@ func kosuDenetle(k github.Kosu, kural politika.Kural, sha string) error {
 	return nil
 }
 
+// kayitIsi kaydı açması beklenen işi bulur ve gerçekten koştuğunu doğrular. Reddedilen bir onayın ya da atlanan
+// bir işin kaydı da "başlama" zamanı taşıyabilir; ama hiçbir koşucuya atanmamış ve hiçbir adım koşmamıştır. "Yalnız
+// başarısız işleri yeniden koştur" denemesine kopyalanan işler yeni oluşturulma, eski başlama zamanı taşır; onlar da
+// reddedilir (yalnız tam yeniden koşu desteklenir).
 func kayitIsi(isler []github.Is, k politika.Kural, y Yuk) (github.Is, error) {
 	var bulunan []github.Is
 	for _, is := range isler {
@@ -339,6 +371,9 @@ func kayitIsi(isler []github.Is, k politika.Kural, y Yuk) (github.Is, error) {
 	}
 	is := bulunan[0]
 	if is.KosuID != y.Kosu || is.Deneme != y.Deneme || is.Baslama == nil || is.Baslama.IsZero() {
+		return github.Is{}, ret(NedenIs)
+	}
+	if is.Olusturma.After(*is.Baslama) || is.RunnerID == nil || *is.RunnerID <= 0 || len(is.Adimlar) == 0 {
 		return github.Is{}, ret(NedenIs)
 	}
 	if is.Durum != "in_progress" && is.Durum != "completed" {
@@ -368,7 +403,7 @@ func onayDenetle(onaylar []github.Onay, ortam string) error {
 		if !bu {
 			continue
 		}
-		if politika.OnaylayiciMi(o.Kisi.Login) {
+		if politika.OnaylayiciMi(o.Kisi.Login, o.Kisi.ID) {
 			onayli = true
 		} else {
 			yabanci = true
@@ -404,7 +439,8 @@ func (v *Dogrulayici) yapitDenetle(ctx context.Context, s *Dogrulanmis, deneme g
 	if a.SuresiDoldu || a.Kosu.ID != s.Yuk.Kosu || a.Kosu.BasSHA != s.Dagitim.SHA || a.Boyut <= 0 || a.Boyut > politika.EnBuyukPlan {
 		return ret(NedenYapit)
 	}
-	// Bu denemede ve onay beklemesi başlamadan (kaydı açan iş oluşturulmadan) yüklenmiş olmalı.
+	// Bu denemede ve onay beklemesi başlamadan (kaydı açan iş oluşturulmadan) yüklenmiş olmalı. Yapıtlar değişmez:
+	// üstüne yazılan bir yapıt yeni bir oluşturulma zamanı alır.
 	if a.Olusturma.Before(deneme.Baslama.Truncate(saniye)) || a.Olusturma.After(is.Olusturma) {
 		return ret(NedenYapitZamani)
 	}

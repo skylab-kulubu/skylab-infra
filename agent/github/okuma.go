@@ -16,6 +16,7 @@ import (
 // Kisi bir GitHub hesabıdır.
 type Kisi struct {
 	Login string `json:"login"`
+	ID    int64  `json:"id"`
 	Tur   string `json:"type"`
 }
 
@@ -57,8 +58,9 @@ type Kosu struct {
 	BasDepo *Depo     `json:"head_repository"`
 }
 
-// Is bir koşu denemesinin işidir. GitHub işi gereksinimleri (needs) bitince oluşturur: ortam kapısındaki işin
-// Olusturma'sı onay beklemesinin başladığı, Baslama'sı onaydan sonra koşmaya başladığı andır.
+// Is bir koşu denemesinin işidir. GitHub işi, beklediği işler (needs) bitince oluşturur: ortam onayı bekleyen işin
+// Olusturma'sı onay beklemesinin başladığı, Baslama'sı onaydan sonra koşmaya başladığı andır. Hiç koşmamış bir iş
+// (reddedilmiş onay, atlanmış iş) de Baslama taşıyabilir; ama bir koşucuya (RunnerID) atanmamış ve adımı yoktur.
 type Is struct {
 	ID        int64      `json:"id"`
 	Ad        string     `json:"name"`
@@ -69,6 +71,10 @@ type Is struct {
 	Olusturma time.Time  `json:"created_at"`
 	Baslama   *time.Time `json:"started_at"`
 	Bitis     *time.Time `json:"completed_at"`
+	RunnerID  *int64     `json:"runner_id"`
+	Adimlar   []struct {
+		Ad string `json:"name"`
+	} `json:"steps"`
 }
 
 // Onay koşunun onay geçmişindeki bir satırdır (GET …/actions/runs/{id}/approvals).
@@ -97,11 +103,28 @@ type Yapit struct {
 	} `json:"workflow_run"`
 }
 
-// Dagitimlar ortamın son Deployment kayıtlarını (en yeni önce, en çok 30) okur.
+// Dagitimlar ortamın son Deployment kayıtlarını (en yeni önce, en çok 100) okur.
 func (i *Istemci) Dagitimlar(ctx context.Context, ortam string) ([]Dagitim, error) {
 	var d []Dagitim
-	err := i.al(ctx, i.depoYolu()+"/deployments?per_page=30&environment="+url.QueryEscape(ortam), &d)
+	err := i.al(ctx, i.depoYolu()+"/deployments?per_page=100&environment="+url.QueryEscape(ortam), &d)
 	return d, err
+}
+
+// EnSonKosu iş akışının dal'daki, olay ile tetiklenmiş en yeni koşusunu okur (koşular oluşturulma sırasıyla, en yeni
+// önce gelir; eski bir koşunun yeniden denenmesi yeni koşu açmaz). Koşu yoksa kimlik 0.
+func (i *Istemci) EnSonKosu(ctx context.Context, isAkisiDosyasi, dal, olay string) (Kosu, error) {
+	var p struct {
+		Kosular []Kosu `json:"workflow_runs"`
+	}
+	yol := fmt.Sprintf("%s/actions/workflows/%s/runs?per_page=1&exclude_pull_requests=true&branch=%s&event=%s",
+		i.depoYolu(), url.PathEscape(isAkisiDosyasi), url.QueryEscape(dal), url.QueryEscape(olay))
+	if err := i.al(ctx, yol, &p); err != nil {
+		return Kosu{}, err
+	}
+	if len(p.Kosular) == 0 {
+		return Kosu{}, nil
+	}
+	return p.Kosular[0], nil
 }
 
 // DagitimDurumlari kaydın durumlarını (en yeni önce, en çok 100) okur.
@@ -144,8 +167,9 @@ func (i *Istemci) DenemeIsleri(ctx context.Context, id int64, n int) ([]Is, erro
 	return nil, errors.New("iş listesi 10 sayfadan uzun")
 }
 
-// Onaylar koşunun onay geçmişini okur. Bu uç yalnız okur. Bekleyen dağıtımı onaylayan uç (pending_deployments) bu
-// istemcide yoktur ve hiçbir zaman çağrılmaz (ADR 0105 sapma 7).
+// Onaylar koşunun onay geçmişini okur. Bu uç yalnız okur. Bekleyen bir dağıtımı API ile onaylayan uç
+// (pending_deployments) bu istemcide yoktur ve hiçbir zaman çağrılmaz: onay yalnız Yusuf'un GitHub arayüzündeki
+// tıklamasıdır.
 func (i *Istemci) Onaylar(ctx context.Context, id int64) ([]Onay, error) {
 	var o []Onay
 	err := i.al(ctx, fmt.Sprintf("%s/actions/runs/%d/approvals", i.depoYolu(), id), &o)
@@ -247,9 +271,10 @@ func tekDosya(arsiv []byte, ad string, sinir int64) ([]byte, error) {
 	return b, nil
 }
 
-// IlkEbeveynde sha'nın dal'ın ilk ebeveyn zincirinde, dalın başından en çok sinir commit geride olup olmadığını
-// söyler. Birleşmemiş dal içeriği ve birleştirme commit'inin ikinci ebeveyninden gelen commit'ler zincirde değildir.
-// Commit listesi (tarih sırası) sayfa sayfa okunur; zincir her adımda yalnız ilk ebeveyni izler.
+// IlkEbeveynde sha'nın dal'ın doğrudan geçmişinde (her commit'in ilk ebeveyni izlenerek; birleşmelerde dalın kendi
+// tarafı), dalın başından en çok sinir commit geride olup olmadığını söyler. Birleşmemiş bir dalın commit'i ya da bir
+// birleştirmenin öbür tarafından gelen commit hiçbir zaman dalın bir anki durumu olmamıştır; zincirde sayılmaz.
+// Commit listesi (tarih sırası) sayfa sayfa okunur.
 func (i *Istemci) IlkEbeveynde(ctx context.Context, dal, sha string, sinir int) (bool, error) {
 	ilk := map[string]string{}
 	bas := ""
