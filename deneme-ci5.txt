@@ -1,3 +1,2 @@
 Bu dosya CI-5 kabul denemesidir; birleştirilmez.
-api_key = "q8Zr4Xw2Lm9Tb7Vn3Kp6Hs1Jd5Fg0Yc2"
 Sunucu adresi 8.8.4.4.
