@@ -20,6 +20,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -119,19 +120,30 @@ func depoKopyala(t *testing.T, ek map[string]string) string {
 	if err := os.MkdirAll(kok, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// Kipler açıkça verilir (testler sunucudaki ajan gibi umask 077 altında da koşar).
+	for _, dz := range []string{filepath.Join(d, "tofu"), kok} {
+		if err := os.Chmod(dz, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	yaz := func(ad string, b []byte) {
+		p := filepath.Join(kok, ad)
+		if err := os.WriteFile(p, b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(p, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, ad := range []string{"ana.tf", ".terraform.lock.hcl"} {
 		b, err := os.ReadFile(filepath.Join(kaynak, ad))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(kok, ad), b, 0o644); err != nil {
-			t.Fatal(err)
-		}
+		yaz(ad, b)
 	}
 	for ad, icerik := range ek {
-		if err := os.WriteFile(filepath.Join(kok, ad), []byte(icerik), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		yaz(ad, []byte(icerik))
 	}
 	return d
 }
@@ -307,6 +319,8 @@ func TestTumlesikKaynakDongusuVeSifreleme(t *testing.T) {
 
 func TestTumlesikSifrelemeAnahtariYoksaYazmaz(t *testing.T) {
 	m, _, _ := tumlesikMotor(t)
+	var gunluk strings.Builder
+	m.Gunluk = func(f string, a ...any) { fmt.Fprintf(&gunluk, f+"\n", a...) }
 	m.Kok.TransitAnahtari = "olmayan-anahtar"
 	g := motor.Girdi{Commit: strings.Repeat("d", 40), Dizin: depoKopyala(t, map[string]string{
 		"deneme.tf": "resource \"terraform_data\" \"x\" {\n  input = \"x\"\n}\n",
@@ -318,5 +332,9 @@ func TestTumlesikSifrelemeAnahtariYoksaYazmaz(t *testing.T) {
 	}
 	if _, err := os.Stat(m.statePath()); err == nil {
 		t.Fatalf("anahtar yokken state yazıldı")
+	}
+	// Düşüşün nedeni anahtar sağlayıcısı olmalı (başka bir hata, ör. izin, bu denemeyi boşa geçirirdi).
+	if !strings.Contains(gunluk.String(), "encryption key") && !strings.Contains(gunluk.String(), "datakey") {
+		t.Fatalf("düşüşün nedeni anahtar sağlayıcısı değil:\n%s", gunluk.String())
 	}
 }

@@ -70,7 +70,7 @@ const gosterimDegisen = `{
  "resource_drift": [{"address": "dokploy_application.a", "change": {"actions": ["update"]}}],
  "resource_changes": [
   {"address": "terraform_data.b", "type": "terraform_data", "name": "b", "change": {"actions": ["no-op"], "before": {"durum": "oynak"}, "after": {"durum": "oynak"}}},
-  {"address": "dokploy_application.a[\"core\"]", "type": "dokploy_application", "name": "a",
+  {"address": "dokploy_application.a[\"core\"]", "type": "dokploy_application", "name": "a", "index": "core",
    "change": {"actions": ["update"], "before": {"env": "A=1"}, "after": {"env": "A=2"}, "after_unknown": {}}}
  ],
  "output_changes": {}
@@ -295,8 +295,9 @@ func TestNormallestirmeKararli(t *testing.T) {
 }
 
 func TestPlanSatirlariDegerTasimaz(t *testing.T) {
-	d := []degisim{{Adres: `module.m["a"].dokploy_domain.d["api.ornek.org"]`, Eylem: "sil ve yeniden kur", Dizinli: true},
-		{Adres: "terraform_data.x", Eylem: "güncelle", Alanlar: []string{"input", "output"}, Disarida: true}}
+	d := []degisim{{Adres: `module.m["a"].dokploy_domain.d["api.ornek.org"]`, Tur: "dokploy_domain", Ad: "d",
+		Moduller: []string{"m"}, Eylem: "sil ve yeniden kur", Dizinli: true},
+		{Adres: "terraform_data.x", Tur: "terraform_data", Ad: "x", Eylem: "güncelle", Alanlar: []string{"input", "output"}, Disarida: true}}
 	satirlar := planSatirlari("tofu-dokploy", d)
 	for _, s := range satirlar {
 		if err := rapor.Temiz(s.Ileti); err != nil || strings.Contains(s.Ileti, "ornek") {
@@ -309,7 +310,7 @@ func TestPlanSatirlariDegerTasimaz(t *testing.T) {
 	}
 	var cok []degisim
 	for range enCokSatir + 5 {
-		cok = append(cok, degisim{Adres: "terraform_data.x", Eylem: "oluştur"})
+		cok = append(cok, degisim{Adres: "terraform_data.x", Tur: "terraform_data", Ad: "x", Eylem: "oluştur"})
 	}
 	s := planSatirlari("tofu-dokploy", cok)
 	if len(s) != enCokSatir+1 || !strings.Contains(s[len(s)-1].Metin(), "5 kaynak daha") {
@@ -603,12 +604,10 @@ type kotuTofu struct {
 
 func (k *kotuTofu) Calistir(ctx context.Context, tofu string, is Is) (Sonuc, error) {
 	s, err := k.sahteTofu.Calistir(ctx, tofu, is)
-	if is.Arglar[0] == "show" {
+	if is.Arglar[0] == "plan" {
 		p := filepath.Join(is.Calisma, "plan.tfplan")
 		_ = os.Remove(p)
 		_ = os.Symlink(k.kurban, p)
-	}
-	if is.Arglar[0] == "plan" {
 		_ = os.Remove(filepath.Join(is.State, "terraform.tfstate"))
 		_ = os.Symlink(k.kurban, filepath.Join(is.State, "terraform.tfstate"))
 		// Ajanın dosyaları yalıtımlı dizinde değil: buradaki bağlantılar hiçbir şeyi etkilemez.
@@ -670,6 +669,23 @@ func TestGuvenliOku(t *testing.T) {
 	for _, ad := range []string{"baglanti", "dizin", "yok"} {
 		if _, err := guvenliOku(filepath.Join(d, ad)); err == nil {
 			t.Fatalf("%s okundu", ad)
+		}
+	}
+}
+
+// Kaçışlı tırnaklı bir for_each anahtarı public satıra sızmaz: tür, ad ve modül yolu planın alanlarından gelir.
+func TestDizinAnahtariSatiraSizmaz(t *testing.T) {
+	g := `{"format_version": "1.2", "terraform_version": "1.13.11", "resource_changes": [
+  {"address": "module.m[\"GIZLI1\"].dokploy_application.a[\"\\\"]GIZLI2[\\\" \"]", "module_address": "module.m[\"GIZLI1\"]",
+   "type": "dokploy_application", "name": "a", "index": "\"]GIZLI2[\" ",
+   "change": {"actions": ["update"], "before": {"env": "x"}, "after": {"env": "y"}}}]}`
+	_, d, err := normallestir([]byte(g))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range planSatirlari("tofu-dokploy", d) {
+		if strings.Contains(s.Ileti, "GIZLI") || s.Ileti != "module m dokploy_application a (dizinli): güncelle (env)" {
+			t.Fatalf("satır: %q", s.Ileti)
 		}
 	}
 }

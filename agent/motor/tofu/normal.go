@@ -9,6 +9,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/hashicorp/hcl/v2"
+	"github.com/hashicorp/hcl/v2/hclsyntax"
+
 	"github.com/skylab-kulubu/skylab-infra/agent/rapor"
 )
 
@@ -127,7 +130,9 @@ type degisim struct {
 	Adres string
 	Tur   string
 	Ad    string
-	// Dizinli: kaynak count/for_each ile çoğaltılmış (anahtar public satıra yazılmaz).
+	// Moduller kaynağın içinde bulunduğu modüllerin adları (dıştan içe; dizin anahtarı yok).
+	Moduller []string
+	// Dizinli: kaynak ya da modülü count/for_each ile çoğaltılmış (anahtar public satıra yazılmaz).
 	Dizinli bool
 	Eylem   string
 	// Alanlar değişen üst düzey özniteliklerin adlarıdır (değer değil).
@@ -194,8 +199,12 @@ func degisimKur(adres string, rc map[string]any, eylemler []string, iceAktarma b
 		e = "içe aktar ve " + e
 	}
 	_, dizinli := rc["index"]
-	dizinli = dizinli || strings.Contains(adres, "[")
-	return degisim{Adres: adres, Tur: tur, Ad: ad, Dizinli: dizinli, Eylem: e}
+	mod, _ := rc["module_address"].(string)
+	moduller, mdizin, err := modulAdlari(mod)
+	if err != nil {
+		moduller, mdizin = []string{"?"}, true
+	}
+	return degisim{Adres: adres, Tur: tur, Ad: ad, Moduller: moduller, Dizinli: dizinli || mdizin, Eylem: e}
 }
 
 // enCokSatir plan özetine yazılan kaynak satırı sınırıdır; fazlası sayıyla yazılır.
@@ -229,13 +238,14 @@ func planSatirlari(motor string, d []degisim) []rapor.Satir {
 }
 
 // okunurAdres kaynağı rapor satırına uygun yazar: modül yolu, tür ve ad boşlukla; count/for_each anahtarı yazılmaz.
+// Adres metni ayrıştırılmaz (kaçışlı tırnaklı bir anahtar ayrıştırıcıyı kandırabilir): tür, ad ve modül yolu
+// planın kendi alanlarından gelir; modül yolundan yalnız ad adımları alınır.
 func okunurAdres(x degisim) string {
 	var parcalar []string
-	for _, p := range strings.Split(adresKoku(x.Adres), ".") {
-		if p != "" {
-			parcalar = append(parcalar, p)
-		}
+	for _, p := range x.Moduller {
+		parcalar = append(parcalar, "module", p)
 	}
+	parcalar = append(parcalar, x.Tur, x.Ad)
 	a := strings.Join(parcalar, " ")
 	if x.Dizinli {
 		a += " (dizinli)"
@@ -243,22 +253,31 @@ func okunurAdres(x degisim) string {
 	return a
 }
 
-// adresKoku adresteki köşeli ayraçlı dizinleri (count/for_each anahtarları, modül dizinleri dahil) atar.
-func adresKoku(a string) string {
-	var b strings.Builder
-	derinlik := 0
-	tirnak := false
-	for _, r := range a {
-		switch {
-		case derinlik > 0 && r == '"':
-			tirnak = !tirnak
-		case !tirnak && r == '[':
-			derinlik++
-		case !tirnak && r == ']' && derinlik > 0:
-			derinlik--
-		case derinlik == 0:
-			b.WriteRune(r)
+// modulAdlari modül adresinden (ör. module.a["x"].module.b) yalnız modül adlarını çıkarır; dizin anahtarları atılır.
+func modulAdlari(adres string) ([]string, bool, error) {
+	if adres == "" {
+		return nil, false, nil
+	}
+	t, diags := hclsyntax.ParseTraversalAbs([]byte(adres), "", hcl.InitialPos)
+	if diags.HasErrors() {
+		return nil, false, errors.New("modül adresi ayrıştırılamadı")
+	}
+	var adlar []string
+	dizinli := false
+	for i, p := range t {
+		switch x := p.(type) {
+		case hcl.TraverseRoot:
+			if x.Name != "module" {
+				return nil, false, errors.New("modül adresi beklenmeyen biçimde")
+			}
+		case hcl.TraverseAttr:
+			if x.Name == "module" && i > 0 {
+				continue
+			}
+			adlar = append(adlar, x.Name)
+		case hcl.TraverseIndex:
+			dizinli = true
 		}
 	}
-	return b.String()
+	return adlar, dizinli, nil
 }

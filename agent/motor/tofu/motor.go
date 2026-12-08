@@ -172,6 +172,11 @@ func (m *Motor) planla(ctx context.Context, g motor.Girdi) (motor.Plan, []byte, 
 		m.gunluk("plan çıkış %d: %s", s.Kod, kisalt(s.Hata))
 		return motor.Plan{}, nil, fmt.Errorf("tofu plan çıkış kodu %d", s.Kod)
 	}
+	// Plan dosyası plan biriminden hemen sonra okunur: show sağlayıcıyı yeniden başlatır, arada dosyayı değiştirebilirdi.
+	plan, err := guvenliOku(planDosyasi)
+	if err != nil {
+		return motor.Plan{}, nil, fmt.Errorf("plan dosyası okunamadı: %w", err)
+	}
 	g2, err := k.kos(ctx, "show", "-json", "-no-color", planDosyasi)
 	if err != nil || g2.Kod != 0 {
 		if err == nil {
@@ -184,10 +189,6 @@ func (m *Motor) planla(ctx context.Context, g motor.Girdi) (motor.Plan, []byte, 
 	clear(g2.Cikti)
 	if err != nil {
 		return motor.Plan{}, nil, err
-	}
-	plan, err := guvenliOku(planDosyasi)
-	if err != nil {
-		return motor.Plan{}, nil, fmt.Errorf("plan dosyası okunamadı: %w", err)
 	}
 	bos := s.Kod == 0
 	if bos != (len(degisenler) == 0) {
@@ -275,7 +276,38 @@ func (m *Motor) ajanDosyasi(alt, ad string, b []byte) error {
 	if err := os.MkdirAll(dz, 0o700); err != nil {
 		return err
 	}
-	return yazAtomik(filepath.Join(dz, ad), b)
+	if err := yazAtomik(filepath.Join(dz, ad), b); err != nil {
+		return err
+	}
+	sakla(dz, enCokSaklanan)
+	return nil
+}
+
+// enCokSaklanan: ajan dizinindeki her alt dizinde (planlar, uygulanan, hatalar) tutulan en çok dosya.
+const enCokSaklanan = 50
+
+// sakla dizindeki en eski düz dosyaları siler, en çok n tane bırakır.
+func sakla(dz string, n int) {
+	es, err := os.ReadDir(dz)
+	if err != nil || len(es) <= n {
+		return
+	}
+	type d struct {
+		ad string
+		t  time.Time
+	}
+	var l []d
+	for _, e := range es {
+		if fi, err := e.Info(); err == nil && fi.Mode().IsRegular() {
+			l = append(l, d{e.Name(), fi.ModTime()})
+		}
+	}
+	slices.SortFunc(l, func(a, b d) int { return a.t.Compare(b.t) })
+	if len(l) > n {
+		for _, x := range l[:len(l)-n] {
+			_ = os.Remove(filepath.Join(dz, x.ad))
+		}
+	}
 }
 
 // yerelDegiskenleriKopyala yerel değişken dosyasını (varsa) çalışma dizinine kopyalar: OpenTofu yalıtımlı birimde
@@ -481,35 +513,8 @@ plan {
 `, transitAnahtari, "/"+strings.Trim(sabitler.TransitYolu, "/"))
 }
 
-// enCokSaklananPlan: onay bekleyen planlardan saklanan en çok dosya (en eskiler silinir).
-const enCokSaklananPlan = 20
-
 func (m *Motor) planSakla(plan []byte, ozet string) error {
-	if err := m.ajanDosyasi("planlar", ozet+".tfplan", plan); err != nil {
-		return err
-	}
-	dz := filepath.Join(m.State, "planlar")
-	es, err := os.ReadDir(dz)
-	if err != nil || len(es) <= enCokSaklananPlan {
-		return nil
-	}
-	type d struct {
-		ad string
-		t  time.Time
-	}
-	var l []d
-	for _, e := range es {
-		if fi, err := e.Info(); err == nil && fi.Mode().IsRegular() {
-			l = append(l, d{e.Name(), fi.ModTime()})
-		}
-	}
-	slices.SortFunc(l, func(a, b d) int { return a.t.Compare(b.t) })
-	if len(l) > enCokSaklananPlan {
-		for _, x := range l[:len(l)-enCokSaklananPlan] {
-			_ = os.Remove(filepath.Join(dz, x.ad))
-		}
-	}
-	return nil
+	return m.ajanDosyasi("planlar", ozet+".tfplan", plan)
 }
 
 // yazAtomik dosyayı 0600 olarak yazar (aynı dizinde geçici dosya + yeniden adlandırma; var olan bir bağlantının

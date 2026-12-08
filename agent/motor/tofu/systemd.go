@@ -99,13 +99,15 @@ func (s Systemd) Calistir(ctx context.Context, tofu string, is Is) (Sonuc, error
 		"UMask=0077", "RuntimeMaxSec=1800", "ProtectProc=invisible", "ProcSubset=pid", "PrivateIPC=yes",
 		"SystemCallFilter=@system-service", "SystemCallErrorNumber=EPERM", "MemoryMax=2G", "TasksMax=512",
 		// Sunucudaki sır taşıyan yerler (varsa) birimde hiç görünmez.
-		"InaccessiblePaths=-/etc/credstore -/run/credentials -/etc/dokploy -/var/lib/docker -/etc/skylab-db-backup -/etc/openbao -/root",
+		"InaccessiblePaths=-/etc/credstore -/run/credentials -/etc/dokploy -/var/lib/docker -/etc/skylab-db-backup -/etc/openbao -/etc/skylab-infra -/root",
 	}
 	if s.Gizle != "" {
 		ozellikler = append(ozellikler, "TemporaryFileSystem="+s.Gizle+":ro")
 	}
-	ozellikler = append(ozellikler,
-		"BindReadOnlyPaths="+is.Icerik, "BindReadOnlyPaths="+s.Araclar, "BindReadOnlyPaths="+s.Sarmalayici,
+	if is.Icerik != "" {
+		ozellikler = append(ozellikler, "BindReadOnlyPaths="+is.Icerik)
+	}
+	ozellikler = append(ozellikler, "BindReadOnlyPaths="+s.Araclar, "BindReadOnlyPaths="+s.Sarmalayici,
 		"BindPaths="+is.Calisma, "BindPaths="+is.State, "WorkingDirectory="+is.Calisma)
 	arglar := []string{"--quiet", "--wait", "--pipe", "--collect", "--service-type=exec", "--unit=" + birim,
 		"--description=skylab-deployer OpenTofu"}
