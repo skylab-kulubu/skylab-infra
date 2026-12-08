@@ -248,6 +248,7 @@ Ayar planı ve ayar kayıtlarında ajan şunları yapar (`motor/tofu`, `icerik`)
    Uygulamadan sonra plan boş olmalı. Sonra şifreli state'in kopyası gece yedeğinin nesne deposuna
    (`-tofu-yedek-hedefi`) gider; state değişmese de haftada bir.
 
+<<<<<<< HEAD
 ### Dokploy sağlayıcısının salt okur ölçümü (`skylab-deployer dokploy-olc`)
 
 Topluluk sağlayıcısının bizim kurulumumuzu karşılayıp karşılamadığını canlıda ölçer; hiçbir şey yazmaz, state
@@ -260,6 +261,8 @@ metinlerinde OpenBao referansı olmayan PASSWORD/SECRET/TOKEN satırı sayısı 
 basılmaz. Vekil yalnız sağlayıcının okuma uçlarına GET geçirir, plan dosyası koşuya özgü rastgele parolayla şifrelenir,
 çalışma dizini koşu bitince silinir. JSON raporu `-olcum-raporu` (0600).
 
+=======
+>>>>>>> origin/main
 Plan özetinin iş akışına dönüşü (canlı kip): ajan plan kaydına `success` durumu yazar, açıklaması
 `plan <64 onaltılık özet>`; değişen kaynakların satırları check run'a gider. `ayar-uygula.yml` bu açıklamayı yalnız
 ajanın App'inin yazdığı durumdan okur ve onaydan sonra ayar kaydının `plan_sha256` alanına koyar. Gölge kipte özet
