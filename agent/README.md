@@ -1,6 +1,6 @@
 # Yayın ajanı (`skylab-deployer`)
 
-Production sunucusunda çalışacak küçük bir servis. Yusuf GitHub'da bir yayını onaylayınca bu onaylı işi GitHub'dan
+Production sunucusunda çalışacak küçük bir servis. Onaylayıcı GitHub'da bir yayını onaylayınca bu onaylı işi GitHub'dan
 kendisi çeker ve sunucuda uygular; sunucuya dışarıdan gelen bir bağlantı açılmaz, kimse SSH ile komut koşmaz. Kararın
 gerekçesi ve sektörle karşılaştırması: [ADR 0105](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0105-production-changes-go-through-an-approved-github-pipeline-and-a-pull-agent-applies-them-on-the-server.md).
 
@@ -50,7 +50,7 @@ Kayıt nasıl açılır:
 - Onaylı türlerde kaydı, ortam onayını bekleyen iş açar ve onaydan sonraki **ilk** adımda açar. Bir denetim düşerse kayıt
   hiç açılmaz.
 - Plan dosyası bu iş onay beklemeye başlamadan önce, aynı denemede yüklenir: yapıtın adı `plan-<deneme>`, içinde yalnız
-  `plan.json`, zip'li (`archive: false` kullanılmaz). Yusuf onayı bu dosyayı görerek verir; ajan yalnız onu uygular.
+  `plan.json`, zip'li (`archive: false` kullanılmaz). Onaylayıcı onayı bu dosyayı görerek verir; ajan yalnız onu uygular.
 - Yalnız tam yeniden koşu desteklenir. "Yalnız başarısız işleri yeniden koştur" eski denemenin planını taşır; ajan reddeder.
 - Ayar ve plan kayıtları iş akışının main'deki en yeni koşusundan ve onun son denemesinden olmalı. Eski bir ayar
   koşusunu onaylamak, ondan sonra main'e girmiş ayarların üstüne eski durumu yazardı.
@@ -166,7 +166,7 @@ IPv6 adresi, IP taşıyan makine adı, adres (`://`), e-posta (`@`), ayar değer
 karakterden uzun tek parça yok (commit ve özet yalnız 12 karakterlik kısaltmayla yazılır: tam bir onaltılık dize
 rastgele üretilmiş bir sırla aynı görünür). Uymayan ileti
 `[ayrıntı sunucu günlüğünde]` olur. Ayrıntı sunucuda `/var/log/skylab-deployer/` altındaki 0600 tam günlükte kalır.
-Hata postası yalnız Yusuf'a, bugünkü uyarı yolundan (`openbao-rotate --send-alert`) gider; gölge kipte posta yoktur.
+Hata postası yalnız platform sorumlusuna, bugünkü uyarı yolundan (`openbao-rotate --send-alert`) gider; gölge kipte posta yoktur.
 
 ## Gölge kipte ne yapar
 
@@ -190,7 +190,7 @@ Toplu yayın kaydı için adımlar:
    edilmiş özet; Dokploy imaj alanı o özet; son Dokploy dağıtımı bitmiş; Swarm güncellemesi tamam; bütün görevler o
    özette ve sağlıklı; dış sağlık adresi üç kez art arda beklenen kodu veriyor; ürünün production dalının başı bu toplu
    yayının izini (`(toplu <koşu>)`) taşıyor. Düşerse geri dönüş kararı yazılır: göçsüz üründe ajan önceki özete
-   kendisi dönerdi, göçlü üründe durup Yusuf'a yazardı.
+   kendisi dönerdi, göçlü üründe durup platform sorumlusuna yazardı.
 6. **Sonra**: planın istediği sonra denetimleri zamanlanır.
 
 Sihirbazın kapılarıyla farklar (pilot karşılaştırmasında açıklanır): gölgede ürünün production dalındaki iz yalnız
@@ -235,7 +235,7 @@ yazar. GitHub'ın verdiği token'ın izinleri ya da depoları istenenden farklı
 ## Bilinen sınırlar
 
 - Ayar, plan ve görev kayıtlarını iş akışının kendi token'ı açar. Depoya yazma izni olan biri kendi dalındaki bir iş
-  akışından da aynı kimlikle kayıt açabilir. Bu kayıt yalnız Yusuf'un onayladığı ve henüz işlenmemiş bir planı
+  akışından da aynı kimlikle kayıt açabilir. Bu kayıt yalnız onaylayıcının onayladığı ve henüz işlenmemiş bir planı
   gösterebilir: planın içeriği değiştirilemez. Ayar uygulamasında ajan onaydan sonra planı yeniden hesaplar ve
   onaylananla aynı değilse durur. Kalan etki erken tetikleme ya da asıl kaydı "işlendi" diye düşürmektir.
 - Onay anı GitHub API'sinde yok. "Plan onaydan önce hazırdı" kanıtı, onay bekleyen işin oluşturulma anıdır (GitHub bir işi

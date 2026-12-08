@@ -1,6 +1,6 @@
 // Package plan, onaylı bir işin plan dosyasıdır (plan.json, sürüm 1). Toplu yayında plan, ürünlerin hangi test
 // edilmiş imajla çıkacağını yazar; yayın iş akışı onu onaydan önce "plan-<deneme>" yapıtı olarak yükler, sha256'sını
-// onay ekranının başına ve dağıtım kaydına koyar. Yusuf'un onayı bu dosyaya verilmiştir; ajan yalnız onu uygular.
+// onay ekranının başına ve dağıtım kaydına koyar. Onaylayıcının onayı bu dosyaya verilmiştir; ajan yalnız onu uygular.
 // Ajan dosyayı katı ayrıştırır: bilinmeyen, yinelenen ya da büyük harfli alan, eksik alan, biçimsiz değer ya da
 // ajanın kataloğunda olmayan ürün reddedilir.
 package plan

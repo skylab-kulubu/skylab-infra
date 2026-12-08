@@ -1,5 +1,5 @@
 // Package kayit, sunucudaki yayın ajanının ilk adımıdır: GitHub'daki bir dağıtım kaydının (Deployment) gerçekten
-// ajanın işi olduğunu ve Yusuf'un onayından geçtiğini doğrular. Ajan sunucuya gelen bir bağlantı kabul etmez; işi
+// ajanın işi olduğunu ve onaylayıcının onayından geçtiğini doğrular. Ajan sunucuya gelen bir bağlantı kabul etmez; işi
 // GitHub'dan kendisi çeker. Bu yüzden bir kaydı uygulamadan önce kimin açtığını, hangi iş akışından ve commit'ten
 // geldiğini, onayın kimden geldiğini ve onaylanan planın elindeki planla aynı olduğunu kendisi denetler (AJ-1;
 // [ADR 0105](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0105-production-changes-go-through-an-approved-github-pipeline-and-a-pull-agent-applies-them-on-the-server.md)).

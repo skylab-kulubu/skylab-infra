@@ -55,7 +55,7 @@ type Uyari interface {
 }
 
 // RotatorUyarisi postayı bugünkü uyarı yolundan gönderir: "openbao-rotate --send-alert KONU", gövde standart girdiden.
-// Alıcı rotator.conf'taki uyarı alıcısıdır (yalnız Yusuf). Konu ve gövde yalnız izinli satırlardır.
+// Alıcı rotator.conf'taki uyarı alıcısıdır (yalnız platform sorumlusu). Konu ve gövde yalnız izinli satırlardır.
 type RotatorUyarisi struct {
 	Yol   string
 	Komut func(ctx context.Context, yol string, arg []string, girdi []byte) error

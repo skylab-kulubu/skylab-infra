@@ -1,4 +1,4 @@
-// Komut skylab-deployer, production sunucusundaki yayın ajanıdır. Yusuf GitHub'da bir yayını onaylayınca onaylı işi
+// Komut skylab-deployer, production sunucusundaki yayın ajanıdır. Onaylayıcı GitHub'da bir yayını onaylayınca onaylı işi
 // GitHub'dan kendisi çeker; sunucuya gelen bir bağlantı açılmaz. Bu sürüm yalnız gölge kipte çalışır: doğrular,
 // denetler ve raporlar, hiçbir şeye yazmaz. Kurulum (systemd birimi, OpenBao AppRole kimliği, Dokploy anahtarı) bilet
 // 07'nin sihirbazıyla yapılır; ayrıntı agent/README.md.

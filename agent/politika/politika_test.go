@@ -75,7 +75,7 @@ func TestListeler(t *testing.T) {
 		t.Fatal("güvenilir plan yazarları")
 	}
 	if _, ok := UrunBul("forms-backend"); ok {
-		t.Fatal("Forms katalogda: Forms'un sahibi Fatih, otomatik hatta alınmaz")
+		t.Fatal("Forms katalogda: Forms otomatik hatta alınmaz")
 	}
 	if u, ok := UrunBul("skymail-frontend"); !ok || u.Goc || u.Ortam != OrtamProduction {
 		t.Fatalf("pilot ürün %+v", u)

@@ -2,7 +2,7 @@
 // durumu, check run özeti) yalnız izinli biçimdeki kısa satırlar gider: adım, ürün, sonuç ve sabit bir ileti; sayılar
 // ve kısaltılmış özetler. Değer, IP adresi, e-posta, adres ya da kişi adı gitmez. Bir satır bu kurala uymazsa iletisi
 // "[ayrıntı sunucu günlüğünde]" olur. Tam ayrıntı sunucuda yalnız root'un okuyabildiği (0600) tam günlüğe yazılır.
-// Hata postası yalnız Yusuf'a, bugünkü uyarı yolundan (openbao-rotate --send-alert) gider.
+// Hata postası yalnız platform sorumlusuna, bugünkü uyarı yolundan (openbao-rotate --send-alert) gider.
 package rapor
 
 import (

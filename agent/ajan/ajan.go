@@ -194,7 +194,7 @@ func (a *Ajan) Sur(ctx context.Context, k *gunluk.Kayit) {
 	default:
 		_ = k.DurumYaz(gunluk.DurumKaldi, "")
 		a.tam("[%d] durdu: %v", k.ID, err)
-		a.yaz(k.ID, rapor.Yeni("sonuc", "", rapor.Kaldi, "durdu; canlı kipte Yusuf'a posta giderdi"))
+		a.yaz(k.ID, rapor.Yeni("sonuc", "", rapor.Kaldi, "durdu; canlı kipte platform sorumlusuna posta giderdi"))
 	}
 }
 

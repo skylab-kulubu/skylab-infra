@@ -168,7 +168,7 @@ func (i *Istemci) DenemeIsleri(ctx context.Context, id int64, n int) ([]Is, erro
 }
 
 // Onaylar koşunun onay geçmişini okur. Bu uç yalnız okur. Bekleyen bir dağıtımı API ile onaylayan uç
-// (pending_deployments) bu istemcide yoktur ve hiçbir zaman çağrılmaz: onay yalnız Yusuf'un GitHub arayüzündeki
+// (pending_deployments) bu istemcide yoktur ve hiçbir zaman çağrılmaz: onay yalnız onaylayıcının GitHub arayüzündeki
 // tıklamasıdır.
 func (i *Istemci) Onaylar(ctx context.Context, id int64) ([]Onay, error) {
 	var o []Onay

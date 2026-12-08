@@ -1,6 +1,6 @@
 // Package motor, platform ayarlarını uygulayan motorların ortak arayüzüdür (Dokploy ve Cloudflare için OpenTofu,
 // sunucu dosyaları için Ansible, RabbitMQ tanımları, Keycloak uzlaştırıcıları, OpenBao politika planı). Her motor
-// agent/motor/<ad> paketinde yazılır ve aynı sözleşmeye uyar: önce plan (ne değişecek; hiçbir şey yazmaz), Yusuf'un
+// agent/motor/<ad> paketinde yazılır ve aynı sözleşmeye uyar: önce plan (ne değişecek; hiçbir şey yazmaz), onaylayıcının
 // onayından sonra aynı planın uygulanması, sonra plan boş olmalı; her gece drift (canlı, istenen durumdan sapmış mı).
 // Sonraki biletler kendi motor paketinde çalışır; bu çekirdek dosyaya dokunan değişiklik aynı anda tek bilette olur.
 package motor
