@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -178,5 +179,24 @@ func TestEskiIcerikTemizlenir(t *testing.T) {
 	es, _ := os.ReadDir(k.Kok)
 	if len(es) > saklanan {
 		t.Fatalf("%d içerik kaldı, en çok %d", len(es), saklanan)
+	}
+}
+
+// Ajanın birimi UMask=0077 ile koşar; açılan içerik yine de yalıtımlı kullanıcının okuyabileceği kipte olmalı.
+func TestAcKipleriUmasktanBagimsiz(t *testing.T) {
+	eski := syscall.Umask(0o077)
+	defer syscall.Umask(eski)
+	d := t.TempDir()
+	if err := Ac(arsiv(t, sha, iyiGirdiler()), sha, d, []string{"tofu"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, y := range []struct {
+		yol string
+		kip os.FileMode
+	}{{"tofu", 0o755}, {"tofu/dokploy", 0o755}, {"tofu/dokploy/ana.tf", 0o644}} {
+		fi, err := os.Stat(filepath.Join(d, y.yol))
+		if err != nil || fi.Mode().Perm() != y.kip {
+			t.Fatalf("%s kipi %v, beklenen %v (%v)", y.yol, fi.Mode().Perm(), y.kip, err)
+		}
 	}
 }

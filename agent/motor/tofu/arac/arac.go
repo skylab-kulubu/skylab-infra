@@ -80,7 +80,7 @@ func (k *Kurucu) Kur(ctx context.Context) (Araclar, error) {
 	}
 	// Araç dizini herkesin okuyabileceği kiplerle kurulur (içindekiler public sürüm dosyaları): OpenTofu yalıtımlı
 	// birimde root olmayan bir kullanıcıyla koşar ve bu dizini yalnız okur. Sunucuda üst dizin yalnız root'a açıktır.
-	if err := os.MkdirAll(k.Dizin, 0o755); err != nil {
+	if err := dizinAc(k.Dizin); err != nil {
 		return Araclar{}, err
 	}
 	a := Araclar{Ayna: filepath.Join(k.Dizin, "ayna"), CLIAyari: filepath.Join(k.Dizin, "tofu.tfrc")}
@@ -147,7 +147,7 @@ func (k *Kurucu) tofuKur(ctx context.Context, p sabitler.Platform, ozet string) 
 	if err != nil {
 		return "", fmt.Errorf("OpenTofu: %w", err)
 	}
-	if err := os.MkdirAll(dz, 0o755); err != nil {
+	if err := dizinAc(dz); err != nil {
 		return "", err
 	}
 	if err := yazAtomik(ikili, icerik, 0o755); err != nil {
@@ -169,10 +169,21 @@ func (k *Kurucu) dosyaKur(ctx context.Context, adres, ozet, hedef string) error 
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(hedef), 0o755); err != nil {
-		return err
+	for d := filepath.Dir(hedef); d != k.Dizin && strings.HasPrefix(d, k.Dizin); d = filepath.Dir(d) {
+		if err := dizinAc(d); err != nil {
+			return err
+		}
 	}
 	return yazAtomik(hedef, b, 0o644)
+}
+
+// dizinAc dizini açar ve kipini açıkça 0755 yapar (ajanın birimi UMask=0077 ile koşar; OpenTofu'nun yalıtımlı
+// kullanıcısı araçları okur).
+func dizinAc(d string) error {
+	if err := os.MkdirAll(d, 0o755); err != nil {
+		return err
+	}
+	return os.Chmod(d, 0o755)
 }
 
 // ErrOzet indirilen dosyanın özeti sabit özetle tutmadığında döner.

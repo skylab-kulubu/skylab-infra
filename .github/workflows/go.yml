@@ -74,7 +74,8 @@ jobs:
           sudo install -m 0755 "$RUNNER_TEMP/skylab-deployer" /srv/tofu-deneme/skylab-deployer
           go test -c -tags tumlesik -o "$RUNNER_TEMP/tofu.test" ./agent/motor/tofu/
           cd agent/motor/tofu
-          sudo env TMPDIR=/srv/tofu-deneme/tmp TOFU_ARAC_DIZINI=/srv/tofu-deneme/araclar \
+          # Ajanın birimi gibi UMask=0077: içerik ve araç kipleri umask'tan bağımsız olmalı.
+          sudo bash -c 'umask 077; exec "$@"' _ env TMPDIR=/srv/tofu-deneme/tmp TOFU_ARAC_DIZINI=/srv/tofu-deneme/araclar \
             TOFU_YALITIM_SARMALAYICI=/srv/tofu-deneme/skylab-deployer TOFU_YALITIM_GIZLE=/srv/tofu-deneme \
             BAO_DENEME_ADRESI="$BAO_DENEME_ADRESI" BAO_DENEME_KOKU="$BAO_DENEME_KOKU" \
             "$RUNNER_TEMP/tofu.test" -test.run Tumlesik -test.v -test.count=1

@@ -125,6 +125,19 @@ func (k *Kaynak) temizle(tut string) {
 	}
 }
 
+// dizinAc hedefin altındaki dizini (ve eksik ara dizinleri) 0755 açar; kip umask'tan bağımsız açıkça verilir.
+func dizinAc(hedef, yol string) error {
+	if err := os.MkdirAll(yol, 0o755); err != nil {
+		return err
+	}
+	for d := yol; d != hedef && strings.HasPrefix(d, hedef+string(filepath.Separator)); d = filepath.Dir(d) {
+		if err := os.Chmod(d, 0o755); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // ErrArsiv arşiv kurallara uymadığında döner.
 var ErrArsiv = errors.New("depo arşivi kurallara uymuyor")
 
@@ -195,7 +208,7 @@ func Ac(arsiv []byte, sha, hedef string, dizinler []string) error {
 		yol := filepath.Join(hedef, filepath.FromSlash(kalan))
 		switch h.Typeflag {
 		case tar.TypeDir:
-			if err := os.MkdirAll(yol, 0o755); err != nil {
+			if err := dizinAc(hedef, yol); err != nil {
 				return err
 			}
 		case tar.TypeReg:
@@ -207,11 +220,16 @@ func Ac(arsiv []byte, sha, hedef string, dizinler []string) error {
 			if toplam > enBuyukToplam {
 				return arsivHatasi("toplam boyut sınırı aşıyor")
 			}
-			if err := os.MkdirAll(filepath.Dir(yol), 0o755); err != nil {
+			if err := dizinAc(hedef, filepath.Dir(yol)); err != nil {
 				return err
 			}
 			f, err := os.OpenFile(yol, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 			if err != nil {
+				return err
+			}
+			// Kip açıkça verilir: ajanın birimi UMask=0077 ile koşar, OpenTofu'nun yalıtımlı kullanıcısı içeriği okur.
+			if err := f.Chmod(0o644); err != nil {
+				f.Close()
 				return err
 			}
 			n, err := io.Copy(f, io.LimitReader(tr, enBuyukDosya+1))
