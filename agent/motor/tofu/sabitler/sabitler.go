@@ -1,0 +1,164 @@
+// Package sabitler, OpenTofu motorunun ajan sürümüne gömülü kurallarıdır: hangi OpenTofu sürümü ve hangi sağlayıcılar
+// (sürüm ve dosya özetiyle), depoda hangi kök modüller var, her kökün state'i hangi OpenBao transit anahtarıyla
+// şifrelenir ve ajan o köke hangi kimlikleri verir. Bunlar depodaki bir dosyadan okunmaz: depoda bir dosyayı değiştiren
+// biri yeni bir sağlayıcı, yeni bir anahtar ya da başka bir state yolu getiremez; değişiklik incelenmiş yeni bir ajan
+// sürümüyle gelir. Aynı değerler CI'da da kullanılır (agent/cmd/tofu-arac), böylece CI ile sunucu aynı ikilileri koşar.
+package sabitler
+
+import "fmt"
+
+// Platform bir işletim sistemi ve işlemci çiftidir (ör. linux_amd64).
+type Platform string
+
+// Desteklenen platformlar: sunucu linux_amd64; linux_arm64 ve darwin_arm64 yalnız geliştirme ve CI içindir.
+const (
+	LinuxAMD64  Platform = "linux_amd64"
+	LinuxARM64  Platform = "linux_arm64"
+	DarwinARM64 Platform = "darwin_arm64"
+)
+
+// OpenTofu sürümü ve resmî sürüm dosyalarının (zip) sha256 özetleri. Özetler sürümün imzalı SHA256SUMS dosyasından
+// alınmıştır (https://github.com/opentofu/opentofu/releases); CI her koşuda imzayı ve özetleri yeniden doğrular.
+const TofuSurumu = "1.13.11"
+
+// TofuImzasi OpenTofu sürüm dosyalarını imzalayan anahtarın parmak izidir; anahtar ve imzalı liste CI'da her koşuda
+// resmî adreslerden alınıp doğrulanır.
+const (
+	TofuImzaParmakIzi = "E3E6E43D84CB852EADB0051D0C0AF313E5FD9F80"
+	TofuAnahtarAdresi = "https://get.opentofu.org/opentofu.asc"
+)
+
+// TofuOzetListesi OpenTofu'nun imzalı SHA256SUMS dosyası ve imzası.
+func TofuOzetListesi() (liste, imza string) {
+	b := fmt.Sprintf("https://github.com/opentofu/opentofu/releases/download/v%s/tofu_%s_SHA256SUMS", TofuSurumu, TofuSurumu)
+	return b, b + ".gpgsig"
+}
+
+// TofuOzetleri platform → zip dosyasının sha256'sı.
+var TofuOzetleri = map[Platform]string{
+	LinuxAMD64:  "3bbd03884e96daa05e11c94ae3d785ba4506d945993c636868eb9b847e3298ba",
+	LinuxARM64:  "9ac9aba534832edfa9d667a818841374ec04c3355dd22d746fc3ca66a50f4c6a",
+	DarwinARM64: "4566b9368d342ea4761705f2b617a05af78fac37970aa9e7b572bd5027c50449",
+}
+
+// TofuAdresi OpenTofu zip dosyasının indirme adresidir.
+func TofuAdresi(p Platform) string {
+	return fmt.Sprintf("https://github.com/opentofu/opentofu/releases/download/v%s/tofu_%s_%s.zip", TofuSurumu, TofuSurumu, p)
+}
+
+// Saglayici depodaki yapılandırmanın kullanabileceği bir OpenTofu sağlayıcısıdır. Sağlayıcı ağdan değil, ajanın
+// yerel aynasından kurulur; ayna yalnız buradaki özetleri tutan dosyalardan kurulur.
+type Saglayici struct {
+	// Kaynak yapılandırmadaki kaynak adresidir (required_providers source), ör. "ahmedali6/dokploy".
+	Kaynak string
+	// TamAdres OpenTofu'nun kilit dosyasında ve aynada kullandığı tam adrestir.
+	TamAdres string
+	// Tur sağlayıcının türüdür (kaynak türlerinin öneki: "dokploy_application" → "dokploy").
+	Tur   string
+	Surum string
+	// Ozetler platform → sürüm zip dosyasının sha256'sı (sağlayıcının imzalı SHA256SUMS dosyasından).
+	Ozetler map[Platform]string
+	// AdresBicimi zip dosyasının indirme adresidir; %[1]s sürüm, %[2]s platform.
+	AdresBicimi string
+	// OzetListesiBicimi imzalı SHA256SUMS dosyasının adresidir (%[1]s sürüm); imzası aynı ad + ".sig".
+	OzetListesiBicimi string
+	// ImzaParmakIzi sürüm dosyalarını imzalayan anahtarın parmak izi; AnahtarAdresi anahtarın yayımlandığı yer
+	// (CI alır, parmak izini denetler).
+	ImzaParmakIzi string
+	AnahtarAdresi string
+}
+
+// OzetListesi sağlayıcının imzalı SHA256SUMS dosyası ve imzası.
+func (s Saglayici) OzetListesi() (liste, imza string) {
+	l := fmt.Sprintf(s.OzetListesiBicimi, s.Surum)
+	return l, l + ".sig"
+}
+
+// ZipAdi sağlayıcının platform için sürüm dosyasının adıdır (aynadaki ad da budur).
+func (s Saglayici) ZipAdi(p Platform) string {
+	return fmt.Sprintf("terraform-provider-%s_%s_%s.zip", s.Tur, s.Surum, p)
+}
+
+// Adres sağlayıcının platform için indirme adresidir.
+func (s Saglayici) Adres(p Platform) string { return fmt.Sprintf(s.AdresBicimi, s.Surum, p) }
+
+// Dokploy topluluk sağlayıcısı. OpenTofu kayıt defterinde yok; sürüm dosyaları geliştiricinin GitHub sürümlerinden
+// alınır, imza anahtarı ve özetler burada ve CI'da sabittir. Bizim alanlarımızı karşılayıp karşılamadığı ayrıca
+// ölçülüyor; bugün hiçbir Dokploy kaynağı yönetilmiyor.
+var Dokploy = Saglayici{
+	Kaynak:   "ahmedali6/dokploy",
+	TamAdres: "registry.opentofu.org/ahmedali6/dokploy",
+	Tur:      "dokploy",
+	Surum:    "0.8.0",
+	Ozetler: map[Platform]string{
+		LinuxAMD64:  "a203075eafd2385bf737f4787c28ace6eedf8197b045b2fa9548117515a3ce7e",
+		LinuxARM64:  "8102560604d7e5ac079df04bd834df692260af659964a6a1fad260cee1e70c4e",
+		DarwinARM64: "2c221ad81b20b131d0f7231b500665db5d37b5d83cdd1ea0228fef2b2a3b0114",
+	},
+	AdresBicimi:       "https://github.com/ahmedali6/terraform-provider-dokploy/releases/download/v%[1]s/terraform-provider-dokploy_%[1]s_%[2]s.zip",
+	OzetListesiBicimi: "https://github.com/ahmedali6/terraform-provider-dokploy/releases/download/v%[1]s/terraform-provider-dokploy_%[1]s_SHA256SUMS",
+	// Anahtar kayıt defterinin sağlayıcı imza anahtarları uç noktasında yayımlı (JSON, gpg_public_keys).
+	ImzaParmakIzi: "3395146F57626DCB912E74C311BF68CC942C3A8C",
+	AnahtarAdresi: "https://registry.terraform.io/v1/providers/ahmedali6/dokploy/0.8.0/download/linux/amd64",
+}
+
+// Saglayicilar izinli bütün sağlayıcılardır.
+var Saglayicilar = []Saglayici{Dokploy}
+
+// SaglayiciBul kaynak adresinden (kısa ya da tam) sağlayıcıyı bulur.
+func SaglayiciBul(kaynak string) (Saglayici, bool) {
+	for _, s := range Saglayicilar {
+		if kaynak == s.Kaynak || kaynak == s.TamAdres {
+			return s, true
+		}
+	}
+	return Saglayici{}, false
+}
+
+// Kimlik ajanın bir köke verdiği kimlik türüdür. Değer ajanın belleğinden gelir; depoya yazılmaz.
+type Kimlik string
+
+// Kimlikler.
+const (
+	// KimlikDokploy: Dokploy API'sinin adresi ve anahtarı. Ajan bunları köke doğrudan vermez: OpenTofu'ya yalnız
+	// ajanın yerel vekilinin adresini ve o koşuya özgü bir anahtarı verir; gerçek anahtarı vekil ekler.
+	KimlikDokploy Kimlik = "dokploy"
+)
+
+// Kok bir OpenTofu kök modülüdür: kendi state'i, kendi şifreleme anahtarı.
+type Kok struct {
+	// Ad küçük harfli kısa addır; motorun adı "tofu-<ad>" olur.
+	Ad string
+	// Dizin deponun köküne göre yoldur.
+	Dizin string
+	// Saglayicilar kökün kullanabileceği sağlayıcıların kaynak adresleridir (izinli listenin alt kümesi).
+	Saglayicilar []string
+	// TransitAnahtari state ve plan şifrelemesinin OpenBao transit anahtarıdır. Her state'in kendi anahtarı vardır:
+	// bir anahtarın ya da kimliğin açığa çıkması öbür state'leri açmaz (OpenTofu rehberinin önerisi).
+	TransitAnahtari string
+	// Kimlikler ajanın bu köke verdiği kimliklerdir.
+	Kimlikler []Kimlik
+	// PRPlani: aynı depodaki ekip PR'larının planı sunucuda hesaplanabilir mi. Ancak salt okur bir kimlik varsa
+	// açılır. Dokploy'un ücretsiz sürümünde bir API anahtarı salt okur yapılamıyor, bu yüzden Dokploy için kapalı.
+	PRPlani bool
+}
+
+// Motor kökün motor adıdır.
+func (k Kok) Motor() string { return "tofu-" + k.Ad }
+
+// TransitYolu OpenBao'da OpenTofu state anahtarlarının bulunduğu transit motorunun yoludur. Production'ın transit
+// motoru; anahtarlar "tofu-" önekli.
+const TransitYolu = "transit/prod"
+
+// Kokler depodaki kök modüllerdir.
+var Kokler = []Kok{
+	{Ad: "dokploy", Dizin: "tofu/dokploy", Saglayicilar: []string{"ahmedali6/dokploy"}, TransitAnahtari: "tofu-dokploy",
+		Kimlikler: []Kimlik{KimlikDokploy}},
+}
+
+// ModulDizini köklerin kullanabileceği paylaşılan modüllerin dizinidir. tofu/ altında kök ve modül dizini dışında
+// .tf dosyası olamaz.
+const ModulDizini = "tofu/moduller"
+
+// AyarDizini OpenTofu yapılandırmasının depodaki dizinidir.
+const AyarDizini = "tofu"

@@ -1,0 +1,311 @@
+package denetim
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const iyiKok = `terraform {
+  required_version = "~> 1.13.0"
+  required_providers {
+    dokploy = {
+      source  = "ahmedali6/dokploy"
+      version = "= 0.8.0"
+    }
+  }
+  backend "local" {}
+  encryption {
+    state {
+      enforced = true
+    }
+    plan {
+      enforced = true
+    }
+  }
+}
+
+variable "dokploy_adresi" {
+  type      = string
+  sensitive = true
+  ephemeral = true
+}
+
+variable "dokploy_anahtari" {
+  type      = string
+  sensitive = true
+  ephemeral = true
+}
+
+provider "dokploy" {
+  host    = var.dokploy_adresi
+  api_key = var.dokploy_anahtari
+}
+`
+
+const iyiKilit = `provider "registry.opentofu.org/ahmedali6/dokploy" {
+  version     = "0.8.0"
+  constraints = "0.8.0"
+  hashes = [
+    "zh:a203075eafd2385bf737f4787c28ace6eedf8197b045b2fa9548117515a3ce7e",
+  ]
+}
+`
+
+// depo verilen dosyalarla geçici bir depo kurar (yollar deponun köküne göre).
+func depo(t *testing.T, dosyalar map[string]string) string {
+	t.Helper()
+	d := t.TempDir()
+	for ad, icerik := range dosyalar {
+		p := filepath.Join(d, filepath.FromSlash(ad))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(icerik), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return d
+}
+
+func iyiDepo(ek map[string]string) map[string]string {
+	m := map[string]string{
+		"tofu/dokploy/ana.tf":              iyiKok,
+		"tofu/dokploy/.terraform.lock.hcl": iyiKilit,
+		"tofu/README.md":                   "# tofu\n",
+	}
+	for k, v := range ek {
+		m[k] = v
+	}
+	return m
+}
+
+func denetle(t *testing.T, dosyalar map[string]string) []Bulgu {
+	t.Helper()
+	b, err := Denetle(depo(t, dosyalar))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func TestIyiKokTemiz(t *testing.T) {
+	if b := denetle(t, iyiDepo(nil)); len(b) != 0 {
+		t.Fatalf("temiz kökte bulgu: %v", b)
+	}
+}
+
+func TestIyiKaynaklarTemiz(t *testing.T) {
+	b := denetle(t, iyiDepo(map[string]string{
+		"tofu/dokploy/kaynaklar.tf": `
+resource "terraform_data" "deneme" {
+  input = file("${path.module}/README.md")
+}
+
+data "dokploy_application" "a" {
+  application_id = "x"
+}
+
+import {
+  to = terraform_data.deneme
+  id = "x"
+}
+
+module "ortak" {
+  source = "../moduller/ortak"
+}
+
+check "saglik" {
+  data "dokploy_application" "b" {
+    application_id = "y"
+  }
+  assert {
+    condition     = true
+    error_message = "x"
+  }
+}
+`,
+		"tofu/dokploy/README.md":        "x",
+		"tofu/moduller/ortak/ana.tf":    "locals {\n  x = filesha256(\"veri.md\")\n}\n",
+		"tofu/moduller/ortak/veri.md":   "x",
+		"tofu/moduller/ortak/notlar.md": "x",
+	}))
+	if len(b) != 0 {
+		t.Fatalf("izinli yapılarda bulgu: %v", b)
+	}
+}
+
+func TestYasakYapilar(t *testing.T) {
+	durumlar := []struct {
+		ad, dosya, icerik, kural string
+	}{
+		{"provisioner", "tofu/dokploy/x.tf", `resource "terraform_data" "a" {
+  provisioner "local-exec" {
+    command = "id"
+  }
+}`, KuralProvisioner},
+		{"dinamik provisioner", "tofu/dokploy/x.tf", `resource "terraform_data" "a" {
+  dynamic "provisioner" {
+    for_each = []
+    content {}
+  }
+}`, KuralProvisioner},
+		{"connection", "tofu/dokploy/x.tf", `resource "terraform_data" "a" {
+  connection {
+    host = "x"
+  }
+}`, KuralProvisioner},
+		{"external veri", "tofu/dokploy/x.tf", `data "external" "a" {
+  program = ["sh"]
+}`, KuralKaynak},
+		{"http veri", "tofu/dokploy/x.tf", `data "http" "a" {
+  url = "https://example.org"
+}`, KuralKaynak},
+		{"local_file", "tofu/dokploy/x.tf", `resource "local_file" "a" {
+  filename = "x"
+}`, KuralKaynak},
+		{"null_resource", "tofu/dokploy/x.tf", `resource "null_resource" "a" {}`, KuralKaynak},
+		{"remote state", "tofu/dokploy/x.tf", `data "terraform_remote_state" "a" {
+  backend = "local"
+}`, KuralKaynak},
+		{"mutlak file", "tofu/dokploy/x.tf", `locals {
+  a = file("/etc/passwd")
+}`, KuralIslev},
+		{"üst dizin file", "tofu/dokploy/x.tf", `locals {
+  a = file("${path.module}/../../x")
+}`, KuralIslev},
+		{"değişkenli file", "tofu/dokploy/x.tf", `locals {
+  a = file(var.yol)
+}`, KuralIslev},
+		{"core file", "tofu/dokploy/x.tf", `locals {
+  a = core::file("/etc/passwd")
+}`, KuralIslev},
+		{"ev dizini file", "tofu/dokploy/x.tf", `locals {
+  a = fileset("~/x", "*")
+}`, KuralIslev},
+		{"templatefile", "tofu/dokploy/x.tf", `locals {
+  a = templatefile("${path.module}/README.md", {})
+}`, KuralIslev},
+		{"templatestring", "tofu/dokploy/x.tf", `locals {
+  a = templatestring("x", {})
+}`, KuralIslev},
+		{"pathexpand", "tofu/dokploy/x.tf", `locals {
+  a = pathexpand("~")
+}`, KuralIslev},
+		{"sağlayıcı işlevi", "tofu/dokploy/x.tf", `locals {
+  a = provider::dokploy::x()
+}`, KuralIslev},
+		{"uzak modül", "tofu/dokploy/x.tf", `module "a" {
+  source = "git::https://example.org/x.git"
+}`, KuralModul},
+		{"kayıt defteri modülü", "tofu/dokploy/x.tf", `module "a" {
+  source  = "x/y/z"
+  version = "1.0.0"
+}`, KuralModul},
+		{"dışarı çıkan modül", "tofu/dokploy/x.tf", `module "a" {
+  source = "../../agent"
+}`, KuralModul},
+		{"ephemeral blok", "tofu/dokploy/x.tf", `ephemeral "dokploy_x" "a" {}`, KuralBlok},
+		{"üst düzey öznitelik", "tofu/dokploy/x.tf", `a = 1`, KuralBlok},
+		{"izinsiz sağlayıcı bloğu", "tofu/dokploy/x.tf", `provider "aws" {
+  region = var.dokploy_adresi
+}`, KuralSaglayici},
+		{"sabit sağlayıcı ayarı", "tofu/dokploy/x.tf", `provider "dokploy" {
+  alias   = "ikinci"
+  host    = "http://adres/api"
+  api_key = var.dokploy_anahtari
+}`, KuralKimlik},
+		{"tofu dosyası", "tofu/dokploy/ana.tofu", `locals {}`, KuralDosya},
+		{"json dosyası", "tofu/dokploy/x.tf.json", `{}`, KuralDosya},
+		{"override", "tofu/dokploy/override.tf", `locals {}`, KuralDosya},
+		{"tfvars", "tofu/dokploy/x.tfvars", `a = 1`, KuralDosya},
+		{"state", "tofu/dokploy/terraform.tfstate", `{}`, KuralDosya},
+		{"bilinmeyen kök", "tofu/baska/x.tf", `locals {}`, KuralKok},
+		{"alt dizin", "tofu/dokploy/alt/x.tf", `locals {}`, KuralKok},
+		{"sözdizimi", "tofu/dokploy/x.tf", `locals {`, KuralSozdizimi},
+	}
+	for _, d := range durumlar {
+		t.Run(d.ad, func(t *testing.T) {
+			b := denetle(t, iyiDepo(map[string]string{d.dosya: d.icerik}))
+			if !kuralVar(b, d.kural) {
+				t.Fatalf("%s kuralı bulgu vermedi: %v", d.kural, b)
+			}
+		})
+	}
+}
+
+func TestTerraformBlogu(t *testing.T) {
+	degistir := func(eski, yeni string) map[string]string {
+		return iyiDepo(map[string]string{"tofu/dokploy/ana.tf": strings.Replace(iyiKok, eski, yeni, 1)})
+	}
+	durumlar := []struct {
+		ad    string
+		depo  map[string]string
+		kural string
+	}{
+		{"backend s3", degistir(`backend "local" {}`, `backend "s3" {}`), KuralTerraform},
+		{"backend yolu", degistir(`backend "local" {}`, "backend \"local\" {\n    path = \"/tmp/x\"\n  }"), KuralTerraform},
+		{"backend yok", degistir(`backend "local" {}`, ``), KuralTerraform},
+		{"cloud", degistir(`backend "local" {}`, "backend \"local\" {}\n  cloud {}"), KuralTerraform},
+		{"şifreleme kapalı", degistir("state {\n      enforced = true", "state {\n      enforced = false"), KuralTerraform},
+		{"şifreleme yöntemi", degistir("encryption {", "encryption {\n    method \"unencrypted\" \"x\" {}"), KuralTerraform},
+		{"şifreleme yok", degistir("encryption {\n    state {\n      enforced = true\n    }\n    plan {\n      enforced = true\n    }\n  }", ""), KuralTerraform},
+		{"sağlayıcı sürümü aralık", degistir(`version = "= 0.8.0"`, `version = ">= 0.8.0"`), KuralSaglayici},
+		{"sağlayıcı adresi", degistir(`source  = "ahmedali6/dokploy"`, `source  = "baskasi/dokploy"`), KuralSaglayici},
+		{"sağlayıcı tam adresi değişti", degistir(`source  = "ahmedali6/dokploy"`, `source  = "registry.terraform.io/ahmedali6/dokploy"`), KuralSaglayici},
+		{"gizli olmayan değişken", degistir("sensitive = true\n  ephemeral = true\n}\n\nvariable \"dokploy_anahtari\"", "ephemeral = true\n}\n\nvariable \"dokploy_anahtari\""), KuralKimlik},
+		{"geçici olmayan değişken", degistir("ephemeral = true\n}\n\nprovider", "default = \"x\"\n}\n\nprovider"), KuralKimlik},
+		{"required_version yok", degistir(`required_version = "~> 1.13.0"`, ``), KuralTerraform},
+		{"kilit yok", map[string]string{"tofu/dokploy/ana.tf": iyiKok}, KuralKilit},
+		{"kilitte başka sağlayıcı", iyiDepo(map[string]string{"tofu/dokploy/.terraform.lock.hcl": iyiKilit + `
+provider "registry.opentofu.org/hashicorp/external" {
+  version = "2.0.0"
+}
+`}), KuralKilit},
+		{"kilitte başka sürüm", iyiDepo(map[string]string{"tofu/dokploy/.terraform.lock.hcl": strings.Replace(iyiKilit, `version     = "0.8.0"`, `version     = "0.7.0"`, 1)}), KuralKilit},
+		{"kök yok", map[string]string{"tofu/README.md": "x"}, KuralKok},
+		{"iki terraform bloğu", iyiDepo(map[string]string{"tofu/dokploy/ek.tf": "terraform {\n  required_version = \"~> 1.13.0\"\n}\n"}), KuralTekrar},
+		{"modülde backend", iyiDepo(map[string]string{"tofu/moduller/m/ana.tf": "terraform {\n  backend \"local\" {}\n}\n"}), KuralTerraform},
+		{"modülde provider", iyiDepo(map[string]string{"tofu/moduller/m/ana.tf": "provider \"dokploy\" {\n  host = var.x\n}\n"}), KuralSaglayici},
+		{"required_providers dışı kaynak türü", iyiDepo(map[string]string{"tofu/dokploy/ana.tf": strings.Replace(iyiKok, "dokploy = {\n      source  = \"ahmedali6/dokploy\"\n      version = \"= 0.8.0\"\n    }", "", 1), "tofu/dokploy/x.tf": "data \"dokploy_application\" \"a\" {}\n"}), KuralSaglayici},
+	}
+	for _, d := range durumlar {
+		t.Run(d.ad, func(t *testing.T) {
+			b := denetle(t, d.depo)
+			if !kuralVar(b, d.kural) {
+				t.Fatalf("%s kuralı bulgu vermedi: %v", d.kural, b)
+			}
+		})
+	}
+}
+
+func TestSembolikBaglanti(t *testing.T) {
+	d := depo(t, iyiDepo(nil))
+	if err := os.Symlink("/etc/passwd", filepath.Join(d, "tofu/dokploy/baglanti.tf")); err != nil {
+		t.Skip("sembolik bağlantı kurulamadı")
+	}
+	b, err := Denetle(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !kuralVar(b, KuralDosya) {
+		t.Fatalf("sembolik bağlantı yakalanmadı: %v", b)
+	}
+}
+
+func TestGizliDizin(t *testing.T) {
+	b := denetle(t, iyiDepo(map[string]string{"tofu/dokploy/.terraform/providers/x": "x"}))
+	if !kuralVar(b, KuralDosya) {
+		t.Fatalf(".terraform dizini yakalanmadı: %v", b)
+	}
+}
+
+func kuralVar(b []Bulgu, kural string) bool {
+	for _, x := range b {
+		if x.Kural == kural {
+			return true
+		}
+	}
+	return false
+}

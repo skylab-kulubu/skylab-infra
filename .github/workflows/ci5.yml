@@ -3,7 +3,8 @@ name: CI-5
 # Bu depo herkese açık; sır, IP adresi ya da kişisel e-posta girmesin diye her PR'da ve main'de iki iş koşar
 # (yayın hattının CI-5 denetimi, ADR 0105):
 #   tarama  gitleaks (koşunun HEAD geçmişi), IP ve kişisel e-posta taraması (ci/tara.sh)
-#   yapi    iş akışı kuralları (pull_request_target yok, her uses tam SHA), Forms kaynağı yasağı, actionlint, shellcheck
+#   yapi    iş akışı kuralları (pull_request_target yok, her uses tam SHA), Forms kaynağı yasağı, actionlint, shellcheck,
+#           OpenTofu yapılandırması (güvenlik kuralları, sabit sürümlerin imzası, kilit dosyası, fmt, validate, tflint)
 # İkisi de main'in zorunlu denetimidir (ruleset "main").
 on:
   pull_request:
@@ -78,3 +79,17 @@ jobs:
           printf '%s  %s\n' "$OZET" "$d/a.tar.gz" | sha256sum --check --strict
           tar -xzf "$d/a.tar.gz" -C "$d" actionlint
           "$d/actionlint" -color
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: ${{ !cancelled() }}
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: OpenTofu ve sağlayıcı sabitlerinin imzası
+        if: ${{ !cancelled() }}
+        run: ci/tofu.sh imza
+
+      - name: OpenTofu yapılandırması (güvenlik kuralları, kilit, fmt, validate, tflint)
+        if: ${{ !cancelled() }}
+        run: ci/tofu.sh denetim
