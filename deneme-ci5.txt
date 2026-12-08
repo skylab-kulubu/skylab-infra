@@ -1,0 +1,2 @@
+Bu dosya CI-5 kabul denemesidir; birleştirilmez.
+Sunucu adresi 8.8.4.4.
