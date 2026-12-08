@@ -1,0 +1,100 @@
+name: Ayar planı ve uygulama
+
+# Platform ayarlarının (tofu/) onaylı akışı. Bir ayar değişikliği main'e birleşince:
+#   1. plan işi onaysız bir "plan" dağıtım kaydı açar. Sunucudaki yayın ajanı bu kaydı görünce main'deki bu commit'in
+#      planını (ne değişecek) hesaplar, şifreli saklar ve özetini kayda yazar. İş özeti bekler ve onay ekranına koyar.
+#   2. uygula işi production-config onayını bekler (onay yalnız GitHub arayüzünde verilir; API ile onay yasak). Onaydan
+#      sonra planın özetini taşıyan dağıtım kaydını açar. Ajan planı yeniden hesaplar; onaylananla değerleri dahil
+#      aynıysa uygular, değilse durur (canlı arada değişti, yeni onay gerekir). Uygulamadan sonra plan boş olmalı.
+# Kaydın biçimi ve ajanın kuralları: agent/README.md ("İş akışlarının uyması gereken sözleşme").
+#
+# Ajan bugün gölge kipte: planı hesaplar ve sunucu günlüğüne yazar, GitHub'a yazamaz. Özet gelmezse uygula işi hiç
+# başlamaz (onay istenmez, hiçbir şey uygulanmaz).
+on:
+  push:
+    branches: [main]
+    paths:
+      - "tofu/**"
+
+permissions: {}
+
+# Ayar koşuları sırayla: ajan yalnız iş akışının main'deki en yeni koşusunu kabul eder (eski plan uygulanmaz).
+concurrency:
+  group: ayar-uygula
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      deployments: write
+    outputs:
+      ozet: ${{ steps.bekle.outputs.ozet }}
+    steps:
+      - name: Plan kaydı
+        id: kayit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          R: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          govde=$(jq -nc --arg sha "$GITHUB_SHA" --argjson kosu "$GITHUB_RUN_ID" --argjson deneme "$GITHUB_RUN_ATTEMPT" \
+            '{ref: $sha, environment: "plan", task: "plan", auto_merge: false, required_contexts: [],
+              production_environment: false, description: "Ayar planı",
+              payload: {surum: 1, kosu: $kosu, deneme: $deneme}}')
+          id=$(gh api -X POST "repos/$R/deployments" --input - --jq .id <<<"$govde")
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+          echo "Plan kaydı açıldı: $id"
+
+      - name: Ajanın plan özeti
+        id: bekle
+        env:
+          GH_TOKEN: ${{ github.token }}
+          R: ${{ github.repository }}
+          ID: ${{ steps.kayit.outputs.id }}
+        run: |
+          set -euo pipefail
+          # Ajan planı hesaplayınca kayda "success" durumu yazar; açıklama "plan <64 onaltılık özet>". Yalnız ajanın
+          # App'inin yazdığı durum okunur.
+          ozet=""
+          for _ in $(seq 1 30); do
+            d=$(gh api "repos/$R/deployments/$ID/statuses?per_page=100" \
+              --jq '[.[] | select(.creator.login == "skylab-deployer[bot]") ] | first // empty | [.state, .description] | @tsv' || true)
+            durum=${d%%$'\t'*}; aciklama=${d#*$'\t'}
+            if [[ $durum == success && $aciklama =~ ^plan\ ([0-9a-f]{64})$ ]]; then ozet=${BASH_REMATCH[1]}; break; fi
+            if [[ $durum == failure || $durum == error ]]; then echo "Ajan planı hesaplayamadı (ayrıntı sunucu günlüğünde)."; exit 1; fi
+            sleep 20
+          done
+          if [[ -z $ozet ]]; then
+            { echo "### Ayar planı"; echo; echo "Ajan gölge kipte: plan sunucuda hesaplandı ve günlüğe yazıldı, özet GitHub'a yazılmadı. Uygulama istenmez."; } >> "$GITHUB_STEP_SUMMARY"
+            echo "Ajanın özeti gelmedi (gölge kip); uygula işi koşmayacak."
+            exit 0
+          fi
+          echo "ozet=$ozet" >> "$GITHUB_OUTPUT"
+          { echo "### Ayar planı"; echo; echo "Plan özeti: \`${ozet:0:12}\`. Değişen kaynaklar ajanın check run'ında; onay bu planı uygular."; } >> "$GITHUB_STEP_SUMMARY"
+
+  uygula:
+    needs: plan
+    if: needs.plan.outputs.ozet != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: production-config
+    permissions:
+      deployments: write
+    steps:
+      - name: Onaylı ayar kaydı
+        env:
+          GH_TOKEN: ${{ github.token }}
+          R: ${{ github.repository }}
+          OZET: ${{ needs.plan.outputs.ozet }}
+        run: |
+          set -euo pipefail
+          [[ $OZET =~ ^[0-9a-f]{64}$ ]] || { echo "plan özeti biçimsiz"; exit 1; }
+          govde=$(jq -nc --arg sha "$GITHUB_SHA" --argjson kosu "$GITHUB_RUN_ID" --argjson deneme "$GITHUB_RUN_ATTEMPT" \
+            --arg ozet "$OZET" \
+            '{ref: $sha, environment: "production-config", task: "deploy:ayar", auto_merge: false, required_contexts: [],
+              production_environment: true, description: "Onaylı ayar planı",
+              payload: {surum: 1, kosu: $kosu, deneme: $deneme, plan_sha256: $ozet}}')
+          id=$(gh api -X POST "repos/$R/deployments" --input - --jq .id <<<"$govde")
+          echo "Ayar kaydı açıldı: $id (ajan planı yeniden hesaplar, aynıysa uygular)"

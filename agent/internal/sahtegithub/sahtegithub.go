@@ -33,6 +33,8 @@ type Sunucu struct {
 	Commitler []any
 	// Zip: yapıt kimliği → arşiv baytları.
 	Zip map[int64][]byte
+	// Arsiv: commit → depo arşivi (tar.gz) baytları (GET /repos/…/tarball/{sha}).
+	Arsiv map[string][]byte
 	// Jeton: beklenen kurulum token'ı (boşsa denetlenmez).
 	Jeton string
 	// TokenYaniti: POST /app/installations/{id}/access_tokens yanıtı; nil ise 404.
@@ -50,7 +52,8 @@ type Sunucu struct {
 // Yeni sahte GitHub'ı başlatır; test bitince kapanır.
 func Yeni(t *testing.T) *Sunucu {
 	t.Helper()
-	s := &Sunucu{t: t, Yanit: map[string]any{}, Kod: map[string]int{}, Dagitimlar: map[string][]any{}, Zip: map[int64][]byte{}}
+	s := &Sunucu{t: t, Yanit: map[string]any{}, Kod: map[string]int{}, Dagitimlar: map[string][]any{}, Zip: map[int64][]byte{},
+		Arsiv: map[string][]byte{}}
 	s.Server = httptest.NewServer(http.HandlerFunc(s.isle))
 	t.Cleanup(s.Close)
 	return s
@@ -67,6 +70,18 @@ func (s *Sunucu) isle(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	yol := r.URL.Path
+	if strings.HasPrefix(yol, "/indir-arsiv/") {
+		if r.Header.Get("Authorization") != "" {
+			s.IndirmeKimlikli++
+		}
+		b, ok := s.Arsiv[strings.TrimPrefix(yol, "/indir-arsiv/")]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write(b)
+		return
+	}
 	if strings.HasPrefix(yol, "/indir/") {
 		if r.Header.Get("Authorization") != "" {
 			s.IndirmeKimlikli++
@@ -130,6 +145,10 @@ func (s *Sunucu) isle(w http.ResponseWriter, r *http.Request) {
 			son = len(s.Commitler)
 		}
 		_ = json.NewEncoder(w).Encode(s.Commitler[bas:son])
+		return
+	case strings.Contains(yol, "/tarball/"):
+		w.Header().Set("Location", s.URL+"/indir-arsiv/"+yol[strings.LastIndex(yol, "/")+1:])
+		w.WriteHeader(http.StatusFound)
 		return
 	case strings.HasSuffix(yol, "/zip") && strings.Contains(yol, "/actions/artifacts/"):
 		id := strings.TrimSuffix(yol[strings.LastIndex(yol, "/artifacts/")+len("/artifacts/"):], "/zip")
