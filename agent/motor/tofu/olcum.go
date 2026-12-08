@@ -69,8 +69,8 @@ type OlcumRaporu struct {
 	// Okunmayan: Dokploy'da dolu olup sağlayıcının içe aktardığı state'te boş kalan öznitelikler.
 	Okunmayan map[string]map[string]int `json:"dokployda_dolu_statete_bos"`
 	Eylemler  map[string]int            `json:"eylemler"`
-	// Okunamayan sağlayıcının okuyamadığı kaynaklar; EksikYapilandirma okunan ama üretilen yapılandırması zorunlu gizli
-	// alan boş kaldığı için planlanamayan kaynaklar.
+	// Okunamayan sağlayıcının okuyamadığı kaynaklar; EksikYapilandirma okunan ama okunandan üretilen yapılandırması
+	// sağlayıcının kurallarına uymadığı için planlanamayan kaynaklar.
 	Okunamayan        []string          `json:"okunamayan"`
 	EksikYapilandirma []string          `json:"eksik_yapilandirma"`
 	Hatalar           []string          `json:"hatalar"`
@@ -219,7 +219,7 @@ func (o *Olcum) Kos(ctx context.Context) (OlcumRaporu, error) {
 		}
 		for k, v := range h.tam {
 			// İç nesne ve nesne dizileri ilişkilerdir (alan adları, bağlar, proje), ayrı kaynaklar.
-			if bosDeger(v) || slices.Contains(sema, yilanAdi(k)) || iliski(v) {
+			if bosDeger(v) || slices.Contains(sema, yilanAdi(k)) || iliski(v) || k == "applicationId" {
 				continue
 			}
 			r.KarsiliksizAlan[k]++
@@ -342,7 +342,11 @@ func (o *Olcum) planla(ctx context.Context, r *OlcumRaporu, hedefler []hedef) ([
 				continue
 			}
 			dusen[b.adres] = true
-			if strings.Contains(b.baslik, "Missing Configuration for Required Attribute") {
+			// Okuma başarılı, ama OpenTofu'nun okunandan ürettiği yapılandırma sağlayıcının kurallarına uymuyor
+			// (zorunlu gizli alan boş, izinli değer listesi dışında bir değer …): sağlayıcı kendi okuduğunu geri
+			// yazamıyor demektir.
+			if strings.Contains(b.baslik, "Missing Configuration") || strings.Contains(b.baslik, "Invalid Attribute") ||
+				strings.Contains(b.baslik, "Invalid Configuration") {
 				dusen[b.adres+"#eksik"] = true
 			}
 		}
@@ -613,7 +617,7 @@ func (o *Olcum) yaz(r OlcumRaporu) {
 		fmt.Fprintf(w, "OKUNAMADI %s\n", x)
 	}
 	for _, x := range r.EksikYapilandirma {
-		fmt.Fprintf(w, "YAPILANDIRMA EKSİK %s (okundu; zorunlu gizli alan üretilen yapılandırmada boş)\n", x)
+		fmt.Fprintf(w, "YAPILANDIRMA GEÇERSİZ %s (okundu; okunandan üretilen yapılandırma sağlayıcının kurallarına uymuyor)\n", x)
 	}
 	for _, x := range r.Hatalar {
 		fmt.Fprintf(w, "HATA %s\n", temizSatir(x))

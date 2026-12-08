@@ -102,6 +102,9 @@ func TestTumlesikDokployOlcumu(t *testing.T) {
 	if r.Uygulama != 1 || len(r.Haric) != 1 || r.Kaynaklar["dokploy_application"] != 1 || r.Kaynaklar["dokploy_domain"] != 1 {
 		t.Fatalf("rapor: %+v", r)
 	}
+	if len(r.Okunamayan)+len(r.EksikYapilandirma)+r.SifirFark+len(r.Eylemler) == 0 {
+		t.Fatalf("ölçüm sonuç üretmedi: %+v", r)
+	}
 	if r.KapsamDisi["compose"] != 1 {
 		t.Fatalf("kapsam dışı servis sayılmadı: %v", r.KapsamDisi)
 	}
