@@ -1,4 +1,5 @@
-// Package prsatir PR gövdesindeki yayın satırlarını ayrıştırır (ADR 0105 TR-6, CI-3).
+// Package prsatir PR gövdesindeki yayın satırlarını ayrıştırır; toplu yayın ürünlerin
+// bağımlılık sırasını, PR denetimi de satırların biçimini bunlardan okur (ADR 0105).
 //
 // Satırlar:
 //

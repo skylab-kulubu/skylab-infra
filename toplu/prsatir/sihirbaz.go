@@ -7,7 +7,7 @@ import (
 )
 
 // SihirbazAnahtarlari: toplu-* yayın sihirbazlarının ürün anahtarları (ops tarafındaki use_p). Toplu yayın iş akışı
-// hazır olana kadar yedek yol sihirbazdır (ADR 0105 geri dönüş); DEPS ve KC_ROL değerleri PR gövdelerinden buradan üretilir.
+// hazır olana kadar yedek yol sihirbazdır (ADR 0105); DEPS ve KC_ROL değerleri PR gövdelerinden buradan üretilir.
 var SihirbazAnahtarlari = map[string]string{
 	"skymail-backend":    "SM",
 	"skymail-frontend":   "SF",

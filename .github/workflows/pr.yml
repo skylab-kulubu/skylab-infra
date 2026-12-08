@@ -1,6 +1,7 @@
 name: PR başlığı
 
-# Squash birleştirme PR başlığını alır; başlık Conventional Commits biçimindedir (ADR 0103 karar 8).
+# Squash birleştirme PR başlığını alır; başlık Conventional Commits biçimindedir, çünkü
+# sürüm notu bu başlıklardan üretilir (ADR 0103).
 on:
   pull_request:
     branches: [main]
