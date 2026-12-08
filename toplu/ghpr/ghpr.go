@@ -1,4 +1,4 @@
-// Package ghpr yayın treninin PR'ı GitHub REST API'sinden okuduğu ince katmandır: tren/etiket ve tren/prsatir
+// Package ghpr toplu yayının (release train) PR'ı GitHub REST API'sinden okuduğu ince katmandır: toplu/etiket ve toplu/prsatir
 // için girdi toplar, karar vermez. Yalnız okur (GET); jeton çağırandan gelir (bilet 08 bağlar).
 package ghpr
 
@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/skylab-kulubu/skylab-infra/tren/etiket"
+	"github.com/skylab-kulubu/skylab-infra/toplu/etiket"
 )
 
 // Istemci GitHub REST API istemcisi. Taban boşsa https://api.github.com.
@@ -101,7 +101,7 @@ type dosya struct {
 // Oku PR'ın yazarını, birleştireni, taban dalını, gövdesini, etiketlerini ve etiket olaylarını okur. gocMu
 // verilmişse ve PR göç dosyası taşıyorsa, PR'ın kendi göç dosyalarına dokunan son commit'in zamanını da bulur
 // (yalnız PR'ın dosya listesindeki göç yolları sayılır: dala main'den birleştirilen başka göçler sayılmaz).
-// Zaman commit'in committer tarihidir; commit'i yapan belirler, push zamanı değildir (tren/etiket belgesine bak).
+// Zaman commit'in committer tarihidir; commit'i yapan belirler, push zamanı değildir (toplu/etiket belgesine bak).
 // Commit ya da dosya listesi GitHub sınırına varırsa hata döner.
 func (i *Istemci) Oku(ctx context.Context, sahip, depo string, no int, gocMu func(string) bool) (Bilgi, error) {
 	k := "/repos/" + url.PathEscape(sahip) + "/" + url.PathEscape(depo)

@@ -1,10 +1,10 @@
-name: Deneme — tren itişi alıcısı
+name: Deneme — toplu yayın itişi alıcısı
 
 # deneme-onay.yml'nin skylab-release App token'ıyla açtığı deneme dalında koşar: App itişinin push iş akışlarını
 # tetiklediğinin kanıtı. Başka bir şey yapmaz.
 on:
   push:
-    branches: ['deneme/tren-itis-*']
+    branches: ['deneme/toplu-itis-*']
 
 permissions: {}
 
