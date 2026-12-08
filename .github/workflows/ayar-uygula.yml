@@ -8,8 +8,9 @@ name: Ayar planı ve uygulama
 #      aynıysa uygular, değilse durur (canlı arada değişti, yeni onay gerekir). Uygulamadan sonra plan boş olmalı.
 # Kaydın biçimi ve ajanın kuralları: agent/README.md ("İş akışlarının uyması gereken sözleşme").
 #
-# Ajan bugün gölge kipte: planı hesaplar ve sunucu günlüğüne yazar, GitHub'a yazamaz. Özet gelmezse uygula işi hiç
-# başlamaz (onay istenmez, hiçbir şey uygulanmaz).
+# Ajan bugün gölge kipte: planı hesaplar ve sunucu günlüğüne yazar, GitHub'a yazamaz. Depo değişkeni AJAN_AYAR_CANLI
+# "true" değilse plan işi özeti beklemez; uygula işi hiç başlamaz (onay istenmez, hiçbir şey uygulanmaz). Canlı kipte
+# ajan içeriği alamazsa bir saate kadar yeniden dener; iş özeti en çok 70 dakika bekler.
 on:
   push:
     branches: [main]
@@ -26,7 +27,7 @@ concurrency:
 jobs:
   plan:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 80
     permissions:
       deployments: write
     outputs:
@@ -37,6 +38,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           R: ${{ github.repository }}
+          AJAN_AYAR_CANLI: ${{ vars.AJAN_AYAR_CANLI }}
         run: |
           set -euo pipefail
           govde=$(jq -nc --arg sha "$GITHUB_SHA" --argjson kosu "$GITHUB_RUN_ID" --argjson deneme "$GITHUB_RUN_ATTEMPT" \
@@ -46,9 +48,14 @@ jobs:
           id=$(gh api -X POST "repos/$R/deployments" --input - --jq .id <<<"$govde")
           echo "id=$id" >> "$GITHUB_OUTPUT"
           echo "Plan kaydı açıldı: $id"
+          if [[ "${AJAN_AYAR_CANLI:-}" != true ]]; then
+            { echo "### Ayar planı"; echo; echo "Ajan gölge kipte: plan sunucuda hesaplanır ve günlüğe yazılır, özet GitHub'a yazılmaz. Uygulama istenmez."; } >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Ajanın plan özeti
         id: bekle
+        if: vars.AJAN_AYAR_CANLI == 'true'
+        timeout-minutes: 75
         env:
           GH_TOKEN: ${{ github.token }}
           R: ${{ github.repository }}
@@ -58,7 +65,7 @@ jobs:
           # Ajan planı hesaplayınca kayda "success" durumu yazar; açıklama "plan <64 onaltılık özet>". Yalnız ajanın
           # App'inin yazdığı durum okunur.
           ozet=""
-          for _ in $(seq 1 30); do
+          for _ in $(seq 1 210); do
             d=$(gh api "repos/$R/deployments/$ID/statuses?per_page=100" \
               --jq '[.[] | select(.creator.login == "skylab-deployer[bot]") ] | first // empty | [.state, .description] | @tsv' || true)
             durum=${d%%$'\t'*}; aciklama=${d#*$'\t'}
@@ -67,9 +74,8 @@ jobs:
             sleep 20
           done
           if [[ -z $ozet ]]; then
-            { echo "### Ayar planı"; echo; echo "Ajan gölge kipte: plan sunucuda hesaplandı ve günlüğe yazıldı, özet GitHub'a yazılmadı. Uygulama istenmez."; } >> "$GITHUB_STEP_SUMMARY"
-            echo "Ajanın özeti gelmedi (gölge kip); uygula işi koşmayacak."
-            exit 0
+            echo "Ajanın plan özeti 70 dakikada gelmedi (ayrıntı sunucu günlüğünde)."
+            exit 1
           fi
           echo "ozet=$ozet" >> "$GITHUB_OUTPUT"
           { echo "### Ayar planı"; echo; echo "Plan özeti: \`${ozet:0:12}\`. Değişen kaynaklar ajanın check run'ında; onay bu planı uygular."; } >> "$GITHUB_STEP_SUMMARY"

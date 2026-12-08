@@ -19,6 +19,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -149,13 +150,20 @@ func calistir(ctx context.Context, komut string, a ayar, cikti io.Writer) error 
 		ic = &icerik.Kaynak{GitHub: gh, Kok: a.icerikDizini, Dizinler: []string{sabitler.AyarDizini}}
 		kurucu := &arac.Kurucu{Dizin: filepath.Join(a.tofuDizini, "araclar")}
 		var calistirici tofu.Calistirici = tofu.Dogrudan{}
+		gizle := filepath.Dir(a.gunluk)
 		if a.tofuYalitim {
+			// Yalıtımlı birimde ajanın durum dizini gizlenir; OpenTofu'nun dizinleri onun altında olmalı (yoksa başka
+			// köklerin state'i birimde görünürdü).
+			for _, d := range []string{a.tofuDizini, a.icerikDizini} {
+				if r, err := filepath.Rel(gizle, d); err != nil || r == "." || strings.HasPrefix(r, "..") {
+					return fmt.Errorf("%s ajanın durum dizininin (%s) altında olmalı", d, gizle)
+				}
+			}
 			kendi, err := os.Executable()
 			if err != nil {
 				return err
 			}
-			calistirici = tofu.Systemd{Kullanici: a.tofuKullanici, Sarmalayici: kendi, Gizle: filepath.Dir(a.gunluk),
-				Araclar: kurucu.Dizin}
+			calistirici = tofu.Systemd{Kullanici: a.tofuKullanici, Sarmalayici: kendi, Gizle: gizle, Araclar: kurucu.Dizin}
 		}
 		var yedek tofu.Yedekleyici
 		if a.tofuYedekHedefi != "" {
@@ -166,7 +174,7 @@ func calistir(ctx context.Context, komut string, a ayar, cikti io.Writer) error 
 				Kok:              k,
 				Kurucu:           kurucu,
 				State:            filepath.Join(a.tofuDizini, "state", k.Ad),
-				Calisma:          filepath.Join(a.tofuDizini, "calisma"),
+				Calisma:          filepath.Join(a.tofuDizini, "calisma", k.Ad),
 				BaoAdresi:        a.baoAdresi,
 				BaoGiris:         gizli.giris,
 				DokployAdresi:    dokployAdresi,

@@ -71,7 +71,10 @@ var dosyaIslevleri = []string{"file", "filebase64", "filebase64sha256", "filebas
 // şablon olarak yorumlar ve şablonun içinden her işlev çağrılabilir: depodaki bir metin dosyası ya da kaçışlı bir dize
 // file("/etc/…") çağırıp yol kuralını aşardı.
 // fileset deseni yolla birleştirir; desendeki ".." dizinin dışındaki dosya adlarını listeler.
-var yasakIslevler = []string{"pathexpand", "templatefile", "templatestring", "fileset"}
+// timestamp, plantimestamp, uuid ve bcrypt her planda farklı değer üretir: onaylanan plan hiçbir zaman yeniden aynı
+// hesaplanamaz.
+var yasakIslevler = []string{"pathexpand", "templatefile", "templatestring", "fileset", "timestamp", "plantimestamp",
+	"uuid", "bcrypt"}
 
 // Denetle depo kökündeki (depo) tofu/ dizinini denetler. Bulgular dosya ve satır sırasıyla döner; hata yalnız dosya
 // sistemi okunamadığında döner.
@@ -262,10 +265,16 @@ func (d *denetci) govde(dosya string, g *hclsyntax.Body, k *kokDurumu, modul boo
 			// İçe aktarma hedefinin türü de kökün izin listesinden geçer (ajan yapılandırma üretmez; yine de hedef türü
 			// açıkça sınırlı).
 			if a, ok := b.Body.Attributes["to"]; ok {
-				if t, diags := hcl.AbsTraversalForExpr(a.Expr); !diags.HasErrors() {
-					if tur := importTuru(t); tur != "" && tur != "terraform_data" && !turIzinli(k, tur, false) {
-						d.ekle(dosya, satirOf(a.SrcRange), KuralKaynak, "import hedefi "+tur+": kökün izinli türler listesinde değil")
-					}
+				t, diags := hcl.AbsTraversalForExpr(a.Expr)
+				tur := ""
+				if !diags.HasErrors() {
+					tur = importTuru(t)
+				}
+				switch {
+				case tur == "":
+					d.ekle(dosya, satirOf(a.SrcRange), KuralKaynak, "import hedefi durağan bir kaynak adresi olmalı")
+				case tur != "terraform_data" && !turIzinli(k, tur, false):
+					d.ekle(dosya, satirOf(a.SrcRange), KuralKaynak, "import hedefi "+tur+": kökün izinli türler listesinde değil")
 				}
 			}
 		case "check":

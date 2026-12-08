@@ -219,25 +219,34 @@ Ayar planı ve ayar kayıtlarında ajan şunları yapar (`motor/tofu`, `icerik`)
    dosyası salt okur).
 4. **Kimlikler vekilde**: OpenTofu'ya gerçek OpenBao token'ı ya da Dokploy anahtarı verilmez. Ajan koşu başına iki yerel
    vekil açar (yalnız 127.0.0.1, koşuya özgü rastgele anahtarla): OpenBao vekili yalnız kökün transit anahtarıyla veri
-   anahtarı üretme ve çözmeyi geçirir, token'ı her istekte taze ekler; Dokploy vekili yalnız `/api/` yollarını geçirir,
-   planda yalnız okumayı (GET), anahtarı kendisi ekler.
+   anahtarı üretme ve çözmeyi geçirir, kısa ömürlü token'ı kendisi ekler; Dokploy vekili yalnız kökün izin listesindeki
+   API uçlarını geçirir (planda yalnız okuma uçlarına GET, uygulamada ek olarak yazma uçları; liste ajanın kodunda,
+   bugün boş: Dokploy kökü hiçbir kaynak yönetmiyor).
 5. **Yalıtım**: OpenTofu her çağrıda ayrı, geçici bir systemd biriminde, root olmayan `skylab-tofu` kullanıcısıyla koşar;
-   ağı yalnız 127.0.0.1'e açık (vekiller), dosya sistemi salt okur, ajanın durum dizini gizli; yalnız içerik ve araçlar
-   salt okur, çalışma ve state dizini yazılabilir. Ortam değişkenleri birim özelliğine ya da diske yazılmaz: ajanın kendi
-   ikilisi (`skylab-deployer tofu-sarmal`) ortamı standart girişten alıp OpenTofu'yu başlatır. Birim adları ortak kilit
-   sözleşmesine uyar: planlar `skylab-ajan-okuma-tofu-*`, uygulama `skylab-deployer-tofu-*`.
-6. **Şifreleme**: state ve plan dosyası OpenTofu'nun istemci tarafı şifrelemesiyle (AES-GCM, OpenBao transit anahtar
+   ağı yalnız 127.0.0.1'e açık (vekiller), dosya sistemi salt okur, ajanın durum dizini ve sunucudaki sır dizinleri
+   gizli, süreç listesi ve IPC ayrı, sistem çağrıları süzgeçli, bellek ve görev sayısı sınırlı. Birimde yalnız içerik
+   ve araçlar (salt okur), koşunun çalışma dizini ve kökün OpenTofu state dizini (yazılabilir) görünür. Ortam
+   değişkenleri birim özelliğine ya da diske yazılmaz: ajanın kendi ikilisi (`skylab-deployer tofu-sarmal`) ortamı
+   standart girişten alıp OpenTofu'yu başlatır. Birim adları ortak kilit sözleşmesine uyar: planlar
+   `skylab-ajan-okuma-tofu-*`, uygulama `skylab-deployer-tofu-*`.
+6. **Dizinler**: kökün ajan dizini (yalnız root) onaya sunulan ve uygulanan planların şifreli kopyalarını, hata
+   dökümlerini ve son yedek işaretini tutar ve birime hiç verilmez. OpenTofu'nun state'i onun altındaki `tofu/`
+   dizinindedir; yalnız o dizin yalıtımlı kullanıcıya verilir. Ajan o dizinden ve çalışma dizininden okurken bağlantı
+   izlemez, yalnız düz dosya kabul eder ve oraya yazmaz.
+7. **Şifreleme**: state ve plan dosyası OpenTofu'nun istemci tarafı şifrelemesiyle (AES-GCM, OpenBao transit anahtar
    sağlayıcısı) yazılır. Ayarı ajan verir (`TF_ENCRYPTION`); kök yalnız "zorunlu" der, ayar gelmezse OpenTofu şifresiz
    yazmaz. Anahtar adları kök başına (`transit/prod` altında `tofu-<kök>`).
-7. **Plan**: `tofu plan -detailed-exitcode -out` → `tofu show -json` → normal plan: değişecek kaynakların adresi, eylemi
-   ve önceki/sonraki değerleri (değerler dahil), çıktı değişiklikleri ve OpenTofu sürümü; zaman damgası, değişken
-   değerleri, dış değişiklik raporu ve değişmeyen kaynakların değerleri atılır. Özet bunun sha256'sıdır. Şifreli plan
-   dosyası sunucuda saklanır. Public satırlar yalnız kaynak türü, adı ve eylemdir.
-8. **Uygulama** (canlı kipte; bugün çağrılmaz): onaydan sonra yeniden hesaplanan planın özeti onaylananla aynıysa o
-   şifreli plan dosyası `tofu apply` ile uygulanır (OpenTofu, plandan sonra state değiştiyse reddeder). Uygulamadan önce
-   plan dosyasının bir kopyası saklanır: yenilenmiş canlı değerleri şifreli taşır. Uygulamadan sonra plan boş olmalı;
-   değilse hata. Sonra şifreli state'in kopyası gece yedeğinin nesne deposuna (`-tofu-yedek-hedefi`) gider; state
-   değişmese de haftada bir.
+8. **Plan**: `tofu plan -detailed-exitcode -out` → `tofu show -json` → normal plan: değişecek kaynakların adresi, eylemi
+   ve önceki/sonraki değerleri (değerler dahil, sayılar metin olarak), çıktı değişiklikleri ve OpenTofu sürümü; zaman
+   damgası, değişken değerleri, dış değişiklik raporu ve değişmeyen kaynakların değerleri atılır. Özet bunun
+   sha256'sıdır. Public satırlar kaynak türü, adı, eylemi ve değişen özniteliklerin adlarıdır (değer ve count/for_each
+   anahtarı yok); OpenTofu dışında değişmiş bir kaynağın satırı bunu söyler (plan o değişikliği geri alıyor olabilir).
+9. **Uygulama** (canlı kipte; bugün çağrılmaz): motor onaydan sonra planı kendisi yeniden hesaplar; özet onaylananla
+   aynı değilse hiçbir şey uygulamaz. Aynıysa o taze şifreli planı `tofu apply` ile uygular (OpenTofu, plandan sonra
+   state değiştiyse reddeder). Uygulamadan önce planın kopyası (yenilenmiş canlı değerleri şifreli taşır) saklanır;
+   uygulama düşerse OpenTofu'nun bütün hata çıktısı (kurtarma için basılan şifreli state dahil) ajan dizinine yazılır.
+   Uygulamadan sonra plan boş olmalı. Sonra şifreli state'in kopyası gece yedeğinin nesne deposuna
+   (`-tofu-yedek-hedefi`) gider; state değişmese de haftada bir.
 
 Plan özetinin iş akışına dönüşü (canlı kip): ajan plan kaydına `success` durumu yazar, açıklaması
 `plan <64 onaltılık özet>`; değişen kaynakların satırları check run'a gider. `ayar-uygula.yml` bu açıklamayı yalnız

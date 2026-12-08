@@ -23,11 +23,13 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/skylab-kulubu/skylab-infra/agent/motor"
@@ -63,8 +65,9 @@ type Motor struct {
 	Gunluk func(format string, a ...any)
 	Saat   func() time.Time
 
-	mu      sync.Mutex
-	araclar *arac.Araclar
+	mu         sync.Mutex
+	araclar    *arac.Araclar
+	temizlendi bool
 }
 
 var _ motor.Motor = (*Motor)(nil)
@@ -92,19 +95,51 @@ func (m *Motor) calistirici() Calistirici {
 	return Dogrudan{}
 }
 
-func (m *Motor) statePath() string { return filepath.Join(m.State, "terraform.tfstate") }
+// Dizin düzeni. State (yalnız root, 0700) ajanın kendi verisidir ve yalıtımlı birime hiç verilmez: onaya sunulan ve
+// uygulanan planların kopyaları, hata dökümleri, son yedek işareti. OpenTofu'nun kendi state'i bunun altındaki "tofu"
+// dizinindedir; yalnız bu dizin (ve koşunun çalışma dizini) yalıtımlı kullanıcıya verilir. Ajan o dizinlerden okurken
+// bağlantı izlemez ve yalnız düz dosya kabul eder (guvenliOku); oraya hiçbir şey yazmaz.
+func (m *Motor) tofuDizini() string { return filepath.Join(m.State, "tofu") }
+func (m *Motor) statePath() string  { return filepath.Join(m.tofuDizini(), "terraform.tfstate") }
 
-// Planla istenen durumla canlıyı karşılaştırır; hiçbir şey yazmaz (Dokploy'a yalnız okuma geçer). Plan dosyası
-// şifreli olarak saklanır: onaydan sonra Uygula onu uygular.
+// enBuyukDosya: ajanın yalıtımlı dizinlerden okuduğu bir state ya da plan dosyasının üst sınırı.
+const enBuyukDosya = 64 << 20
+
+// guvenliOku yalıtımlı kullanıcının yazabildiği bir dizindeki dosyayı okur: sembolik bağlantı izlenmez, yalnız düz
+// dosya (FIFO ya da aygıt açılmaz, beklenmez), boyut sınırlı.
+func guvenliOku(yol string) ([]byte, error) {
+	f, err := os.OpenFile(yol, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() || fi.Size() > enBuyukDosya {
+		return nil, errors.New("düz dosya değil ya da sınırı aşıyor")
+	}
+	b, err := io.ReadAll(io.LimitReader(f, enBuyukDosya+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(b) > enBuyukDosya {
+		return nil, errors.New("dosya sınırı aşıyor")
+	}
+	return b, nil
+}
+
+// Planla istenen durumla canlıyı karşılaştırır; hiçbir şey yazmaz (Dokploy'a yalnız izinli okumalar geçer). Onaya
+// sunulan şifreli plan dosyası ajanın dizininde kayıt olarak saklanır.
 func (m *Motor) Planla(ctx context.Context, g motor.Girdi) (motor.Plan, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	p, dosya, err := m.planla(ctx, g)
+	p, plan, err := m.planla(ctx, g)
 	if err != nil {
 		return motor.Plan{}, err
 	}
-	defer os.RemoveAll(filepath.Dir(dosya))
-	if err := m.planSakla(dosya, p.Ozet()); err != nil {
+	if err := m.planSakla(plan, p.Ozet()); err != nil {
 		return motor.Plan{}, err
 	}
 	m.yedekTazele(ctx)
@@ -115,33 +150,27 @@ func (m *Motor) Planla(ctx context.Context, g motor.Girdi) (motor.Plan, error) {
 func (m *Motor) Drift(ctx context.Context, g motor.Girdi) (motor.Plan, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	p, dosya, err := m.planla(ctx, g)
-	if err != nil {
-		return motor.Plan{}, err
-	}
-	os.RemoveAll(filepath.Dir(dosya))
-	return p, nil
+	p, _, err := m.planla(ctx, g)
+	return p, err
 }
 
-// planla planı hesaplar; plan dosyasının yolunu (çalışma dizininde) döner. Çalışma dizinini çağıran siler.
-func (m *Motor) planla(ctx context.Context, g motor.Girdi) (motor.Plan, string, error) {
-	k, err := m.hazirla(ctx, g, true)
+// planla planı hesaplar; şifreli plan dosyasının baytlarını döner (çalışma dizini silinmiş olur).
+func (m *Motor) planla(ctx context.Context, g motor.Girdi) (motor.Plan, []byte, error) {
+	k, err := m.hazirla(ctx, g, true, nil)
 	if err != nil {
-		return motor.Plan{}, "", err
+		return motor.Plan{}, nil, err
 	}
-	defer k.kapat()
+	defer k.bitir()
 	planDosyasi := filepath.Join(k.calisma, "plan.tfplan")
 	arglar := []string{"plan", "-input=false", "-no-color", "-lock-timeout=120s", "-detailed-exitcode", "-out=" + planDosyasi}
 	arglar = append(arglar, k.degiskenler...)
 	s, err := k.kos(ctx, arglar...)
 	if err != nil {
-		os.RemoveAll(k.calisma)
-		return motor.Plan{}, "", err
+		return motor.Plan{}, nil, err
 	}
 	if s.Kod != 0 && s.Kod != 2 {
 		m.gunluk("plan çıkış %d: %s", s.Kod, kisalt(s.Hata))
-		os.RemoveAll(k.calisma)
-		return motor.Plan{}, "", fmt.Errorf("tofu plan çıkış kodu %d", s.Kod)
+		return motor.Plan{}, nil, fmt.Errorf("tofu plan çıkış kodu %d", s.Kod)
 	}
 	g2, err := k.kos(ctx, "show", "-json", "-no-color", planDosyasi)
 	if err != nil || g2.Kod != 0 {
@@ -149,14 +178,16 @@ func (m *Motor) planla(ctx context.Context, g motor.Girdi) (motor.Plan, string, 
 			m.gunluk("show çıkış %d: %s", g2.Kod, kisalt(g2.Hata))
 			err = fmt.Errorf("tofu show çıkış kodu %d", g2.Kod)
 		}
-		os.RemoveAll(k.calisma)
-		return motor.Plan{}, "", err
+		return motor.Plan{}, nil, err
 	}
 	ham, degisenler, err := normallestir(g2.Cikti)
 	clear(g2.Cikti)
 	if err != nil {
-		os.RemoveAll(k.calisma)
-		return motor.Plan{}, "", err
+		return motor.Plan{}, nil, err
+	}
+	plan, err := guvenliOku(planDosyasi)
+	if err != nil {
+		return motor.Plan{}, nil, fmt.Errorf("plan dosyası okunamadı: %w", err)
 	}
 	bos := s.Kod == 0
 	if bos != (len(degisenler) == 0) {
@@ -170,12 +201,13 @@ func (m *Motor) planla(ctx context.Context, g motor.Girdi) (motor.Plan, string, 
 		p.Satirlar = append(planSatirlari(m.Ad(), degisenler),
 			rapor.Yeni("plan", m.Ad(), rapor.Bilgi, fmt.Sprintf("%d kaynak değişecek", len(degisenler))))
 	}
-	return p, planDosyasi, nil
+	return p, plan, nil
 }
 
-// Uygula onaylanmış planı uygular. Çağıran, hemen önce Planla'yı çağırıp özetin onaylananla aynı olduğunu
-// doğrulamıştır; uygulanan dosya o Planla'nın sakladığı şifreli plandır. OpenTofu, plandan sonra state değiştiyse
-// planı reddeder. Uygulamadan sonra yeniden plan alınır ve boş olmalıdır; değilse hata.
+// Uygula onaylanmış planı uygular. Kendi içinde planı yeniden hesaplar ve özetini onaylananınkiyle (p) karşılaştırır:
+// değerleri dahil aynı değilse hiçbir şey uygulamaz (canlı arada değişti, yeni onay gerekir). Aynıysa o taze, şifreli
+// planı uygular (OpenTofu, plandan sonra state değiştiyse planı reddeder). Uygulamadan önce planın kopyası (yenilenmiş
+// canlı değerleri şifreli taşır) ajanın dizininde saklanır. Uygulamadan sonra yeniden plan alınır ve boş olmalıdır.
 func (m *Motor) Uygula(ctx context.Context, g motor.Girdi, p motor.Plan) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -183,51 +215,43 @@ func (m *Motor) Uygula(ctx context.Context, g motor.Girdi, p motor.Plan) error {
 		return errors.New("plan bu motorun değil")
 	}
 	ozet := p.Ozet()
-	saklanan := filepath.Join(m.State, "planlar", ozet+".tfplan")
-	if _, err := os.Stat(saklanan); err != nil {
-		return errors.New("onaylanan planın dosyası yok; önce yeniden planlanmalı")
+	taze, plan, err := m.planla(ctx, g)
+	if err != nil {
+		return err
+	}
+	if taze.Ozet() != ozet {
+		return errors.New("plan onaylanandan farklı; canlı arada değişti, yeni onay gerekir")
 	}
 	if p.Bos {
 		// Boş plan da uygulanır: state'i (ör. ilk koşuda) yazar ve sonraki planla döngüyü kapatır.
 		m.gunluk("boş plan uygulanıyor (%s)", rapor.KisaOzet(ozet))
 	}
-	k, err := m.hazirla(ctx, g, false)
+	if err := m.ajanDosyasi("uygulanan", m.zaman()+"-"+rapor.KisaOzet(ozet)+".tfplan", plan); err != nil {
+		return err
+	}
+	k, err := m.hazirla(ctx, g, false, map[string][]byte{"onaylanan.tfplan": plan})
 	if err != nil {
 		return err
 	}
-	defer k.kapat()
-	defer os.RemoveAll(k.calisma)
-	planDosyasi := filepath.Join(k.calisma, "onaylanan.tfplan")
-	if err := kopyala(saklanan, planDosyasi); err != nil {
-		return err
-	}
-	// Uygulamadan önce: değişecek canlı ayarın kopyası. Şifreli plan, yenilenmiş canlı değerleri (prior state) taşır;
-	// uygulanan planlar dizininde saklanır.
-	uyg := filepath.Join(m.State, "uygulanan")
-	if err := os.MkdirAll(uyg, 0o700); err != nil {
-		return err
-	}
-	if err := kopyala(saklanan, filepath.Join(uyg, m.simdi().UTC().Format("20060102T150405Z")+"-"+rapor.KisaOzet(ozet)+".tfplan")); err != nil {
-		return err
-	}
-	s, err := k.kos(ctx, "apply", "-input=false", "-no-color", "-lock-timeout=120s", planDosyasi)
+	defer k.bitir()
+	s, err := k.kos(ctx, "apply", "-input=false", "-no-color", "-lock-timeout=120s", filepath.Join(k.calisma, "onaylanan.tfplan"))
 	if err != nil {
 		return err
 	}
 	if s.Kod != 0 {
+		// Uygulama yarıda kalmışsa OpenTofu kurtarma için state'i (şifreli) standart hataya basabilir: tamamı saklanır.
+		_ = m.ajanDosyasi("hatalar", m.zaman()+"-apply.log", s.Hata)
 		m.gunluk("apply çıkış %d: %s", s.Kod, kisalt(s.Hata))
 		return fmt.Errorf("tofu apply çıkış kodu %d", s.Kod)
 	}
-	_ = os.Remove(saklanan)
 	m.yedekle(ctx)
+	k.bitir()
 	// Geri okuma: uygulamadan sonra plan boş olmalı (yalnız okuma).
-	k.kapat()
-	k2, err := m.hazirla(ctx, g, true)
+	k2, err := m.hazirla(ctx, g, true, nil)
 	if err != nil {
 		return err
 	}
-	defer k2.kapat()
-	defer os.RemoveAll(k2.calisma)
+	defer k2.bitir()
 	arglar := append([]string{"plan", "-input=false", "-no-color", "-lock-timeout=120s", "-detailed-exitcode"}, k2.degiskenler...)
 	s2, err := k2.kos(ctx, arglar...)
 	if err != nil {
@@ -243,6 +267,17 @@ func (m *Motor) Uygula(ctx context.Context, g motor.Girdi, p motor.Plan) error {
 	return fmt.Errorf("uygulama sonrası tofu plan çıkış kodu %d", s2.Kod)
 }
 
+func (m *Motor) zaman() string { return m.simdi().UTC().Format("20060102T150405Z") }
+
+// ajanDosyasi ajanın kendi dizininde (yalnız root) bir dosya yazar.
+func (m *Motor) ajanDosyasi(alt, ad string, b []byte) error {
+	dz := filepath.Join(m.State, alt)
+	if err := os.MkdirAll(dz, 0o700); err != nil {
+		return err
+	}
+	return yazAtomik(filepath.Join(dz, ad), b)
+}
+
 // yerelDegiskenleriKopyala yerel değişken dosyasını (varsa) çalışma dizinine kopyalar: OpenTofu yalıtımlı birimde
 // root olmayan kullanıcıyla koşar ve root'un dosyasını okuyamaz. Dönen bağımsız değişken plana eklenir.
 func (m *Motor) yerelDegiskenleriKopyala(calisma string) ([]string, error) {
@@ -256,8 +291,12 @@ func (m *Motor) yerelDegiskenleriKopyala(calisma string) ([]string, error) {
 	if err != nil || !fi.Mode().IsRegular() {
 		return nil, errors.New("yerel değişken dosyası okunamadı")
 	}
+	b, err := os.ReadFile(m.YerelDegiskenler)
+	if err != nil {
+		return nil, err
+	}
 	hedef := filepath.Join(calisma, "yerel.tfvars")
-	if err := kopyala(m.YerelDegiskenler, hedef); err != nil {
+	if err := yazAtomik(hedef, b); err != nil {
 		return nil, err
 	}
 	return []string{"-var-file=" + hedef}, nil
@@ -283,13 +322,23 @@ func (k *kosu) kapat() {
 	k.vekiller = nil
 }
 
+// bitir vekilleri kapatır ve çalışma dizinini siler.
+func (k *kosu) bitir() {
+	k.kapat()
+	if k.calisma != "" {
+		_ = os.RemoveAll(k.calisma)
+		k.calisma = ""
+	}
+}
+
 func (k *kosu) kos(ctx context.Context, arglar ...string) (Sonuc, error) {
-	return k.m.calistirici().Calistir(ctx, k.tofu, Is{Icerik: k.icerik, Kok: k.kok, Calisma: k.calisma, State: k.m.State,
+	return k.m.calistirici().Calistir(ctx, k.tofu, Is{Icerik: k.icerik, Kok: k.kok, Calisma: k.calisma, State: k.m.tofuDizini(),
 		Arglar: arglar, Ortam: k.ortam, Yazar: len(arglar) > 0 && arglar[0] == "apply"})
 }
 
-// hazirla yapılandırmayı denetler, araçları kurar, çalışma dizinini ve vekilleri açar, OpenTofu'yu init eder.
-func (m *Motor) hazirla(ctx context.Context, g motor.Girdi, yalnizOkuma bool) (*kosu, error) {
+// hazirla yapılandırmayı denetler, araçları kurar, çalışma dizinini ve vekilleri açar, OpenTofu'yu init eder. ekler
+// çalışma dizinine OpenTofu başlamadan önce yazılır (dizin o an yalnız root'undur).
+func (m *Motor) hazirla(ctx context.Context, g motor.Girdi, yalnizOkuma bool, ekler map[string][]byte) (*kosu, error) {
 	if g.Dizin == "" {
 		return nil, errors.New("onaylı commit'in içeriği yok")
 	}
@@ -311,8 +360,19 @@ func (m *Motor) hazirla(ctx context.Context, g motor.Girdi, yalnizOkuma bool) (*
 	if err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(m.State, 0o700); err != nil {
+	if err := os.MkdirAll(m.tofuDizini(), 0o700); err != nil {
 		return nil, err
+	}
+	if !m.temizlendi {
+		// Ajan bir koşunun ortasında öldüyse kalan çalışma dizinleri (yerel değişkenlerin kopyası olabilir) silinir.
+		if es, err := os.ReadDir(m.Calisma); err == nil {
+			for _, e := range es {
+				if strings.HasPrefix(e.Name(), "is-") {
+					_ = os.RemoveAll(filepath.Join(m.Calisma, e.Name()))
+				}
+			}
+		}
+		m.temizlendi = true
 	}
 	calisma, err := calismaDizini(m.Calisma)
 	if err != nil {
@@ -322,12 +382,16 @@ func (m *Motor) hazirla(ctx context.Context, g motor.Girdi, yalnizOkuma bool) (*
 	tamam := false
 	defer func() {
 		if !tamam {
-			k.kapat()
-			os.RemoveAll(calisma)
+			k.bitir()
 		}
 	}()
 	if k.degiskenler, err = m.yerelDegiskenleriKopyala(calisma); err != nil {
 		return nil, err
+	}
+	for ad, b := range ekler {
+		if err := yazAtomik(filepath.Join(calisma, ad), b); err != nil {
+			return nil, err
+		}
 	}
 	cli := filepath.Join(calisma, "tofu.tfrc")
 	if err := os.WriteFile(cli, []byte(arac.CLIAyari(a.Ayna, tamAdresler())), 0o600); err != nil {
@@ -348,7 +412,7 @@ func (m *Motor) hazirla(ctx context.Context, g motor.Girdi, yalnizOkuma bool) (*
 		if m.Dokploy == nil || m.DokployAdresi == "" {
 			return nil, errors.New("kök Dokploy kimliği istiyor ama ajanda Dokploy ayarı yok")
 		}
-		dv, err := dokployVekili(m.DokployAdresi, m.Dokploy, yalnizOkuma, m.gunluk)
+		dv, err := dokployVekili(m.DokployAdresi, m.Dokploy, m.Kok.DokployOkuma, m.Kok.DokployYazma, yalnizOkuma, m.gunluk)
 		if err != nil {
 			return nil, err
 		}
@@ -420,14 +484,11 @@ plan {
 // enCokSaklananPlan: onay bekleyen planlardan saklanan en çok dosya (en eskiler silinir).
 const enCokSaklananPlan = 20
 
-func (m *Motor) planSakla(dosya, ozet string) error {
+func (m *Motor) planSakla(plan []byte, ozet string) error {
+	if err := m.ajanDosyasi("planlar", ozet+".tfplan", plan); err != nil {
+		return err
+	}
 	dz := filepath.Join(m.State, "planlar")
-	if err := os.MkdirAll(dz, 0o700); err != nil {
-		return err
-	}
-	if err := kopyala(dosya, filepath.Join(dz, ozet+".tfplan")); err != nil {
-		return err
-	}
 	es, err := os.ReadDir(dz)
 	if err != nil || len(es) <= enCokSaklananPlan {
 		return nil
@@ -438,24 +499,23 @@ func (m *Motor) planSakla(dosya, ozet string) error {
 	}
 	var l []d
 	for _, e := range es {
-		if fi, err := e.Info(); err == nil {
+		if fi, err := e.Info(); err == nil && fi.Mode().IsRegular() {
 			l = append(l, d{e.Name(), fi.ModTime()})
 		}
 	}
 	slices.SortFunc(l, func(a, b d) int { return a.t.Compare(b.t) })
-	for _, x := range l[:len(l)-enCokSaklananPlan] {
-		_ = os.Remove(filepath.Join(dz, x.ad))
+	if len(l) > enCokSaklananPlan {
+		for _, x := range l[:len(l)-enCokSaklananPlan] {
+			_ = os.Remove(filepath.Join(dz, x.ad))
+		}
 	}
 	return nil
 }
 
-// kopyala dosyayı 0600 olarak kopyalar (geçici dosya + yeniden adlandırma).
-func kopyala(kaynak, hedef string) error {
-	b, err := os.ReadFile(kaynak)
-	if err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(filepath.Dir(hedef), ".kopya-*")
+// yazAtomik dosyayı 0600 olarak yazar (aynı dizinde geçici dosya + yeniden adlandırma; var olan bir bağlantının
+// üzerine yazmaz, onu değiştirir).
+func yazAtomik(hedef string, b []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(hedef), ".yeni-*")
 	if err != nil {
 		return err
 	}
@@ -484,7 +544,7 @@ func (m *Motor) yedekle(ctx context.Context) {
 	if m.Yedek == nil {
 		return
 	}
-	b, err := os.ReadFile(m.statePath())
+	b, err := guvenliOku(m.statePath())
 	if err != nil {
 		m.gunluk("yedek: state okunamadı: %v", err)
 		return
@@ -493,14 +553,21 @@ func (m *Motor) yedekle(ctx context.Context) {
 		m.gunluk("yedek: state şifreli görünmüyor; kopyalanmadı")
 		return
 	}
+	// Yüklenen, denetlenen baytların ajan dizinindeki kopyasıdır (yalıtımlı dizindeki dosya arada değişemez).
 	s := sha256.Sum256(b)
 	ad := fmt.Sprintf("%s/%s/%s-%s.tfstate", m.Kok.Ad, m.simdi().UTC().Format("2006-01-02"),
 		m.simdi().UTC().Format("150405Z"), hex.EncodeToString(s[:])[:12])
-	if err := m.Yedek.Yukle(ctx, m.statePath(), ad); err != nil {
+	gecici := filepath.Join(m.State, "yedek-gecici.tfstate")
+	if err := yazAtomik(gecici, b); err != nil {
+		m.gunluk("yedek: geçici kopya yazılamadı: %v", err)
+		return
+	}
+	defer os.Remove(gecici)
+	if err := m.Yedek.Yukle(ctx, gecici, ad); err != nil {
 		m.gunluk("yedek: yüklenemedi: %v", err)
 		return
 	}
-	_ = os.WriteFile(filepath.Join(m.State, "son-yedek"), []byte(m.simdi().UTC().Format(time.RFC3339)+" "+ad+"\n"), 0o600)
+	_ = yazAtomik(filepath.Join(m.State, "son-yedek"), []byte(m.simdi().UTC().Format(time.RFC3339)+" "+ad+"\n"))
 }
 
 // yedekTazeleme: yedek kovası eski kopyaları siler; state değişmese de en az bu sıklıkta yeni kopya konur.
@@ -510,10 +577,10 @@ func (m *Motor) yedekTazele(ctx context.Context) {
 	if m.Yedek == nil {
 		return
 	}
-	if _, err := os.Stat(m.statePath()); err != nil {
+	if _, err := os.Lstat(m.statePath()); err != nil {
 		return
 	}
-	if fi, err := os.Stat(filepath.Join(m.State, "son-yedek")); err == nil && m.simdi().Sub(fi.ModTime()) < yedekTazeleme {
+	if fi, err := os.Lstat(filepath.Join(m.State, "son-yedek")); err == nil && m.simdi().Sub(fi.ModTime()) < yedekTazeleme {
 		return
 	}
 	m.yedekle(ctx)

@@ -142,6 +142,11 @@ type Kok struct {
 	// alan okuyan türler). Yerleşik terraform_data her zaman izinlidir.
 	KaynakTurleri []string
 	VeriTurleri   []string
+	// DokployOkuma ve DokployYazma OpenTofu'nun bu kökte çağırabileceği Dokploy API uçlarıdır (ör. "application.one").
+	// Planda yalnız okuma uçları (GET), uygulamada ek olarak yazma uçları geçer; listede olmayan istek ajanın yerel
+	// vekilinde reddedilir. Yönetilen türlerle birlikte genişler.
+	DokployOkuma []string
+	DokployYazma []string
 	// TransitAnahtari state ve plan şifrelemesinin OpenBao transit anahtarıdır. Her state'in kendi anahtarı vardır:
 	// bir anahtarın ya da kimliğin açığa çıkması öbür state'leri açmaz (OpenTofu rehberinin önerisi).
 	TransitAnahtari string

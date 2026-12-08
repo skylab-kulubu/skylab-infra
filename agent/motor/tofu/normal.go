@@ -1,9 +1,11 @@
 package tofu
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -23,6 +25,7 @@ func normallestir(gosterim []byte) (ham []byte, degisenler []degisim, err error)
 		FormatVersion    string            `json:"format_version"`
 		TerraformVersion string            `json:"terraform_version"`
 		ResourceChanges  []json.RawMessage `json:"resource_changes"`
+		ResourceDrift    []json.RawMessage `json:"resource_drift"`
 		OutputChanges    json.RawMessage   `json:"output_changes"`
 		Errored          bool              `json:"errored"`
 	}
@@ -35,6 +38,16 @@ func normallestir(gosterim []byte) (ham []byte, degisenler []degisim, err error)
 	if p.FormatVersion == "" {
 		return nil, nil, errors.New("plan gösterimi beklenen biçimde değil")
 	}
+	// Dışarıdan değişmiş kaynaklar: özete girmez (değişiklik planında zaten görünür), yalnız public satırda işaret.
+	disarida := map[string]bool{}
+	for _, ham := range p.ResourceDrift {
+		var rc map[string]any
+		if err := sayiliCoz(ham, &rc); err == nil {
+			if a, _ := rc["address"].(string); a != "" {
+				disarida[a] = true
+			}
+		}
+	}
 	type kaynak struct {
 		adres string
 		deger any
@@ -42,7 +55,7 @@ func normallestir(gosterim []byte) (ham []byte, degisenler []degisim, err error)
 	var kaynaklar []kaynak
 	for _, ham := range p.ResourceChanges {
 		var rc map[string]any
-		if err := json.Unmarshal(ham, &rc); err != nil {
+		if err := sayiliCoz(ham, &rc); err != nil {
 			return nil, nil, err
 		}
 		adres, _ := rc["address"].(string)
@@ -75,7 +88,10 @@ func normallestir(gosterim []byte) (ham []byte, degisenler []degisim, err error)
 		}
 		sec["change"] = degisim
 		kaynaklar = append(kaynaklar, kaynak{adres, sec})
-		degisenler = append(degisenler, degisimKur(adres, rc, eylemler, iceAktarma))
+		dg := degisimKur(adres, rc, eylemler, iceAktarma)
+		dg.Alanlar = degisenAlanlar(ch)
+		dg.Disarida = disarida[adres]
+		degisenler = append(degisenler, dg)
 	}
 	slices.SortFunc(kaynaklar, func(a, b kaynak) int { return strings.Compare(a.adres, b.adres) })
 	slices.SortFunc(degisenler, func(a, b degisim) int { return strings.Compare(a.Adres, b.Adres) })
@@ -85,7 +101,7 @@ func normallestir(gosterim []byte) (ham []byte, degisenler []degisim, err error)
 	}
 	var cikti any
 	if len(p.OutputChanges) > 0 {
-		if err := json.Unmarshal(p.OutputChanges, &cikti); err != nil {
+		if err := sayiliCoz(p.OutputChanges, &cikti); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -98,12 +114,48 @@ func normallestir(gosterim []byte) (ham []byte, degisenler []degisim, err error)
 	return ham, degisenler, err
 }
 
+// sayiliCoz JSON'u sayıları metin olarak koruyarak çözer: büyük tamsayılar ondalığa yuvarlanıp farklı iki değer aynı
+// özete düşmesin.
+func sayiliCoz(b []byte, v any) error {
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.UseNumber()
+	return d.Decode(v)
+}
+
 // degisim plan özetine giden bir kaynak değişikliğidir (değer yok).
 type degisim struct {
 	Adres string
 	Tur   string
 	Ad    string
-	Eylem string
+	// Dizinli: kaynak count/for_each ile çoğaltılmış (anahtar public satıra yazılmaz).
+	Dizinli bool
+	Eylem   string
+	// Alanlar değişen üst düzey özniteliklerin adlarıdır (değer değil).
+	Alanlar []string
+	// Disarida: kaynak OpenTofu dışında değişmiş; plan bu değişikliği geri alıyor olabilir.
+	Disarida bool
+}
+
+// degisenAlanlar önceki ve sonraki değer arasında farklı (ya da sonrası bilinmeyen) üst düzey özniteliklerin adlarıdır.
+func degisenAlanlar(ch map[string]any) []string {
+	once, _ := ch["before"].(map[string]any)
+	sonra, _ := ch["after"].(map[string]any)
+	bilinmeyen, _ := ch["after_unknown"].(map[string]any)
+	adlar := map[string]bool{}
+	for k := range once {
+		adlar[k] = true
+	}
+	for k := range sonra {
+		adlar[k] = true
+	}
+	var l []string
+	for k := range adlar {
+		if !reflect.DeepEqual(once[k], sonra[k]) || bilinmeyen[k] != nil && bilinmeyen[k] != false {
+			l = append(l, k)
+		}
+	}
+	slices.Sort(l)
+	return l
 }
 
 func eylemListesi(v any) []string {
@@ -141,14 +193,16 @@ func degisimKur(adres string, rc map[string]any, eylemler []string, iceAktarma b
 	if iceAktarma && e != "içe aktar" {
 		e = "içe aktar ve " + e
 	}
-	return degisim{Adres: adres, Tur: tur, Ad: ad, Eylem: e}
+	_, dizinli := rc["index"]
+	dizinli = dizinli || strings.Contains(adres, "[")
+	return degisim{Adres: adres, Tur: tur, Ad: ad, Dizinli: dizinli, Eylem: e}
 }
 
 // enCokSatir plan özetine yazılan kaynak satırı sınırıdır; fazlası sayıyla yazılır.
 const enCokSatir = 40
 
-// planSatirlari plan özetinin public satırlarıdır: kaynak türü, adı ve eylemi; değer yok. Adres noktalarla değil
-// boşlukla yazılır (rapor süzgeci 24 karakterden uzun tek parçayı geçirmez); uymayan satır "[ayrıntı sunucu
+// planSatirlari plan özetinin public satırlarıdır: kaynak türü, adı, eylemi ve değişen özniteliklerin adları; değer ve
+// count/for_each anahtarı yok (anahtar okunan bir veriden türetilmiş olabilir). Uymayan satır "[ayrıntı sunucu
 // günlüğünde]" olur.
 func planSatirlari(motor string, d []degisim) []rapor.Satir {
 	var s []rapor.Satir
@@ -157,13 +211,54 @@ func planSatirlari(motor string, d []degisim) []rapor.Satir {
 			s = append(s, rapor.Yeni("plan", motor, rapor.Bilgi, fmt.Sprintf("ve %d kaynak daha", len(d)-enCokSatir)))
 			break
 		}
-		s = append(s, rapor.Yeni("plan", motor, rapor.Bilgi, okunurAdres(x.Adres)+": "+x.Eylem))
+		ileti := okunurAdres(x) + ": " + x.Eylem
+		if len(x.Alanlar) > 0 && x.Eylem != "oluştur" && x.Eylem != "sil" {
+			alan := x.Alanlar
+			ek := ""
+			if len(alan) > 8 {
+				alan, ek = alan[:8], fmt.Sprintf(" +%d", len(x.Alanlar)-8)
+			}
+			ileti += " (" + strings.Join(alan, ", ") + ek + ")"
+		}
+		if x.Disarida {
+			ileti += "; OpenTofu dışında değişmişti, plan geri alabilir"
+		}
+		s = append(s, rapor.Yeni("plan", motor, rapor.Bilgi, ileti))
 	}
 	return s
 }
 
-// okunurAdres kaynak adresini rapor satırına uygun yazar: noktalar boşluk, dizin anahtarındaki tırnaklar atılır.
-func okunurAdres(a string) string {
-	a = strings.NewReplacer(`["`, " [", `"]`, "]", ".", " ").Replace(a)
+// okunurAdres kaynağı rapor satırına uygun yazar: modül yolu, tür ve ad boşlukla; count/for_each anahtarı yazılmaz.
+func okunurAdres(x degisim) string {
+	var parcalar []string
+	for _, p := range strings.Split(adresKoku(x.Adres), ".") {
+		if p != "" {
+			parcalar = append(parcalar, p)
+		}
+	}
+	a := strings.Join(parcalar, " ")
+	if x.Dizinli {
+		a += " (dizinli)"
+	}
 	return a
+}
+
+// adresKoku adresteki köşeli ayraçlı dizinleri (count/for_each anahtarları, modül dizinleri dahil) atar.
+func adresKoku(a string) string {
+	var b strings.Builder
+	derinlik := 0
+	tirnak := false
+	for _, r := range a {
+		switch {
+		case derinlik > 0 && r == '"':
+			tirnak = !tirnak
+		case !tirnak && r == '[':
+			derinlik++
+		case !tirnak && r == ']' && derinlik > 0:
+			derinlik--
+		case derinlik == 0:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }

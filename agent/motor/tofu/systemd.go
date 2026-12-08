@@ -96,7 +96,10 @@ func (s Systemd) Calistir(ctx context.Context, tofu string, is Is) (Sonuc, error
 		"ProtectClock=yes", "ProtectHostname=yes", "RestrictSUIDSGID=yes", "RestrictRealtime=yes", "LockPersonality=yes",
 		"RestrictNamespaces=yes", "CapabilityBoundingSet=", "AmbientCapabilities=", "SystemCallArchitectures=native",
 		"RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX", "IPAddressDeny=any", "IPAddressAllow=localhost",
-		"UMask=0077", "RuntimeMaxSec=1800",
+		"UMask=0077", "RuntimeMaxSec=1800", "ProtectProc=invisible", "ProcSubset=pid", "PrivateIPC=yes",
+		"SystemCallFilter=@system-service", "SystemCallErrorNumber=EPERM", "MemoryMax=2G", "TasksMax=512",
+		// Sunucudaki sır taşıyan yerler (varsa) birimde hiç görünmez.
+		"InaccessiblePaths=-/etc/credstore -/run/credentials -/etc/dokploy -/var/lib/docker -/etc/skylab-db-backup -/etc/openbao -/root",
 	}
 	if s.Gizle != "" {
 		ozellikler = append(ozellikler, "TemporaryFileSystem="+s.Gizle+":ro")

@@ -282,12 +282,26 @@ func TestTumlesikKaynakDongusuVeSifreleme(t *testing.T) {
 	if p2.Bos || p2.Ozet() == p.Ozet() {
 		t.Fatalf("değişen yapılandırmada plan boş ya da özet aynı")
 	}
-	// Uygulanmamış (onaylanmamış) bir planın özetiyle uygulama: dosyası yoksa reddedilir.
+	// İkinci uygulama: OpenTofu önceki state'i .backup'a yazar; o da şifreli olmalı.
+	if err := m.Uygula(context.Background(), g2, p2); err != nil {
+		t.Fatalf("ikinci uygulama: %v", err)
+	}
+	yd, err := os.ReadFile(m.statePath() + ".backup")
+	if err != nil {
+		t.Fatalf("state yedeği yok: %v", err)
+	}
+	if !SifreliMi(yd) || bytes.Contains(yd, []byte(isaret)) {
+		t.Fatal("state yedeği şifreli değil ya da açık metin taşıyor")
+	}
+	// Onaylanandan farklı plan uygulanmaz: aynı onayla eski yapılandırmaya dönülemez.
+	if err := m.Uygula(context.Background(), g, p); err == nil {
+		t.Fatal("eskimiş onay uygulandı")
+	}
+	// Onaylananla bayt bayt aynı olmayan plan uygulanmaz.
 	sahte := p2
-	sahte.Ham = append([]byte(nil), p2.Ham...)
-	sahte.Ham = append(sahte.Ham, ' ')
+	sahte.Ham = append(append([]byte(nil), p2.Ham...), ' ')
 	if err := m.Uygula(context.Background(), g2, sahte); err == nil {
-		t.Fatalf("saklanmamış plan uygulandı")
+		t.Fatalf("onaylanandan farklı plan uygulandı")
 	}
 }
 

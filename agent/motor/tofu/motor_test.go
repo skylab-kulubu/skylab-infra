@@ -3,6 +3,7 @@ package tofu
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -139,7 +140,7 @@ func TestPlanlaVeUygula(t *testing.T) {
 		}
 	}
 	if a := s.cagrilar[0].Arglar; a[0] != "init" || !slices.Contains(a, "-lockfile=readonly") ||
-		!slices.Contains(a, "-backend-config=path="+filepath.Join(m.State, "terraform.tfstate")) {
+		!slices.Contains(a, "-backend-config=path="+filepath.Join(m.State, "tofu", "terraform.tfstate")) {
 		t.Fatalf("init bağımsız değişkenleri: %v", a)
 	}
 	// Plan özeti: değer yok, adres okunur.
@@ -150,7 +151,8 @@ func TestPlanlaVeUygula(t *testing.T) {
 			t.Fatalf("satır: %s", x.Metin())
 		}
 	}
-	if !strings.Contains(strings.Join(satirlar, "\n"), "dokploy_application a [core]: güncelle") {
+	if !strings.Contains(strings.Join(satirlar, "\n"), "dokploy_application a (dizinli): güncelle (env)") ||
+		strings.Contains(strings.Join(satirlar, "\n"), "core") {
 		t.Fatalf("satırlar: %v", satirlar)
 	}
 	// Saklanan plan.
@@ -165,11 +167,9 @@ func TestPlanlaVeUygula(t *testing.T) {
 	for _, is := range s.cagrilar {
 		sira = append(sira, is.Arglar[0])
 	}
-	if strings.Join(sira, ",") != "init,plan,show,init,apply,init,plan" {
+	// Planla (init, plan, show); Uygula kendi içinde yeniden planlar, sonra uygular ve geri okur.
+	if strings.Join(sira, ",") != "init,plan,show,init,plan,show,init,apply,init,plan" {
 		t.Fatalf("çağrı sırası: %v", sira)
-	}
-	if _, err := os.Stat(filepath.Join(m.State, "planlar", p.Ozet()+".tfplan")); err == nil {
-		t.Fatalf("uygulanan plan saklananlardan silinmedi")
 	}
 	es, _ := os.ReadDir(filepath.Join(m.State, "uygulanan"))
 	if len(es) != 1 {
@@ -271,7 +271,7 @@ func TestNormallestirmeKararli(t *testing.T) {
 	if !strings.Contains(string(h1), `"A=2"`) {
 		t.Fatalf("değişen kaynağın değeri normal planda olmalı: %s", h1)
 	}
-	if len(d1) != 1 || d1[0].Eylem != "güncelle" {
+	if len(d1) != 1 || d1[0].Eylem != "güncelle" || !slices.Equal(d1[0].Alanlar, []string{"env"}) {
 		t.Fatalf("değişenler: %+v", d1)
 	}
 	// Değişen kaynağın değeri değişirse özet değişir.
@@ -295,11 +295,17 @@ func TestNormallestirmeKararli(t *testing.T) {
 }
 
 func TestPlanSatirlariDegerTasimaz(t *testing.T) {
-	d := []degisim{{Adres: `module.m.dokploy_domain.d["api.ornek.org"]`, Eylem: "sil ve yeniden kur"}, {Adres: "terraform_data.x", Eylem: "oluştur"}}
-	for _, s := range planSatirlari("tofu-dokploy", d) {
-		if err := rapor.Temiz(s.Ileti); err != nil && s.Ileti != rapor.GizliIleti {
-			t.Fatalf("temiz olmayan satır: %q", s.Ileti)
+	d := []degisim{{Adres: `module.m["a"].dokploy_domain.d["api.ornek.org"]`, Eylem: "sil ve yeniden kur", Dizinli: true},
+		{Adres: "terraform_data.x", Eylem: "güncelle", Alanlar: []string{"input", "output"}, Disarida: true}}
+	satirlar := planSatirlari("tofu-dokploy", d)
+	for _, s := range satirlar {
+		if err := rapor.Temiz(s.Ileti); err != nil || strings.Contains(s.Ileti, "ornek") {
+			t.Fatalf("temiz olmayan ya da anahtar taşıyan satır: %q", s.Ileti)
 		}
+	}
+	if satirlar[0].Ileti != "module m dokploy_domain d (dizinli): sil ve yeniden kur" ||
+		satirlar[1].Ileti != "terraform_data x: güncelle (input, output); OpenTofu dışında değişmişti, plan geri alabilir" {
+		t.Fatalf("satırlar: %q / %q", satirlar[0].Ileti, satirlar[1].Ileti)
 	}
 	var cok []degisim
 	for range enCokSatir + 5 {
@@ -402,7 +408,7 @@ func TestDokployVekili(t *testing.T) {
 		res.Body.Close()
 		return res.StatusCode
 	}
-	okur, err := dokployVekili(dk.URL, anahtar, true, func(string, ...any) {})
+	okur, err := dokployVekili(dk.URL, anahtar, []string{"application.one"}, []string{"application.update"}, true, func(string, ...any) {})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -415,19 +421,25 @@ func TestDokployVekili(t *testing.T) {
 			t.Fatalf("plan vekili %s geçirdi: %d", y, k)
 		}
 	}
-	if k := iste(okur, http.MethodGet, "/baska", okur.Anahtar); k != http.StatusForbidden {
-		t.Fatalf("/api dışı yol geçti")
+	for _, yol := range []string{"/baska", "/api/application.all", "/api/settings.readTraefikConfig", "/api/application.one/x"} {
+		if k := iste(okur, http.MethodGet, yol, okur.Anahtar); k != http.StatusForbidden {
+			t.Fatalf("izin listesi dışı yol geçti: %s", yol)
+		}
 	}
 	if k := iste(okur, http.MethodGet, "/api/application.one", "yanlis"); k != http.StatusUnauthorized {
 		t.Fatalf("koşu anahtarsız istek geçti")
 	}
-	yazar, err := dokployVekili(dk.URL, func(context.Context, bool) (string, error) { return "yeni", nil }, false, func(string, ...any) {})
+	yazar, err := dokployVekili(dk.URL, func(context.Context, bool) (string, error) { return "yeni", nil },
+		[]string{"application.one"}, []string{"application.update"}, false, func(string, ...any) {})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer yazar.Kapat()
 	if k := iste(yazar, http.MethodPost, "/api/application.update", yazar.Anahtar); k != 200 {
 		t.Fatalf("uygulama vekili yazmayı geçirmedi: %d", k)
+	}
+	if k := iste(yazar, http.MethodPost, "/api/application.delete", yazar.Anahtar); k != http.StatusForbidden {
+		t.Fatalf("listede olmayan yazma geçti: %d", k)
 	}
 	for _, g := range gelen {
 		if strings.Contains(g, okur.Anahtar) || strings.Contains(g, yazar.Anahtar) {
@@ -487,7 +499,7 @@ func TestYedekSifresizStateKopyalanmaz(t *testing.T) {
 	m := sahteMotor(t, s)
 	y := &sayanYedek{}
 	m.Yedek = y
-	_ = os.MkdirAll(m.State, 0o700)
+	_ = os.MkdirAll(m.tofuDizini(), 0o700)
 	_ = os.WriteFile(m.statePath(), []byte(`{"version":4,"resources":[]}`), 0o600)
 	m.yedekle(context.Background())
 	if y.n != 0 {
@@ -578,6 +590,86 @@ func TestSarmalayiciReddeder(t *testing.T) {
 	} {
 		if err := SarmalayiciCalistir(d.arglar, strings.NewReader(d.giris)); err == nil {
 			t.Fatalf("kabul edildi: %v %q", d.arglar, d.giris)
+		}
+	}
+}
+
+// kotuTofu yalıtımlı birimde koşan kötü niyetli kodu taklit eder: yazabildiği dizinlere ajanın dosyalarını gösteren
+// sembolik bağlantılar bırakır.
+type kotuTofu struct {
+	sahteTofu
+	kurban string
+}
+
+func (k *kotuTofu) Calistir(ctx context.Context, tofu string, is Is) (Sonuc, error) {
+	s, err := k.sahteTofu.Calistir(ctx, tofu, is)
+	if is.Arglar[0] == "show" {
+		p := filepath.Join(is.Calisma, "plan.tfplan")
+		_ = os.Remove(p)
+		_ = os.Symlink(k.kurban, p)
+	}
+	if is.Arglar[0] == "plan" {
+		_ = os.Remove(filepath.Join(is.State, "terraform.tfstate"))
+		_ = os.Symlink(k.kurban, filepath.Join(is.State, "terraform.tfstate"))
+		// Ajanın dosyaları yalıtımlı dizinde değil: buradaki bağlantılar hiçbir şeyi etkilemez.
+		_ = os.Symlink(filepath.Dir(k.kurban), filepath.Join(is.State, "planlar"))
+		_ = os.Symlink(k.kurban, filepath.Join(is.State, "son-yedek"))
+	}
+	return s, err
+}
+
+func TestYalitimliDizindekiBaglantiIzlenmez(t *testing.T) {
+	kurbanDizin := t.TempDir()
+	kurban := filepath.Join(kurbanDizin, "secret_id")
+	if err := os.WriteFile(kurban, []byte(`{"encrypted_data":"x","encryption_version":"v0"} gizli`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 25 {
+		_ = os.WriteFile(filepath.Join(kurbanDizin, fmt.Sprintf("dosya-%02d", i)), []byte("x"), 0o600)
+	}
+	k := &kotuTofu{sahteTofu: sahteTofu{planKodu: 2, gosterim: gosterimDegisen}, kurban: kurban}
+	m := sahteMotor(t, &k.sahteTofu)
+	m.Calistirici = k
+	y := &sayanYedek{}
+	m.Yedek = y
+	g := motor.Girdi{Commit: strings.Repeat("a", 40), Dizin: iyiIcerik(t)}
+	if _, err := m.Planla(context.Background(), g); err == nil {
+		t.Fatal("bağlantıya dönüşmüş plan dosyası okundu")
+	}
+	m.yedekle(context.Background())
+	m.yedekTazele(context.Background())
+	if y.n != 0 {
+		t.Fatal("bağlantı gösteren state yedeklendi")
+	}
+	b, _ := os.ReadFile(kurban)
+	if !strings.HasSuffix(string(b), " gizli") {
+		t.Fatal("kurban dosyası değişti")
+	}
+	es, _ := os.ReadDir(kurbanDizin)
+	if len(es) != 26 {
+		t.Fatalf("kurban dizininden dosya silindi: %d", len(es))
+	}
+	_ = filepath.WalkDir(m.State, func(p string, e os.DirEntry, err error) error {
+		if err == nil && !e.IsDir() && e.Type().IsRegular() {
+			if c, _ := os.ReadFile(p); strings.Contains(string(c), "gizli") {
+				t.Fatalf("kurbanın içeriği ajan dizinine kopyalandı: %s", p)
+			}
+		}
+		return nil
+	})
+}
+
+func TestGuvenliOku(t *testing.T) {
+	d := t.TempDir()
+	_ = os.WriteFile(filepath.Join(d, "duz"), []byte("x"), 0o600)
+	_ = os.Symlink(filepath.Join(d, "duz"), filepath.Join(d, "baglanti"))
+	_ = os.Mkdir(filepath.Join(d, "dizin"), 0o700)
+	if b, err := guvenliOku(filepath.Join(d, "duz")); err != nil || string(b) != "x" {
+		t.Fatalf("düz dosya: %q %v", b, err)
+	}
+	for _, ad := range []string{"baglanti", "dizin", "yok"} {
+		if _, err := guvenliOku(filepath.Join(d, ad)); err == nil {
+			t.Fatalf("%s okundu", ad)
 		}
 	}
 }

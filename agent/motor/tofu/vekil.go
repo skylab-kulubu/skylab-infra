@@ -11,7 +11,9 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -160,6 +162,27 @@ func baoVekili(baoAdresi, transitYolu, anahtar string, giris BaoGirisi, gunluk f
 		"/v1/" + strings.Trim(transitYolu, "/") + "/datakey/plaintext/" + anahtar: true,
 		"/v1/" + strings.Trim(transitYolu, "/") + "/decrypt/" + anahtar:           true,
 	}
+	// Token koşu boyunca kısa süre (iki dakika; AppRole token'ının ömrü beş dakika) bellekte tutulur, her istekte
+	// yeni giriş açılmaz.
+	var (
+		tmu  sync.Mutex
+		tok  openbao.Token
+		alma time.Time
+		dolu bool
+	)
+	tokenAl := func(ctx context.Context) (openbao.Token, error) {
+		tmu.Lock()
+		defer tmu.Unlock()
+		if dolu && time.Since(alma) < 2*time.Minute {
+			return tok, nil
+		}
+		t, err := giris(ctx)
+		if err != nil {
+			return openbao.Token{}, err
+		}
+		tok, alma, dolu = t, time.Now(), true
+		return t, nil
+	}
 	return vekilBaslat("X-Vault-Token", func(w http.ResponseWriter, r *http.Request, v *vekil) {
 		if (r.Method != http.MethodPut && r.Method != http.MethodPost) || !izinli[r.URL.Path] || r.URL.RawQuery != "" {
 			v.reddedilen.Add(1)
@@ -172,7 +195,7 @@ func baoVekili(baoAdresi, transitYolu, anahtar string, giris BaoGirisi, gunluk f
 			http.Error(w, "vekil: gövde", http.StatusBadRequest)
 			return
 		}
-		tok, err := giris(r.Context())
+		tok, err := tokenAl(r.Context())
 		if err != nil {
 			gunluk("OpenBao vekili: giriş: %v", err)
 			http.Error(w, "vekil: OpenBao girişi", http.StatusBadGateway)
@@ -196,16 +219,18 @@ func baoVekili(baoAdresi, transitYolu, anahtar string, giris BaoGirisi, gunluk f
 // DokployAnahtari ajanın Dokploy API anahtarını verir (taze: önbelleği atlayıp OpenBao'dan yeniden oku).
 type DokployAnahtari func(ctx context.Context, taze bool) (string, error)
 
-// dokployVekili sağlayıcının Dokploy isteklerini karşılar: yalnız /api/ altı; yalnizOkuma ise yalnız GET (plan).
-// Gerçek anahtar her istekte eklenir; 401 ya da 403 alan okuma anahtarı tazeleyip bir kez yeniden denenir (anahtar
-// gece dönebilir).
-func dokployVekili(dokployAdresi string, anahtar DokployAnahtari, yalnizOkuma bool, gunluk func(string, ...any)) (*vekil, error) {
+// dokployVekili sağlayıcının Dokploy isteklerini karşılar: yalnız kökün izin listesindeki uçlar (/api/<uç>); planda
+// (yalnizOkuma) yalnız okuma uçlarına GET, uygulamada ek olarak yazma uçları. Gerçek anahtar her istekte eklenir; 401 ya
+// da 403 alan okuma anahtarı tazeleyip bir kez yeniden denenir (anahtar gece dönebilir).
+func dokployVekili(dokployAdresi string, anahtar DokployAnahtari, okuma, yazma []string, yalnizOkuma bool, gunluk func(string, ...any)) (*vekil, error) {
 	return vekilBaslat("x-api-key", func(w http.ResponseWriter, r *http.Request, v *vekil) {
-		okuma := r.Method == http.MethodGet || r.Method == http.MethodHead
-		if !strings.HasPrefix(r.URL.Path, "/api/") || strings.Contains(r.URL.Path, "..") || (yalnizOkuma && !okuma) {
+		uc, uygun := strings.CutPrefix(r.URL.Path, "/api/")
+		okumaIstegi := r.Method == http.MethodGet && slices.Contains(okuma, uc)
+		yazmaIstegi := !yalnizOkuma && r.Method == http.MethodPost && slices.Contains(yazma, uc)
+		if !uygun || strings.Contains(uc, "/") || (!okumaIstegi && !yazmaIstegi) {
 			v.reddedilen.Add(1)
 			gunluk("Dokploy vekili reddetti: %s %s", r.Method, r.URL.Path)
-			http.Error(w, "vekil: izinsiz istek (plan yalnız okur)", http.StatusForbidden)
+			http.Error(w, "vekil: izinsiz istek", http.StatusForbidden)
 			return
 		}
 		govde, err := govdeOku(r)
@@ -229,7 +254,7 @@ func dokployVekili(dokployAdresi string, anahtar DokployAnahtari, yalnizOkuma bo
 				http.Error(w, "vekil: Dokploy", http.StatusBadGateway)
 				return
 			}
-			if okuma && deneme == 0 && (res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden) {
+			if okumaIstegi && deneme == 0 && (res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden) {
 				res.Body.Close()
 				continue
 			}
