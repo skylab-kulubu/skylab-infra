@@ -1,6 +1,6 @@
 name: Deneme — onay ve toplu yayın itişi
 
-# ADR 0105 bilet 02/03 kabul denemesi. Elle başlatılır ve production ortamının onayını bekler (onay yalnız GitHub
+# Yayın hattının onay ve App itişi kabul denemesi (ADR 0105). Elle başlatılır ve production ortamının onayını bekler (onay yalnız GitHub
 # arayüzünde verilir; API ile onay yasak). Onaydan sonra:
 #   1. Bu koşunun onay kaydını API'den okur (yayın ajanının onay denetiminin provası): onaylayan ve ortam.
 #   2. app_denemesi açıksa skylab-release kurulumunun depolarını basar (KURULUM DEPOLARI) ve App'in kurulum token'ıyla (yalnız bu depo; contents ve workflows yazma) bir

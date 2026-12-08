@@ -121,7 +121,7 @@ func govdeler(t *testing.T, prs ...string) []Govde {
 	return g
 }
 
-// Kabul (bilet 04): 6 Aralık toplu yayınının (ops/wizards/toplu-2026-12-06-wizard.sh) DEPS ve KC_ROL değerleri
+// Kabul denemesi: 6 Aralık toplu yayınının (ops/wizards/toplu-2026-12-06-wizard.sh) DEPS ve KC_ROL değerleri
 // PR gövdelerinin yayın satırlarından aynen. Gövdeler o PR'ların Yayın/Bağımlılık bölümlerinin kısaltılmışı ve
 // bölümün yapılandırılmış satırlarla yazılmış halidir (eski gövdelerde satır biçimi yoktu; değerleri orkestratör
 // bu bölümlerden elle yazıyordu).

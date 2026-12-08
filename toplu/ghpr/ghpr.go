@@ -1,5 +1,5 @@
 // Package ghpr toplu yayının (release train) PR'ı GitHub REST API'sinden okuduğu ince katmandır: toplu/etiket ve toplu/prsatir
-// için girdi toplar, karar vermez. Yalnız okur (GET); jeton çağırandan gelir (bilet 08 bağlar).
+// için girdi toplar, karar vermez. Yalnız okur (GET); jeton çağırandan gelir.
 package ghpr
 
 import (

@@ -1,6 +1,6 @@
 # skylab-infra
 
-SKY LAB'in yayın hattı ve platform ayarları ([ADR 0105](https://github.com/skylab-kulubu/e-skylab/tree/main/docs/adr)).
+SKY LAB'in yayın hattı ve platform ayarları. Production'a giden her değişiklik onaylı bir GitHub hattından geçer, sunucudaki yayın ajanı onu buradan çekip uygular ([ADR 0105](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0105-production-changes-go-through-an-approved-github-pipeline-and-a-pull-agent-applies-them-on-the-server.md)).
 
 - **Toplu yayın (release train):** ürünleri production'a çıkaran iş akışı. Onay ortamları `production`, `production-keycloak` ve `production-config`; onay yalnız GitHub arayüzünde verilir.
 - **Yayın ajanı (`skylab-deployer`):** sunucuda çalışır, onaylı kayıtları ve istenen durumu bu depodan çeker.

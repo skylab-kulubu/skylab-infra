@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# CI-5 (ADR 0105): bu depo herkese açık; içeriği şu kurallara uyar. Çıkış 0 temiz, 1 bulgu, 2 kullanım hatası.
+# Herkese açık depo taraması (yayın hattının CI-5 denetimi, ADR 0105): bu depo herkese açık; içeriği şu kurallara uyar. Çıkış 0 temiz, 1 bulgu, 2 kullanım hatası.
 #   ip       IPv4/IPv6 adresi yok. İzinli: döngü, özel ağlar (RFC 1918, 100.64/10, 169.254/16), belge örnekleri
 #            (RFC 5737, 2001:db8::/32), 0.0.0.0 ve 255.x maskeleri. OID ve sürüm gibi dört parçalı olmayan diziler sayılmaz.
 #   eposta   Kişisel e-posta adresi yok. İzinli: example/test/invalid alanları, GitHub noreply adresleri, ssh biçimi

@@ -1,6 +1,7 @@
 name: CI-5
 
-# ADR 0105 CI-5. Bu depo herkese açık; her PR'da ve main'de:
+# Bu depo herkese açık; sır, IP adresi ya da kişisel e-posta girmesin diye her PR'da ve main'de iki iş koşar
+# (yayın hattının CI-5 denetimi, ADR 0105):
 #   tarama  gitleaks (koşunun HEAD geçmişi), IP ve kişisel e-posta taraması (ci/tara.sh)
 #   yapi    iş akışı kuralları (pull_request_target yok, her uses tam SHA), Forms kaynağı yasağı, actionlint, shellcheck
 # İkisi de main'in zorunlu denetimidir (ruleset "main").
