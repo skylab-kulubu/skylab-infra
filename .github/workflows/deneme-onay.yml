@@ -3,7 +3,7 @@ name: Deneme — onay ve tren itişi
 # ADR 0105 bilet 02/03 kabul denemesi. Elle başlatılır ve production ortamının onayını bekler (onay yalnız GitHub
 # arayüzünde verilir; API ile onay yasak). Onaydan sonra:
 #   1. Bu koşunun onay kaydını API'den okur (yayın ajanının onay denetiminin provası): onaylayan ve ortam.
-#   2. app_denemesi açıksa skylab-release App'inin kurulum token'ıyla (yalnız bu depo, yalnız contents: write) bir
+#   2. app_denemesi açıksa skylab-release kurulumunun depolarını basar (KURULUM DEPOLARI) ve App'in kurulum token'ıyla (yalnız bu depo, yalnız contents: write) bir
 #      deneme dalı açar ve bunun push iş akışını (deneme-itis.yml) tetiklediğini görür. GITHUB_TOKEN'ın itişi iş akışı
 #      tetiklemez, App'inki tetikler; tren production push'larını buna dayandırır. Deneme dalı hemen silinir.
 on:
@@ -43,6 +43,28 @@ jobs:
           { echo "### Onay"; printf '%s' "$o" | jq -r '.[] | "- \(.kim): \(.ortamlar | join(", "))"'; } >> "$GITHUB_STEP_SUMMARY"
           printf '%s' "$o" | jq -r '.[] | "onaylayan: \(.kim) (\(.ortamlar | join(", ")))"'
           echo "ONAY: GEÇTİ"
+
+      - name: skylab-release kurulumunun depoları (salt okur token)
+        if: inputs.app_denemesi
+        id: liste
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.SKYLAB_RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.SKYLAB_RELEASE_APP_PRIVATE_KEY }}
+          owner: skylab-kulubu
+          permission-metadata: read
+
+      # repositories verilmez: token kurulumun bütün depolarını görür, fazla seçilmiş depo da listede çıkar
+      # (sihirbazın --deneme/--denetle karşılaştırması bu satırı okur).
+      - name: Kurulum depoları
+        if: inputs.app_denemesi
+        env:
+          GH_TOKEN: ${{ steps.liste.outputs.token }}
+        run: |
+          set -euo pipefail
+          d=$(gh api --paginate 'installation/repositories?per_page=100' --jq '.repositories[].name' | sort | paste -sd' ' -)
+          echo "KURULUM DEPOLARI: $d"
+          echo "### Kurulum depoları: $d" >> "$GITHUB_STEP_SUMMARY"
 
       - name: skylab-release kurulum token'ı
         if: inputs.app_denemesi

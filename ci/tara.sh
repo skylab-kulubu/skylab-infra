@@ -63,10 +63,10 @@ ip_tara() {
 
 eposta_tara() {
   local satir='' dosya='' no='' adres='' izinli=''
-  [[ -f ci/izinli-eposta.liste ]] && izinli=$(grep -vE '^[[:space:]]*(#|$)' ci/izinli-eposta.liste | tr 'A-Z' 'a-z' || true)
+  [[ -f ci/izinli-eposta.liste ]] && izinli=$(grep -vE '^[[:space:]]*(#|$)' ci/izinli-eposta.liste | tr '[:upper:]' '[:lower:]' || true)
   while IFS= read -r satir; do
     dosya=${satir%%:*}; satir=${satir#*:}; no=${satir%%:*}; adres=${satir#*:}
-    adres=$(printf '%s' "$adres" | tr 'A-Z' 'a-z')
+    adres=$(printf '%s' "$adres" | tr '[:upper:]' '[:lower:]')
     case $adres in
       *@example.com|*@example.org|*@example.net|*.example|*.invalid|*.test|*@*.example.com) continue ;;
       *@users.noreply.github.com|noreply@github.com|git@github.com) continue ;;
