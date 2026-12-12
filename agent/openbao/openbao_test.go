@@ -9,8 +9,47 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
+
+func TestOpenBaoYonlendirmeIzlemez(t *testing.T) {
+	var ikinci atomic.Int32
+	hedef := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		ikinci.Add(1)
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer hedef.Close()
+	for _, kod := range []int{301, 302, 303, 307, 308} {
+		t.Run(fmt.Sprint(kod), func(t *testing.T) {
+			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Location", hedef.URL+"/hedef")
+				if r.URL.Path == "/v1/kv/data/bozuk" {
+					w.Header().Set("Location", "/hedef%zz")
+				}
+				w.WriteHeader(kod)
+				fmt.Fprint(w, "ham-govde")
+			}))
+			defer s.Close()
+			for _, h := range []*http.Client{nil, s.Client()} {
+				i := &Istemci{Adres: s.URL, HTTP: h}
+				ctx, tok := t.Context(), SabitToken("deneme")
+				_, giris := i.Giris(ctx, "rol", "deneme")
+				_, oku := i.KVOku(ctx, tok, "kv", "kayit")
+				_, bozuk := i.KVOku(ctx, tok, "kv", "bozuk")
+				i.Iptal(ctx, tok)
+				for _, err := range []error{giris, oku, bozuk} {
+					if err == nil || strings.Contains(err.Error(), "ham-govde") || strings.Contains(err.Error(), "/hedef") {
+						t.Error("yönlendirme kabul edildi veya hata metninde yanıt bilgisi var")
+					}
+				}
+				if ikinci.Load() != 0 || (h != nil && h.CheckRedirect != nil) {
+					t.Error("ikinci uç çağrıldı veya paylaşılan istemci değiştirildi")
+				}
+			}
+		})
+	}
+}
 
 func TestGirisVeOkuma(t *testing.T) {
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -4,13 +4,90 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/skylab-kulubu/skylab-infra/agent/docker"
 )
+
+func TestDokployAdresi(t *testing.T) {
+	var port, kesif, anahtar, istek atomic.Int32
+	dk := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		kesif.Add(1)
+		if r.URL.Path != "/services/dokploy" || r.Header.Get("x-api-key") != "" {
+			t.Error("Docker sorgusunun hedefi veya başlığı yanlış")
+		}
+		fmt.Fprintf(w, `{"Spec":{"Name":"dokploy"},"Endpoint":{"Ports":[{"Protocol":"tcp","TargetPort":3000,"PublishedPort":%d}]}}`, port.Load())
+	}))
+	defer dk.Close()
+	dp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		istek.Add(1)
+		if r.Header.Get("x-api-key") != "deneme" || r.URL.Path != "/api/project.all" {
+			t.Error("Dokploy isteği beklenenden farklı")
+		}
+		fmt.Fprint(w, "[]")
+	}))
+	defer dp.Close()
+	ctx := t.Context()
+	d := &docker.Istemci{Taban: dk.URL}
+	var degistir bool
+	oku := func(context.Context, bool) (string, error) {
+		anahtar.Add(1)
+		if degistir {
+			port.Store(0)
+		}
+		return "deneme", nil
+	}
+	// Yönetici adresi açıkça verdiyse keşif yapılmaz.
+	sabit, err := dokployIstemcisi(ctx, dp.URL, d, oku)
+	if err != nil || sabit.Ulasilabilir(ctx) != nil || kesif.Load() != 0 || istek.Load() != 1 {
+		t.Fatal("açık Dokploy adresi kullanılmadı")
+	}
+	if _, err := dokployIstemcisi(ctx, "", d, oku); err == nil || anahtar.Load() != 1 {
+		t.Fatal("geçersiz portta durmadı")
+	}
+	port.Store(int32(dp.Listener.Addr().(*net.TCPAddr).Port))
+	otomatik, err := dokployIstemcisi(ctx, "", d, oku)
+	if err != nil || otomatik.Taban != dp.URL || otomatik.Ulasilabilir(ctx) != nil || istek.Load() != 2 {
+		t.Fatal("doğrulanan yerel adrese ulaşılamadı")
+	}
+	iptal, dur := context.WithCancel(ctx)
+	dur()
+	sureDoldu, birak := context.WithDeadline(ctx, time.Time{})
+	defer birak()
+	for _, c := range []context.Context{iptal, sureDoldu} {
+		if _, err := dokployIstemcisi(c, "", d, oku); !errors.Is(err, c.Err()) {
+			t.Error("keşif kesildiğinde bağlam hatası kayboldu")
+		}
+		if err := otomatik.Ulasilabilir(c); !errors.Is(err, c.Err()) {
+			t.Error("port denetimi kesildiğinde bağlam hatası kayboldu")
+		}
+	}
+	// Ajan çalışırken port değişirse eski adres hâlâ yanıt verse bile kullanılmamalı.
+	port.Store(port.Load()%65535 + 1)
+	if err := otomatik.Ulasilabilir(ctx); err == nil {
+		t.Fatal("eski hedef kullanıldı")
+	}
+	// Sağlayıcı vekili de aynı anahtar işlevini çağırır.
+	if _, err := otomatik.Anahtar(ctx, true); err == nil || anahtar.Load() != 2 || istek.Load() != 2 {
+		t.Fatal("hedef değişince anahtar alındı veya istek gönderildi")
+	}
+	// OpenBao yanıtı beklenirken eşleme kaybolabilir.
+	port.Store(int32(dp.Listener.Addr().(*net.TCPAddr).Port))
+	degistir = true
+	if err := otomatik.Ulasilabilir(ctx); err == nil || istek.Load() != 2 {
+		t.Fatal("anahtar alınırken kaybolan hedefe istek gönderildi")
+	}
+}
 
 // Komutun gerçek sinyal ve çıkış yolunu ayrı süreçte, herhangi bir hizmete bağlanmadan sınar.
 func TestOlcumIptalCikisi(t *testing.T) {

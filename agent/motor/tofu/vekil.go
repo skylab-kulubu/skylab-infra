@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/skylab-kulubu/skylab-infra/agent/internal/kimlikli"
 	"github.com/skylab-kulubu/skylab-infra/agent/openbao"
 )
 
@@ -113,10 +114,7 @@ func gonder(r *http.Request, hedef string, govde []byte, ekle func(*http.Request
 	if err := ekle(req); err != nil {
 		return nil, err
 	}
-	h := &http.Client{Timeout: 2 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error {
-		return http.ErrUseLastResponse
-	}}
-	res, err := h.Do(req)
+	res, err := kimlikli.Gonder(&http.Client{Timeout: 2 * time.Minute}, req)
 	if err != nil {
 		var ue *url.Error
 		if errors.As(err, &ue) {
