@@ -1,8 +1,8 @@
 # skylab-infra
 
-SKY LAB'in yayın hattı ve platform ayarları. Production'a giden her değişiklik onaylı bir GitHub hattından geçer, sunucudaki yayın ajanı onu buradan çekip uygular ([ADR 0105](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0105-production-changes-go-through-an-approved-github-pipeline-and-a-pull-agent-applies-them-on-the-server.md)).
+SKY LAB'in yayın hattı ve platform ayarları. [Onaylı yayın tasarımına](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0105-production-changes-go-through-an-approved-github-pipeline-and-a-pull-agent-applies-them-on-the-server.md) geçiş sürüyor. Yayın ajanı gölge kipte çalışıyor. Ürünleri hâlâ yayın sihirbazları dağıtıyor.
 
-- **Toplu yayın (release train):** ürünleri production'a çıkaran iş akışı. Onay ortamları `production`, `production-keycloak` ve `production-config`; onay yalnız GitHub arayüzünde verilir.
+- [**Toplu yayın**](toplu/README.md) varsayılan olarak kapalıdır. Elle başlatıldığında yalnız `skymail-frontend` için plan hazırlar. GitHub arayüzünde `production` onayı verildiğinde planı yeniden doğrular. Dağıtım yapmaz.
 - **Yayın ajanı (`skylab-deployer`):** sunucuda çalışır, onaylı kayıtları ve istenen durumu bu depodan çeker.
 - **İstenen durum:** Dokploy ve Cloudflare (OpenTofu), sunucu dosyaları (Ansible), RabbitMQ tanımları.
 

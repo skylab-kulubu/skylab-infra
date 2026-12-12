@@ -1,0 +1,111 @@
+package imaj
+
+import (
+	"context"
+	"errors"
+	"io"
+	"mime"
+	"net/http"
+	"os"
+	"os/exec"
+	"regexp"
+	"time"
+
+	"github.com/skylab-kulubu/skylab-infra/agent/ghcr"
+)
+
+var kaynakEtiketi = regexp.MustCompile("^sha-[0-9a-f]{7}$")
+
+// Istemci yalnız pilotun GHCR etiketlerini, imaj kanıtını ve sandbox
+// sağlığını okur. GitHub jetonu yalnız kanıt doğrulayıcısına verilir.
+type Istemci struct {
+	Jeton    string
+	tasiyici http.RoundTripper
+}
+
+func (i Istemci) httpIstemcisi() *http.Client {
+	return &http.Client{
+		Transport:     i.tasiyici,
+		Timeout:       20 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+}
+
+func (i Istemci) Ozet(ctx context.Context, ad, etiket string) (string, error) {
+	if ad != imaj || (etiket != "production" && !kaynakEtiketi.MatchString(etiket)) {
+		return "", errors.New("beklenmeyen imaj veya etiket")
+	}
+	h := i.httpIstemcisi()
+	h.Transport = dizinDenetimi{i.tasiyici}
+	g := ghcr.Istemci{HTTP: h}
+	return g.Ozet(ctx, ad, etiket)
+}
+
+// Ortak GHCR okuyucusu tek platformlu imajları da okuyabilir. Pilot
+// yalnız bir dizin bekler. Bu kural önceki production özeti için de geçerli.
+type dizinDenetimi struct{ alt http.RoundTripper }
+
+func (d dizinDenetimi) RoundTrip(r *http.Request) (*http.Response, error) {
+	if d.alt == nil {
+		d.alt = http.DefaultTransport
+	}
+	res, err := d.alt.RoundTrip(r)
+	if err != nil || r.Method != http.MethodHead || res.StatusCode != http.StatusOK {
+		return res, err
+	}
+	tur, _, err := mime.ParseMediaType(res.Header.Get("Content-Type"))
+	if err != nil || len(res.Header.Values("Content-Type")) != 1 || len(res.Header.Values("Docker-Content-Digest")) != 1 ||
+		(tur != "application/vnd.oci.image.index.v1+json" && tur != "application/vnd.docker.distribution.manifest.list.v2+json") {
+		res.Body.Close()
+		return nil, errors.New("GHCR imaj dizini ve özeti tekil olmalı")
+	}
+	return res, nil
+}
+
+func (i Istemci) Saglik(ctx context.Context, adres string) (int, error) {
+	if adres != sandbox {
+		return 0, errors.New("beklenmeyen sandbox adresi")
+	}
+	r, err := http.NewRequestWithContext(ctx, http.MethodGet, adres, nil)
+	if err != nil {
+		return 0, err
+	}
+	yanit, err := i.httpIstemcisi().Do(r)
+	if err != nil {
+		return 0, errors.New("sandbox sağlık adresine erişilemedi")
+	}
+	yanit.Body.Close()
+	return yanit.StatusCode, nil
+}
+
+// Dogrula ürünün ortak derleme akışındaki imza politikasını uygular.
+// Doğrulayıcıya etiket yerine dizin özeti verilir. Çıktı ve ortam
+// değişkenleri rapora taşınmaz, kişisel gh ayarları okunmaz.
+func (i Istemci) Dogrula(ctx context.Context, kaynakSHA, ozet string) error {
+	if !gecerliSHA(kaynakSHA) || !dizinOzeti.MatchString(ozet) || i.Jeton == "" {
+		return errors.New("imaj doğrulaması için kaynak, özet ve jeton gerekli")
+	}
+	ev, err := os.MkdirTemp("", "toplu-imaj-")
+	if err != nil {
+		return errors.New("imza denetimi için geçici dizin açılamadı")
+	}
+	defer os.RemoveAll(ev)
+	ctx, iptal := context.WithTimeout(ctx, time.Minute)
+	defer iptal()
+	c := exec.CommandContext(ctx, "gh", "attestation", "verify", "oci://"+imaj+"@"+ozet,
+		"--repo", depo, "--source-ref", "refs/heads/main", "--source-digest", kaynakSHA,
+		"--signer-workflow", imzalayan, "--deny-self-hosted-runners", "--format=json")
+	c.Dir = ev
+	c.Env = []string{"HOME=" + ev, "GH_TOKEN=" + i.Jeton, "GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1"}
+	cikti, err := c.StdoutPipe()
+	if err != nil || c.Start() != nil {
+		return errors.New("imza denetimi başlatılamadı")
+	}
+	const sinir = 8 << 20
+	ham, err := io.ReadAll(io.LimitReader(cikti, sinir+1))
+	cikti.Close()
+	if c.Wait() != nil || err != nil || len(ham) > sinir || !kanitGecerli(ham, kaynakSHA, ozet) {
+		return errors.New("imajın kaynak kanıtı doğrulanamadı")
+	}
+	return nil
+}

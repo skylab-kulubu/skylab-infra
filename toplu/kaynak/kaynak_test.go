@@ -1,0 +1,295 @@
+package kaynak
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/skylab-kulubu/skylab-infra/toplu/akis"
+)
+
+type gozlem struct {
+	imza     string
+	istekler []string
+	adaylar  []string
+}
+
+func (g *gozlem) Ozet(_ context.Context, _, etiket string) (string, error) {
+	if etiket == "production" {
+		return "sha256:" + strings.Repeat("8", 64), nil
+	}
+	return "sha256:" + strings.Repeat("9", 64), nil
+}
+func (g *gozlem) Dogrula(_ context.Context, sha, _ string) error { g.imza = sha; return nil }
+func (g *gozlem) Saglik(context.Context, string) (int, error)    { return 200, nil }
+
+func girdi(sha string) akis.Girdi {
+	return akis.Girdi{Urunler: []akis.Istek{{Ad: "skymail-frontend", KaynakSHA: sha}}, Ekip: []string{"ornekyazar", "ornekekip"}}
+}
+
+func deneme(t *testing.T, m map[string]any) (*Istemci, *gozlem) {
+	t.Helper()
+	i := Yeni("ornek")
+	g := &gozlem{}
+	i.dis = g
+	i.tasiyici = tasiyiciIslev(func(r *http.Request) (*http.Response, error) {
+		yol, ok := strings.CutPrefix(r.URL.Path, "/repos/"+ornekDepo)
+		if !ok || r.Method != "GET" || r.URL.Scheme != "https" || r.URL.Host != "api.github.com" || r.Header.Get("Authorization") != "Bearer ornek" || r.Body != nil {
+			t.Fatal("pilot dışında, kimliksiz veya yazan istek")
+		}
+		g.istekler = append(g.istekler, yol)
+		q := r.URL.Query()
+		switch yol {
+		case "/commits":
+			if q.Get("sha") != anaSHA {
+				t.Fatal("geçmiş main ucuna sabitlenmedi")
+			}
+		case "/actions/runs":
+			g.adaylar = append(g.adaylar, q.Get("head_sha"))
+			if q.Get("branch") != "main" || q.Get("event") != "push" || q.Has("status") {
+				t.Fatal("yanlış koşu süzgeci")
+			}
+		}
+		if strings.HasPrefix(yol, "/git/trees/") && q.Get("recursive") != "1" {
+			t.Fatal("ağaç eksik okunuyor")
+		}
+		v, varMi := m[yol]
+		if !varMi {
+			t.Fatalf("beklenmeyen yol %s", yol)
+		}
+		return yanit(v)
+	})
+	return i, g
+}
+
+func TestSabitKaynakVeIlkEbeveyn(t *testing.T) {
+	m := sahteGitHub(anaSHA)
+	gecmis := m["/commits"].([]any)
+	// Liste tarih sırasıyla gelir, yan dalın commit'i ilk ebeveyn zincirine giremez.
+	m["/commits"] = slices.Insert(gecmis, 1, any(map[string]any{
+		"sha": strings.Repeat("f", 40), "commit": map[string]any{"message": "yan dal (#20)", "tree": map[string]any{"sha": uretimAgac}}, "parents": []any{},
+	}))
+	i, g := deneme(t, m)
+	k, err := i.Oku(t.Context(), girdi(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(k) != 1 || k[0].Urun.KaynakSHA != anaSHA || k[0].Urun.Agac != anaAgac || k[0].Urun.OncekiProduction != uretimSHA || g.imza != anaSHA ||
+		len(k[0].Kapsam) != 2 || k[0].Kapsam[0].No != 11 || k[0].Kapsam[1].No != 12 {
+		t.Fatal("ana dal, production ve PR kanıtları eşleşmedi")
+	}
+	if _, err := i.Oku(t.Context(), girdi(strings.Repeat("f", 40))); err == nil {
+		t.Fatal("yan dal seçilebildi")
+	}
+}
+
+func TestSonYesilSecilirAmaAcikKaynakDegismez(t *testing.T) {
+	m := sahteGitHub(oncekiSHA)
+	i, g := deneme(t, m)
+	ilk := i.tasiyici
+	i.tasiyici = tasiyiciIslev(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Query().Get("head_sha") == anaSHA {
+			g.adaylar = append(g.adaylar, anaSHA)
+			return yanit(map[string]any{"total_count": 0, "workflow_runs": []any{}})
+		}
+		return ilk.RoundTrip(r)
+	})
+	k, err := i.Oku(t.Context(), girdi(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(k) != 1 || !slices.Equal(g.adaylar, []string{anaSHA, oncekiSHA}) || k[0].Urun.KaynakSHA != oncekiSHA || g.imza != oncekiSHA ||
+		!slices.Equal(k[0].Girmeyen, []int{12}) || slices.Contains(g.istekler, "/pulls/12") {
+		t.Fatal("son yeşil kaynak veya kapsam hatalı")
+	}
+	g.adaylar = nil
+	if k, err := i.Oku(t.Context(), girdi(anaSHA)); err == nil || k != nil || !slices.Equal(g.adaylar, []string{anaSHA}) {
+		t.Fatal("sabit kaynak başka denemeye kaydı")
+	}
+}
+
+func TestYanlisVeyaEksikKanitDurur(t *testing.T) {
+	type n = map[string]any
+	kosu := func(m n) n { return m["/actions/runs"].(n)["workflow_runs"].([]any)[0].(n) }
+	is := func(m n) n { return m["/actions/runs/21/attempts/2/jobs"].(n)["jobs"].([]any)[0].(n) }
+	for ad, boz := range map[string]func(n){
+		"yanlış dal":      func(m n) { m["/branches/main"].(n)["name"] = "yan" },
+		"yanlış geçmiş":   func(m n) { m["/commits"] = m["/commits"].([]any)[1:] },
+		"kopuk geçmiş":    func(m n) { m["/commits"].([]any)[0].(n)["parents"] = []any{} },
+		"yanlış birleşme": func(m n) { m["/pulls/11"].(n)["merge_commit_sha"] = anaSHA },
+		"başka PR":        func(m n) { m["/pulls/11"].(n)["number"] = 12 },
+		"başka depo":      func(m n) { m["/pulls/11"].(n)["base"].(n)["repo"] = n{"full_name": "baska/depo"} },
+		"eksik etiketler": func(m n) { delete(m["/pulls/11"].(n), "labels") },
+		"eksik olaylar":   func(m n) { m["/issues/11/events"] = nil },
+		"tarihsiz etiket": func(m n) {
+			l := n{"name": "yayina-hazir"}
+			m["/pulls/11"].(n)["labels"] = []any{l}
+			m["/issues/11/events"] = []any{n{"event": "labeled", "actor": n{"login": "ornekyazar"}, "label": l}}
+		},
+		"taşınan dosyanın eski adı eksik": func(m n) { m["/pulls/11/files"].([]any)[0].(n)["status"] = "renamed" },
+		"eksik dosyalar":                  func(m n) { m["/pulls/11"].(n)["changed_files"] = 2 },
+		"göçün eski yolu":                 func(m n) { m["/pulls/11/files"].([]any)[0].(n)["previous_filename"] = "drizzle/001.sql" },
+		"eksik ağaç":                      func(m n) { m["/git/trees/"+anaAgac].(n)["truncated"] = true },
+		"yanlış ağaç":                     func(m n) { m["/git/trees/"+anaAgac].(n)["sha"] = oncekiAgac },
+		"production göçü":                 func(m n) { m["/git/trees/"+uretimAgac].(n)["tree"].([]any)[0].(n)["path"] = "db/migrations/001.sql" },
+		"koşu deposu":                     func(m n) { kosu(m)["repository"] = n{"full_name": "baska/depo"} },
+		"çatal":                           func(m n) { kosu(m)["head_repository"] = n{"full_name": "baska/depo"} },
+		"koşu SHA":                        func(m n) { kosu(m)["head_sha"] = oncekiSHA },
+		"tanınmayan durum":                func(m n) { kosu(m)["status"] = "geçersiz"; kosu(m)["conclusion"] = nil },
+		"iş SHA":                          func(m n) { is(m)["head_sha"] = oncekiSHA },
+		"başka koşunun işi":               func(m n) { is(m)["run_id"] = 22 },
+		"başka denemenin işi":             func(m n) { is(m)["run_attempt"] = 1 },
+		"eksik iş":                        func(m n) { m["/actions/runs/21/attempts/2/jobs"].(n)["total_count"] = 2 },
+		"eksik koşu":                      func(m n) { m["/actions/runs"].(n)["total_count"] = 3 },
+		"eksik koşu sayısı":               func(m n) { delete(m["/actions/runs"].(n), "total_count") },
+	} {
+		t.Run(ad, func(t *testing.T) {
+			m := sahteGitHub(anaSHA)
+			boz(m)
+			i, g := deneme(t, m)
+			if k, err := i.Oku(t.Context(), girdi("")); err == nil || k != nil || len(g.adaylar) > 1 {
+				t.Fatalf("hatalı kanıt kabul edildi veya eski kaynak denendi, hata %v", err)
+			}
+		})
+	}
+}
+
+func TestGeriAlmaKaynakPRiniOkur(t *testing.T) {
+	m := sahteGitHub(oncekiSHA)
+	m["/branches/production"].(map[string]any)["commit"].(map[string]any)["commit"].(map[string]any)["tree"] = map[string]any{"sha": anaAgac}
+	i, g := deneme(t, m)
+	istek := girdi(oncekiSHA)
+	istek.GeriAl = true
+	k, err := i.Oku(t.Context(), istek)
+	if err != nil || len(k) != 1 || k[0].Urun.KaynakSHA != oncekiSHA || len(k[0].Kapsam) != 1 || k[0].Kapsam[0].No != 11 ||
+		!slices.Contains(g.istekler, "/git/trees/"+anaAgac) || slices.Contains(g.istekler, "/pulls/12") {
+		t.Fatalf("geri alma kapsamı yanlış, hata %v", err)
+	}
+}
+
+func TestEskiYesilYeniSonucuOrtemez(t *testing.T) {
+	type n = map[string]any
+	for _, durum := range []string{"failure", "skipped", "yinelenen", "başka SHA"} {
+		t.Run(durum, func(t *testing.T) {
+			m := sahteGitHub(anaSHA)
+			son := m["/actions/runs/22/attempts/2/jobs"].(n)
+			isler := son["jobs"].([]any)
+			ilk := []any{}
+			for j, v := range isler {
+				x := maps.Clone(v.(n))
+				x["id"], x["run_attempt"] = 120+j, 1
+				ilk = append(ilk, x)
+			}
+			m["/actions/runs/22/attempts/1/jobs"] = n{"total_count": 2, "jobs": ilk}
+			son["jobs"], son["total_count"] = isler[:1], 1
+			switch durum {
+			case "başka SHA":
+				ilk[1].(n)["head_sha"] = oncekiSHA
+			case "yinelenen":
+				ikinci := maps.Clone(isler[0].(n))
+				ikinci["id"] = 225
+				son["jobs"], son["total_count"] = []any{isler[0], ikinci}, 2
+			default:
+				isler[0].(n)["conclusion"] = durum
+			}
+			i, _ := deneme(t, m)
+			if k, err := i.Oku(t.Context(), girdi(anaSHA)); err == nil || k != nil {
+				t.Fatal("eski veya başka denemenin sonucu kabul edildi")
+			}
+		})
+	}
+}
+
+func TestSayfalarTamVeSabit(t *testing.T) {
+	type n = map[string]any
+	const kosuYolu = "/actions/runs"
+	const isYolu = "/actions/runs/21/attempts/2/jobs"
+	m := sahteGitHub(oncekiSHA)
+	// Zincir, iki zorunlu koşu, checks işi ve son PR dosyası ikinci sayfada.
+	gecmis := m["/commits"].([]any)
+	m["/commits"] = gecmis[1:]
+	m["/pulls/11"].(n)["changed_files"] = 101
+	kosular := m[kosuYolu].(n)
+	kosular["total_count"] = 102
+	isler := m[isYolu].(n)
+	isler["total_count"] = 101
+	yan := []any{gecmis[0]}
+	var diger, ek, dosyalar []any
+	for j := range 100 {
+		if j > 0 {
+			c := maps.Clone(gecmis[2].(n))
+			c["sha"] = fmt.Sprintf("%040x", 1000+j)
+			yan = append(yan, c)
+		}
+		k := maps.Clone(kosular["workflow_runs"].([]any)[0].(n))
+		k["id"], k["name"], k["path"] = 1000+j, "diğer", ".github/workflows/diger.yml"
+		diger = append(diger, k)
+		x := maps.Clone(isler["jobs"].([]any)[0].(n))
+		x["id"], x["name"] = 2000+j, "diğer"
+		ek = append(ek, x)
+		dosyalar = append(dosyalar, n{"filename": fmt.Sprintf("src/%d", j), "status": "added"})
+	}
+	ilk := n{"/commits": yan, kosuYolu: n{"total_count": 102, "workflow_runs": diger}, isYolu: n{"total_count": 101, "jobs": ek}, "/pulls/11/files": dosyalar}
+	i, _ := deneme(t, m)
+	tasiyici := i.tasiyici
+	i.tasiyici = tasiyiciIslev(func(r *http.Request) (*http.Response, error) {
+		yol := strings.TrimPrefix(r.URL.Path, "/repos/"+ornekDepo)
+		if v, varMi := ilk[yol]; varMi {
+			q := r.URL.Query()
+			if q.Get("per_page") != "100" || (yol == "/commits" && q.Get("sha") != anaSHA) || (yol == kosuYolu && q.Get("head_sha") != oncekiSHA) {
+				t.Fatal("sayfalama sabit kaynağa bağlı değil")
+			}
+			if q.Get("page") == "1" {
+				return yanit(v)
+			}
+			if q.Get("page") != "2" {
+				t.Fatal("sayfa numarası yanlış")
+			}
+		}
+		return tasiyici.RoundTrip(r)
+	})
+	if _, err := i.Oku(t.Context(), girdi(oncekiSHA)); err != nil {
+		t.Fatal(err)
+	}
+	kosular["total_count"] = 101
+	if _, err := i.Oku(t.Context(), girdi(oncekiSHA)); err == nil {
+		t.Fatal("sayfalar arasında kayıt sayısı değişti")
+	}
+	kosular["total_count"] = 102
+	m["/pulls/11/files"].([]any)[0].(n)["filename"] = "migrations/001.sql"
+	if _, err := i.Oku(t.Context(), girdi(oncekiSHA)); err == nil {
+		t.Fatal("ikinci sayfada göç atlandı")
+	}
+}
+
+func TestYanlisIstekVeYonlendirme(t *testing.T) {
+	for _, g := range []akis.Girdi{{}, girdi("kisa"), {Urunler: []akis.Istek{{Ad: "baska"}}}, {Urunler: girdi("").Urunler, GeriAl: true}} {
+		i, b := deneme(t, nil)
+		if _, err := i.Oku(t.Context(), g); err == nil || len(b.istekler) != 0 {
+			t.Fatal("yanlış girdide GitHub'a istek yapıldı")
+		}
+	}
+	for _, kod := range []int{0, 200, 302, 403} {
+		i, _ := deneme(t, nil)
+		sayi := 0
+		i.tasiyici = tasiyiciIslev(func(r *http.Request) (*http.Response, error) {
+			sayi++
+			if sayi > 1 {
+				t.Fatal("yönlendirme izlendi")
+			}
+			if kod == 0 {
+				return nil, errors.New("gizli")
+			}
+			return &http.Response{StatusCode: kod, Header: http.Header{"Location": {"https://example.invalid/gizli"}}, Body: io.NopCloser(strings.NewReader("gizli"))}, nil
+		})
+		if _, err := i.Oku(t.Context(), girdi("")); err == nil || strings.Contains(err.Error(), "gizli") || sayi != 1 {
+			t.Fatal("ağ hatası doğru sınırlandırılmadı")
+		}
+	}
+}

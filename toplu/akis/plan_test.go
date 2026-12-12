@@ -1,0 +1,230 @@
+package akis
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/skylab-kulubu/skylab-infra/agent/plan"
+	"github.com/skylab-kulubu/skylab-infra/agent/politika"
+)
+
+type okuma func(Girdi) ([]Kanit, error)
+
+func (f okuma) Oku(_ context.Context, g Girdi) ([]Kanit, error) { return f(g) }
+
+func istek() Girdi {
+	return Girdi{
+		Kosu: 312, Deneme: 2, KaynakCommit: strings.Repeat("1", 40), AjanSurumu: AjanSurumu,
+		Urunler: []Istek{{Ad: "skymail-frontend"}}, Ekip: []string{"ekip"},
+		Simdi: time.Date(2026, time.December, 11, 12, 10, 0, 0, time.UTC),
+	}
+}
+
+func ornek(Girdi) ([]Kanit, error) {
+	u := plan.Urun{
+		Ad: "skymail-frontend", KaynakSHA: strings.Repeat("a", 40), Agac: strings.Repeat("b", 40),
+		HedefOzet: "sha256:" + strings.Repeat("c", 64), OncekiOzet: "sha256:" + strings.Repeat("d", 64),
+		OncekiProduction: strings.Repeat("e", 40),
+	}
+	return []Kanit{{
+		Urun: u, Kapsam: []PR{{No: 32, Yazar: "katkici", Birlestiren: "ekip", SHA: u.KaynakSHA, BasSHA: strings.Repeat("f", 40), KanitOzeti: strings.Repeat("2", 64)}},
+		Girmeyen: []int{33}, UyariSayisi: 1,
+	}}, nil
+}
+
+func hazir(t *testing.T, g Girdi) Cikti {
+	t.Helper()
+	c, err := Hazirla(t.Context(), g, okuma(ornek))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func TestAjaninOkuduguPlan(t *testing.T) {
+	g := istek()
+	c := hazir(t, g)
+	p, err := plan.Ayristir(c.Plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Kosu != g.Kosu || p.Deneme != g.Deneme || p.KaynakCommit != g.KaynakCommit ||
+		p.AjanSurumu != AjanSurumu || p.Ortam != politika.OrtamProduction || p.Tur != string(politika.Toplu) ||
+		!p.Olusturma.Equal(g.Simdi) || p.SonGecerlilik.Sub(p.Olusturma) > politika.EnUzunPlanOmru ||
+		plan.Ozet(c.Plan) != c.Ozet || len(c.KanitOzeti) != 64 {
+		t.Fatalf("ajan sözleşmesi: %+v", p)
+	}
+	for _, beklenen := range []string{c.Ozet, c.KanitOzeti, "Kapsam", "#32", "Yazar `katkici`", "Birleştiren `ekip`", "Girmeyen", "#33",
+		"Göç", "lint", "Kapı", "kesinti", "Geri alma", "gölge"} {
+		if !strings.Contains(c.OnayMetni, beklenen) {
+			t.Errorf("onay ekranında %q yok", beklenen)
+		}
+	}
+	g.Simdi = g.Simdi.Add(time.Hour)
+	sabit := okuma(func(x Girdi) ([]Kanit, error) {
+		if x.Urunler[0].KaynakSHA != p.Urunler[0].KaynakSHA {
+			t.Fatal("onaylanan kaynak yeniden seçim için boşa bırakıldı")
+		}
+		return ornek(x)
+	})
+	yeni, err := Dogrula(t.Context(), g, sabit, c.Plan, c.Ozet, c.KanitOzeti)
+	if err != nil || !bytes.Equal(yeni.Plan, c.Plan) || g.Urunler[0].KaynakSHA != "" {
+		t.Fatalf("aynı plan doğrulanmadı veya giriş değişti: %v", err)
+	}
+}
+
+func TestGirdiHatasiOkumadanDurur(t *testing.T) {
+	for ad, degistir := range map[string]func(*Girdi){
+		"eksik ekip":      func(g *Girdi) { g.Ekip = nil },
+		"ürün yok":        func(g *Girdi) { g.Urunler = nil },
+		"başka ürün":      func(g *Girdi) { g.Urunler[0].Ad = "yabanci" },
+		"tekrar":          func(g *Girdi) { g.Urunler = append(g.Urunler, g.Urunler[0]) },
+		"deneme":          func(g *Girdi) { g.Deneme = 0 },
+		"koşu":            func(g *Girdi) { g.Kosu = -1 },
+		"geçersiz commit": func(g *Girdi) { g.KaynakCommit = "a" },
+		"dal":             func(g *Girdi) { g.Urunler[0].KaynakSHA = "main" },
+		"geri alma":       func(g *Girdi) { g.GeriAl = true },
+		"yasak göç":       func(g *Girdi) { g.YasakGoc = []string{"1"} },
+		"sürüm":           func(g *Girdi) { g.AjanSurumu = "v2.0.0" },
+		"saat":            func(g *Girdi) { g.Simdi = time.Time{} },
+	} {
+		t.Run(ad, func(t *testing.T) {
+			g := istek()
+			degistir(&g)
+			_, err := Hazirla(t.Context(), g, okuma(func(Girdi) ([]Kanit, error) {
+				t.Fatal("geçersiz girdide GitHub'a gidildi")
+				return nil, nil
+			}))
+			if err == nil {
+				t.Fatal("geçersiz girdi kabul edildi")
+			}
+		})
+	}
+}
+
+func TestOnaySonrasiDenetim(t *testing.T) {
+	g := istek()
+	c := hazir(t, g)
+	for ad, degistir := range map[string]func(*Girdi, *Cikti){
+		"bayt":    func(_ *Girdi, c *Cikti) { c.Plan = append(bytes.Clone(c.Plan), ' ') },
+		"kanıt":   func(_ *Girdi, c *Cikti) { c.KanitOzeti = c.Ozet },
+		"ürün":    func(g *Girdi, _ *Cikti) { g.Urunler[0].KaynakSHA = strings.Repeat("b", 40) },
+		"ortam":   func(g *Girdi, _ *Cikti) { g.KaynakCommit = strings.Repeat("a", 40) },
+		"deneme":  func(g *Girdi, _ *Cikti) { g.Deneme++ },
+		"koşu":    func(g *Girdi, _ *Cikti) { g.Kosu++ },
+		"eski":    func(g *Girdi, _ *Cikti) { g.Simdi = g.Simdi.Add(politika.EnUzunPlanOmru) },
+		"gelecek": func(g *Girdi, _ *Cikti) { g.Simdi = g.Simdi.Add(-time.Second) },
+		"kip":     func(g *Girdi, _ *Cikti) { g.GeriAl = true; g.Urunler[0].KaynakSHA = strings.Repeat("a", 40) },
+		"ekip":    func(g *Girdi, _ *Cikti) { g.Ekip = []string{"baska"} },
+		"ek alan": func(_ *Girdi, c *Cikti) {
+			c.Plan = append([]byte(`{"fazla":1,`), c.Plan[1:]...)
+			c.Ozet = plan.Ozet(c.Plan)
+		},
+		"çift ad": func(_ *Girdi, c *Cikti) {
+			c.Plan = append([]byte(`{"kosu":312,`), c.Plan[1:]...)
+			c.Ozet = plan.Ozet(c.Plan)
+		},
+	} {
+		t.Run(ad, func(t *testing.T) {
+			x, y := istek(), c
+			degistir(&x, &y)
+			if _, err := Dogrula(t.Context(), x, okuma(ornek), y.Plan, y.Ozet, y.KanitOzeti); err == nil {
+				t.Fatal("aynı plan sanıldı")
+			}
+		})
+	}
+}
+
+func TestKanitDegisirseDurur(t *testing.T) {
+	g := istek()
+	c := hazir(t, g)
+	for ad, degistir := range map[string]func(*Kanit){
+		"production":      func(k *Kanit) { k.Urun.OncekiProduction = strings.Repeat("6", 40) },
+		"önceki":          func(k *Kanit) { k.Urun.OncekiOzet = k.Urun.HedefOzet },
+		"hedef":           func(k *Kanit) { k.Urun.HedefOzet = k.Urun.OncekiOzet },
+		"ağaç":            func(k *Kanit) { k.Urun.Agac = strings.Repeat("1", 40) },
+		"kapsam":          func(k *Kanit) { k.Kapsam[0].Birlestiren = "baska" },
+		"yazar":           func(k *Kanit) { k.Kapsam[0].Yazar = "baska" },
+		"PR başı":         func(k *Kanit) { k.Kapsam[0].BasSHA = strings.Repeat("1", 40) },
+		"PR yayın satırı": func(k *Kanit) { k.Kapsam[0].KanitOzeti = strings.Repeat("3", 64) },
+		"uyarı":           func(k *Kanit) { k.UyariSayisi++ },
+		"kimlik":          func(k *Kanit) { k.Kapsam[0].Birlestiren = "gizli\n## GEÇTİ" },
+		"göç":             func(k *Kanit) { k.Gocler = []Goc{{}} },
+		"PR yok":          func(k *Kanit) { k.Kapsam = nil },
+	} {
+		t.Run(ad, func(t *testing.T) {
+			o := okuma(func(g Girdi) ([]Kanit, error) {
+				k, _ := ornek(g)
+				degistir(&k[0])
+				return k, nil
+			})
+			if _, err := Dogrula(t.Context(), g, o, c.Plan, c.Ozet, c.KanitOzeti); err == nil || strings.Contains(err.Error(), "gizli") {
+				t.Fatalf("değişen kanıt veya güvenilmeyen bilgi: %v", err)
+			}
+		})
+	}
+}
+
+func TestHamHataYayilmaz(t *testing.T) {
+	o := okuma(func(Girdi) ([]Kanit, error) { return nil, errors.New("gizli") })
+	if _, err := Hazirla(t.Context(), istek(), o); !errors.Is(err, ErrKanit) || strings.Contains(err.Error(), "gizli") {
+		t.Fatalf("dış hata: %v", err)
+	}
+}
+
+func TestSonradanBirlesenPRKapsamaGirmez(t *testing.T) {
+	g := istek()
+	c := hazir(t, g)
+	o := okuma(func(g Girdi) ([]Kanit, error) {
+		k, _ := ornek(g)
+		k[0].Girmeyen = append(k[0].Girmeyen, 37)
+		return k, nil
+	})
+	son, err := Dogrula(t.Context(), g, o, c.Plan, c.Ozet, c.KanitOzeti)
+	if err != nil || son.Ozet != c.Ozet || !strings.Contains(son.OnayMetni, "#33 #37") {
+		t.Fatalf("yeni PR kaynak sınırını etkiledi veya bildirilmedi: %v", err)
+	}
+}
+
+func TestGeriAlmaAyriOnayGerektirir(t *testing.T) {
+	g := istek()
+	g.Urunler[0].KaynakSHA = strings.Repeat("a", 40)
+	ileri := hazir(t, g)
+	g.GeriAl = true
+	geri := hazir(t, g)
+	if geri.KanitOzeti == ileri.KanitOzeti || !strings.Contains(geri.OnayMetni, "Geri alma yayını") {
+		t.Fatal("kip onaya bağlanmadı")
+	}
+	if _, err := Dogrula(t.Context(), g, okuma(ornek), geri.Plan, geri.Ozet, geri.KanitOzeti); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestOkuyucuTutarsizKanitDondurursePlanOlusmaz(t *testing.T) {
+	for ad, degistir := range map[string]func(*Kanit){
+		"katalog":              func(k *Kanit) { k.Urun.Ad = "baska" },
+		"kısa özet":            func(k *Kanit) { k.Urun.HedefOzet = "sha256:0123" },
+		"yanlış uç":            func(k *Kanit) { k.Kapsam[0].SHA = k.Urun.Agac },
+		"eksik PR kanıtı":      func(k *Kanit) { k.Kapsam[0].KanitOzeti = "" },
+		"PR numarası":          func(k *Kanit) { k.Girmeyen = []int{0} },
+		"çakışan kapsam":       func(k *Kanit) { k.Girmeyen = []int{32} },
+		"güvenilmeyen metin":   func(k *Kanit) { k.Kapsam[0].Birlestiren = "gizli\n## GEÇTİ" },
+		"yazar alanında metin": func(k *Kanit) { k.Kapsam[0].Yazar = "gizli\n## GEÇTİ" },
+	} {
+		t.Run(ad, func(t *testing.T) {
+			o := okuma(func(g Girdi) ([]Kanit, error) {
+				k, _ := ornek(g)
+				degistir(&k[0])
+				return k, nil
+			})
+			c, err := Hazirla(t.Context(), istek(), o)
+			if err == nil || len(c.Plan) > 0 || c.OnayMetni != "" || strings.Contains(err.Error(), "gizli") {
+				t.Fatalf("güvenilmeyen kanıt dışarı çıktı: %v", err)
+			}
+		})
+	}
+}

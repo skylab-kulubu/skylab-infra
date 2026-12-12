@@ -1,0 +1,199 @@
+package akis
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/skylab-kulubu/skylab-infra/agent/plan"
+	"github.com/skylab-kulubu/skylab-infra/agent/politika"
+)
+
+var (
+	// Okuyucunun ham hatası public iş özetine ya da günlüğüne taşınmaz.
+	ErrKanit   = errors.New("ürünün kapsamı, testleri, imaj kanıtı veya sandbox doğrulanamadı")
+	errGirdi   = errors.New("koşu veya gölge pilot girdileri geçersiz")
+	errPlan    = errors.New("işin kimliği, planın özeti veya geçerlilik süresi uyuşmuyor")
+	errDegisti = errors.New("onaylanan plan veya kapsam değişti, yeni plan gerekiyor")
+
+	sha       = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	ozet      = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	kullanici = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,38}$`)
+)
+
+// Hazirla yalnız okur. Onay ekranı ve yapıt aynı okumadan üretilir.
+func Hazirla(ctx context.Context, g Girdi, o Okuyucu) (Cikti, error) {
+	ortam, err := g.ortam()
+	if err != nil {
+		return Cikti{}, err
+	}
+	return hesapla(ctx, g, o, ortam, g.Simdi.UTC())
+}
+
+// Dogrula onay sonrası yeniden seçim yapmaz. Önce onaya sunulan baytları
+// ve koşu kimliğini doğrular, ardından sabit kaynakların kapılarını yeniden
+// denetler. Tam yeniden koşu yeni bir plan ve yeni bir onay gerektirir.
+func Dogrula(ctx context.Context, g Girdi, o Okuyucu, ham []byte, beklenen, kanitOzeti string) (Cikti, error) {
+	ortam, err := g.ortam()
+	if err != nil {
+		return Cikti{}, err
+	}
+	if len(ham) > politika.EnBuyukPlan || plan.Ozet(ham) != beklenen || !ozet.MatchString(kanitOzeti) {
+		return Cikti{}, errPlan
+	}
+	p, err := plan.Ayristir(ham)
+	if err != nil || p.Tur != string(politika.Toplu) || p.Ortam != ortam || p.Kosu != g.Kosu ||
+		p.Deneme != g.Deneme || p.KaynakCommit != g.KaynakCommit || p.AjanSurumu != g.AjanSurumu ||
+		g.Simdi.Before(p.Olusturma) || !g.Simdi.Before(p.SonGecerlilik) || len(p.Urunler) != len(g.Urunler) {
+		return Cikti{}, errPlan
+	}
+	g.Urunler = slices.Clone(g.Urunler)
+	for i, u := range p.Urunler {
+		if !g.Urunler[i].eslesir(u) {
+			return Cikti{}, errPlan
+		}
+		g.Urunler[i].KaynakSHA = u.KaynakSHA
+	}
+	c, err := hesapla(ctx, g, o, ortam, p.Olusturma)
+	if err != nil {
+		return Cikti{}, err
+	}
+	if !bytes.Equal(c.Plan, ham) || c.KanitOzeti != kanitOzeti {
+		return Cikti{}, errDegisti
+	}
+	return c, nil
+}
+
+func (g Girdi) ortam() (string, error) {
+	if g.Kosu <= 0 || g.Deneme < 1 || !sha.MatchString(g.KaynakCommit) || g.AjanSurumu != AjanSurumu ||
+		g.Simdi.IsZero() || len(g.Urunler) == 0 || len(g.Ekip) == 0 || len(g.YasakGoc) != 0 {
+		return "", errGirdi
+	}
+	for _, ad := range g.Ekip {
+		if !kullanici.MatchString(ad) {
+			return "", errGirdi
+		}
+	}
+	var ortam string
+	goruldu := make(map[string]bool)
+	for _, u := range g.Urunler {
+		p, ok := politika.UrunBul(u.Ad)
+		if !ok || p.Goc || goruldu[u.Ad] || (ortam != "" && ortam != p.Ortam) ||
+			((g.GeriAl || u.KaynakSHA != "") && !sha.MatchString(u.KaynakSHA)) {
+			return "", errGirdi
+		}
+		goruldu[u.Ad], ortam = true, p.Ortam
+	}
+	return ortam, nil
+}
+
+func (i Istek) eslesir(u plan.Urun) bool {
+	return i.Ad == u.Ad && (i.KaynakSHA == "" || i.KaynakSHA == u.KaynakSHA)
+}
+
+func (k Kanit) gecerli() bool {
+	if len(k.Kapsam) == 0 || len(k.Gocler) != 0 || k.UyariSayisi < 0 {
+		return false
+	}
+	numaralar := make(map[int]bool)
+	for _, pr := range k.Kapsam {
+		if pr.No <= 0 || numaralar[pr.No] || !pr.AdlarGecerli() ||
+			!sha.MatchString(pr.SHA) || !sha.MatchString(pr.BasSHA) || !ozet.MatchString(pr.KanitOzeti) {
+			return false
+		}
+		numaralar[pr.No] = true
+	}
+	for _, no := range k.Girmeyen {
+		if no <= 0 || numaralar[no] {
+			return false
+		}
+		numaralar[no] = true
+	}
+	return k.Kapsam[len(k.Kapsam)-1].SHA == k.Urun.KaynakSHA
+}
+
+func hesapla(ctx context.Context, g Girdi, o Okuyucu, ortam string, zaman time.Time) (Cikti, error) {
+	if o == nil || ctx.Err() != nil {
+		return Cikti{}, ErrKanit
+	}
+	kanitlar, err := o.Oku(ctx, g)
+	if err != nil || ctx.Err() != nil || len(kanitlar) != len(g.Urunler) {
+		return Cikti{}, ErrKanit
+	}
+	p := plan.Plan{
+		Surum: plan.Surum, Tur: string(politika.Toplu), Ortam: ortam,
+		Kosu: g.Kosu, Deneme: g.Deneme, KaynakCommit: g.KaynakCommit, AjanSurumu: g.AjanSurumu,
+		Olusturma: zaman, SonGecerlilik: zaman.Add(politika.EnUzunPlanOmru),
+	}
+	for i, k := range kanitlar {
+		if !g.Urunler[i].eslesir(k.Urun) || !k.gecerli() {
+			return Cikti{}, ErrKanit
+		}
+		p.Urunler = append(p.Urunler, k.Urun)
+	}
+	ham, err := json.Marshal(p)
+	if err != nil {
+		return Cikti{}, errPlan
+	}
+	if _, err := plan.Ayristir(ham); err != nil {
+		return Cikti{}, errPlan
+	}
+	c := Cikti{Plan: ham, Ozet: plan.Ozet(ham), Ortam: ortam}
+	// Ajanın plan biçimi ek alanları reddeder. Kapsam, geri alma kipi ve
+	// etiket denetiminin ekip listesi aynı işte ikinci bir özetle bağlanır.
+	// Kaynak sınırından sonra birleşen PR'lar bilgi amaçlıdır.
+	bagli := slices.Clone(kanitlar)
+	for i := range bagli {
+		bagli[i].Girmeyen = nil
+	}
+	kanit, err := json.Marshal(struct {
+		Plan     string
+		GeriAl   bool
+		Ekip     []string
+		Kanitlar []Kanit
+	}{c.Ozet, g.GeriAl, g.Ekip, bagli})
+	if err != nil {
+		return Cikti{}, ErrKanit
+	}
+	c.KanitOzeti = plan.Ozet(kanit)
+	c.OnayMetni = onayMetni(c, p, g.GeriAl, kanitlar)
+	return c, nil
+}
+
+func onayMetni(c Cikti, p plan.Plan, geriAl bool, kanitlar []Kanit) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Plan SHA-256 `%s`\n\nKanıt SHA-256 `%s`\n\n", c.Ozet, c.KanitOzeti)
+	fmt.Fprintf(&b, "## Toplu yayın · gölge pilot\n\nKoşu %d, deneme %d, ortam `%s`, ajan `%s`. Plan %s anına kadar geçerli.\n\n",
+		p.Kosu, p.Deneme, p.Ortam, p.AjanSurumu, p.SonGecerlilik.Format(time.RFC3339))
+	if geriAl {
+		b.WriteString("**Geri alma yayını.** Hedef önceki bir kaynak ağacıdır.\n\n")
+	}
+	for _, k := range kanitlar {
+		u := k.Urun
+		fmt.Fprintf(&b, "### %s\n\nKaynak `%s`, ağaç `%s`.\n\nProduction başı `%s`.\n\nİmaj `%s` → `%s`.\n\n",
+			u.Ad, u.KaynakSHA, u.Agac, u.OncekiProduction, u.OncekiOzet, u.HedefOzet)
+		b.WriteString("**Kapsam**\n\n")
+		for _, pr := range k.Kapsam {
+			fmt.Fprintf(&b, "- [#%d](https://github.com/%s/%s/pull/%d) · Yazar `%s` · Birleştiren `%s` · `%.12s`\n",
+				pr.No, politika.Sahip, u.Ad, pr.No, pr.Yazar, pr.Birlestiren, pr.SHA)
+		}
+		b.WriteString("\n**Girmeyen PR'lar**")
+		if len(k.Girmeyen) == 0 {
+			b.WriteString(" yok")
+		}
+		for _, no := range k.Girmeyen {
+			fmt.Fprintf(&b, " #%d", no)
+		}
+		b.WriteString("\n\n**Göçler ve lint** · Göç yok, lint gerekmiyor.\n\n")
+		fmt.Fprintf(&b, "**Kapı sonuçları** · Kaynak geçmişi, kapsam, etiketler, bağımlılıklar, CI, imaj kanıtı ve sandbox geçti. Uyarı sayısı %d.\n\n", k.UyariSayisi)
+	}
+	b.WriteString("**Beklenen kesinti** · Gölge doğrulama ürünlere yazmaz ve kesinti oluşturmaz.\n\n")
+	b.WriteString("**Geri alma planı** · Bu koşu dağıtım yapmaz. Gerçek yayında doğrulama başarısızsa önceki imaj özeti ve sağlık durumu doğrulanır.\n")
+	return b.String()
+}
