@@ -61,6 +61,10 @@ type ayar struct {
 }
 
 func main() {
+	komutSatiri(calistir)
+}
+
+func komutSatiri(calistir func(context.Context, string, ayar, io.Writer) error) {
 	if len(os.Args) < 2 {
 		fmt.Fprintln(os.Stderr, "kullanım: skylab-deployer calis|bir-kez|surum [seçenekler]")
 		os.Exit(64)
@@ -105,7 +109,12 @@ func main() {
 
 	ctx, dur := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer dur()
-	if err := calistir(ctx, komut, a, os.Stdout); err != nil && !errors.Is(err, context.Canceled) {
+	err := calistir(ctx, komut, a, os.Stdout)
+	if komut == "dokploy-olc" && (ctx.Err() != nil || errors.Is(err, context.Canceled)) {
+		fmt.Fprintln(os.Stderr, "skylab-deployer: ölçüm iptal edildi, raporu kullanmayın")
+		os.Exit(1)
+	}
+	if err != nil && !errors.Is(err, context.Canceled) {
 		fmt.Fprintln(os.Stderr, "skylab-deployer:", err)
 		os.Exit(1)
 	}

@@ -140,6 +140,13 @@ func (o *Olcum) Kos(ctx context.Context) (OlcumRaporu, error) {
 	defer k.Birak()
 	r = yeniOlcumRaporu()
 	err = o.olc(ctx, &r)
+	return o.sonuclandir(ctx, r, err)
+}
+
+func (o *Olcum) sonuclandir(ctx context.Context, r OlcumRaporu, err error) (OlcumRaporu, error) {
+	if err == nil {
+		err = ctx.Err()
+	}
 	r.Tamamlandi = err == nil
 	if yazim := o.yaz(r); yazim != nil {
 		r.Tamamlandi = false

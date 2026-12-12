@@ -154,6 +154,20 @@ func TestOlcumBasarisizRapor(t *testing.T) {
 	}
 }
 
+func TestOlcumIptalRaporu(t *testing.T) {
+	ctx, iptal := context.WithCancel(t.Context())
+	iptal()
+	o := &Olcum{Rapor: filepath.Join(t.TempDir(), "olcum.json")}
+	// Plan tamamlandıktan sonra, rapor hazırlanırken gelen iptal.
+	r, err := o.sonuclandir(ctx, yeniOlcumRaporu(), nil)
+	veri, okuma := os.ReadFile(o.Rapor)
+	var kayit map[string]any
+	if !errors.Is(err, context.Canceled) || r.Tamamlandi || okuma != nil ||
+		json.Unmarshal(veri, &kayit) != nil || kayit["tamamlandi"] != false {
+		t.Fatal("iptal edilen ölçüm tamamlanmış görünüyor")
+	}
+}
+
 func ornekProje(ad, id string, servisler ...any) map[string]any {
 	return map[string]any{"name": ad, "projectId": id, "env": "", "environments": []any{map[string]any{
 		"environmentId": "e" + id, "name": "production", "isDefault": true, "applications": servisler,
