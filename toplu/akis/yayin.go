@@ -2,6 +2,7 @@ package akis
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -19,7 +20,7 @@ import (
 type provaYazari interface {
 	imaj.Okuyucu
 	simdi() time.Time
-	dagitimAc(dagitim) (int64, error)
+	dagitimAc(json.RawMessage) (int64, error)
 	durum(id int64) (github.DagitimDurumu, error)
 	prHazirla(plan.Urun, string) (yayinPR, error)
 	prDurumu(no int) (yayinPR, error)
@@ -36,6 +37,36 @@ type dagitim struct {
 	Otomatik   bool      `json:"auto_merge"`
 	Denetimler []string  `json:"required_contexts"`
 	Yuk        kayit.Yuk `json:"payload"`
+}
+
+// TeslimAdayi, çağıranın onayı ve aynı denemenin yapıtını doğrulamasından
+// sonra kanıtları yeniden okur. Taslak yalnız bellekte kalır. Kayıt açmaz.
+func TeslimAdayi(ctx context.Context, g Girdi, o Okuyucu, ham []byte, beklenen, kanitOzeti string, saat func() time.Time) (Cikti, json.RawMessage, error) {
+	if saat == nil || len(g.Urunler) != 1 || g.Urunler[0].Ad != "skymail-frontend" {
+		return Cikti{}, nil, errGirdi
+	}
+	c, err := Dogrula(ctx, g, o, ham, beklenen, kanitOzeti)
+	if err != nil {
+		return Cikti{}, nil, err
+	}
+	p, err := plan.Ayristir(c.Plan)
+	if err != nil || p.Ortam != politika.OrtamProduction {
+		return Cikti{}, nil, errPlan
+	}
+	// Kaydın ref'i platform deposundaki iş akışının commit'idir.
+	// Ürünün kaynak SHA'sı planda, kanıt özeti onay işinde kalır.
+	an := saat()
+	if ctx.Err() != nil || an.Before(g.Simdi) || !an.Before(p.SonGecerlilik) || c.Ozet != beklenen || plan.Ozet(ham) != beklenen {
+		return Cikti{}, nil, errPlan
+	}
+	govde, err := json.Marshal(dagitim{
+		Ref: p.KaynakCommit, Ortam: p.Ortam, Gorev: "deploy:toplu", Denetimler: []string{},
+		Yuk: kayit.Yuk{Surum: 1, Kosu: p.Kosu, Deneme: p.Deneme, PlanSHA256: c.Ozet},
+	})
+	if err != nil {
+		return Cikti{}, nil, errPlan
+	}
+	return c, govde, nil
 }
 
 type commit struct{ SHA, Agac, Ebeveyn, Konu string }
@@ -71,20 +102,16 @@ func yayinProvasi(ctx context.Context, g Girdi, o Okuyucu, c Cikti, onay politik
 	if y == nil || yetkili == nil || !yetkili(onay.Login, onay.ID) {
 		return "", errors.New("ortam onayı yok")
 	}
-	dogrulanan, err := Dogrula(ctx, g, o, c.Plan, c.Ozet, c.KanitOzeti)
+	dogrulanan, govde, err := TeslimAdayi(ctx, g, o, c.Plan, c.Ozet, c.KanitOzeti, y.simdi)
 	if err != nil {
 		return "", err
 	}
 	p, err := plan.Ayristir(dogrulanan.Plan)
-	if err != nil || y.simdi().Before(g.Simdi) || !y.simdi().Before(p.SonGecerlilik) {
+	baslangic := y.simdi()
+	if err != nil || ctx.Err() != nil || baslangic.Before(g.Simdi) || !baslangic.Before(p.SonGecerlilik) {
 		return "", errPlan
 	}
-	d := dagitim{
-		Ref: p.KaynakCommit, Ortam: p.Ortam, Gorev: "deploy:toplu", Denetimler: []string{},
-		Yuk: kayit.Yuk{Surum: 1, Kosu: p.Kosu, Deneme: p.Deneme, PlanSHA256: dogrulanan.Ozet},
-	}
-	baslangic := y.simdi()
-	id, err := y.dagitimAc(d)
+	id, err := y.dagitimAc(govde)
 	if err != nil || id <= 0 {
 		return "", errors.New("dağıtım kaydı açılamadı")
 	}

@@ -1,6 +1,7 @@
 package akis
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -63,8 +64,10 @@ func yeniProva() *bellekteYayin {
 }
 
 func (y *bellekteYayin) simdi() time.Time { return y.an }
-func (y *bellekteYayin) dagitimAc(d dagitim) (int64, error) {
-	y.kayit = d
+func (y *bellekteYayin) dagitimAc(govde json.RawMessage) (int64, error) {
+	if err := json.Unmarshal(govde, &y.kayit); err != nil {
+		return 0, err
+	}
 	y.yazilan = append(y.yazilan, "kayıt")
 	return 86, nil
 }
@@ -153,6 +156,81 @@ func (y *bellekteYayin) calistir(t *testing.T) (string, error) {
 	t.Helper()
 	g := istek()
 	return yayinProvasi(t.Context(), g, okuma(ornek), hazir(t, g), y.onay, y.yetkili, y)
+}
+
+func TestTeslimAdayi(t *testing.T) {
+	g := istek()
+	ilk := hazir(t, g)
+	okumaSayisi, saatSayisi := 0, 0
+	oku := okuma(func(g Girdi) ([]Kanit, error) {
+		okumaSayisi++
+		if g.Urunler[0].KaynakSHA != strings.Repeat("a", 40) {
+			t.Fatal("onaylanan ürün kaynağı sabitlenmedi")
+		}
+		return ornek(g)
+	})
+	saat := func() time.Time {
+		saatSayisi++
+		if okumaSayisi != 1 {
+			t.Fatal("son saat kanıtlar toplanmadan okundu")
+		}
+		return g.Simdi.Add(politika.EnUzunPlanOmru - time.Nanosecond)
+	}
+	c, govde, err := TeslimAdayi(t.Context(), g, oku, ilk.Plan, ilk.Ozet, ilk.KanitOzeti, saat)
+	if err != nil || okumaSayisi != 1 || saatSayisi != 1 || !bytes.Equal(c.Plan, ilk.Plan) || c.KanitOzeti != ilk.KanitOzeti {
+		t.Fatalf("tek yeniden okuma veya plan bağı bozuk: %v", err)
+	}
+	var d, yuk map[string]json.RawMessage
+	if json.Unmarshal(govde, &d) != nil || len(d) != 6 ||
+		string(d["ref"]) != `"`+g.KaynakCommit+`"` || string(d["environment"]) != `"production"` ||
+		string(d["task"]) != `"deploy:toplu"` || string(d["auto_merge"]) != "false" || string(d["required_contexts"]) != "[]" {
+		t.Fatal("teslim taslağının alanları uyuşmadı")
+	}
+	if json.Unmarshal(d["payload"], &yuk) != nil || len(yuk) != 4 ||
+		string(yuk["surum"]) != "1" || string(yuk["kosu"]) != "312" || string(yuk["deneme"]) != "2" ||
+		string(yuk["plan_sha256"]) != `"`+plan.Ozet(ilk.Plan)+`"` {
+		t.Fatal("yük, onaylanan deneme ve ham planla uyuşmadı")
+	}
+}
+
+func TestGecersizTeslimAdayi(t *testing.T) {
+	g := istek()
+	for ad, boz := range map[string]func(*Girdi, *Cikti){
+		"koşu":        func(g *Girdi, _ *Cikti) { g.Kosu++ },
+		"deneme":      func(g *Girdi, _ *Cikti) { g.Deneme++ },
+		"ajan sürümü": func(g *Girdi, _ *Cikti) { g.AjanSurumu = "v9.0.0" },
+		"ürün":        func(g *Girdi, _ *Cikti) { g.Urunler[0].Ad = "baska" },
+		"ham bayt":    func(_ *Girdi, c *Cikti) { c.Plan = append(c.Plan, ' ') },
+		"kanıt":       func(_ *Girdi, c *Cikti) { c.KanitOzeti = c.Ozet },
+	} {
+		t.Run(ad, func(t *testing.T) {
+			x, ilk := istek(), hazir(t, g)
+			boz(&x, &ilk)
+			c, govde, err := TeslimAdayi(t.Context(), x, okuma(ornek), ilk.Plan, ilk.Ozet, ilk.KanitOzeti, func() time.Time { return g.Simdi })
+			if err == nil || govde != nil || c.Plan != nil || c.OnayMetni != "" {
+				t.Fatal("geçersiz denemede teslim taslağı üretildi")
+			}
+		})
+	}
+	ilk := hazir(t, g)
+	ctx, iptal := context.WithCancel(t.Context())
+	defer iptal()
+	for _, v := range []struct {
+		ad   string
+		saat func() time.Time
+	}{
+		{"saat yok", nil},
+		{"saat geriledi", func() time.Time { return g.Simdi.Add(-time.Second) }},
+		{"yeniden okurken süre doldu", func() time.Time { return g.Simdi.Add(politika.EnUzunPlanOmru) }},
+		{"son anda iptal", func() time.Time { iptal(); return g.Simdi }},
+	} {
+		t.Run(v.ad, func(t *testing.T) {
+			c, govde, err := TeslimAdayi(ctx, g, okuma(ornek), ilk.Plan, ilk.Ozet, ilk.KanitOzeti, v.saat)
+			if err == nil || govde != nil || c.Plan != nil {
+				t.Fatal("geçerlilik sona erdiğinde teslim taslağı üretildi")
+			}
+		})
+	}
 }
 
 func TestYayinSirasi(t *testing.T) {
