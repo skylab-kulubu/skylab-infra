@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -22,6 +24,8 @@ type bellekteYayin struct {
 	kayit                dagitim
 	yazilan              []string
 	durumlar             []github.DagitimDurumu
+	bildirim             *durumYaniti
+	yanitiBoz            func(*http.Response) error
 	pr                   yayinPR
 	birlesen             commit
 	kosu                 imaj.Kosu
@@ -41,7 +45,7 @@ func yeniProva() *bellekteYayin {
 	kaynak := commit{SHA: bas, Agac: u.Agac, Ebeveyn: u.OncekiProduction, Konu: "yayın (toplu 312)"}
 	sonuc := kaynak
 	sonuc.SHA = strings.Repeat("4", 40)
-	bot := github.Kisi{Login: "skylab-deployer[bot]", Tur: "Bot"}
+	bot := github.Kisi{Login: "skylab-deployer[bot]", Tur: "Bot", ID: 12}
 	return &bellekteYayin{
 		an: g.Simdi, onay: politika.Kisi{Login: "sahte-onaylayici", ID: 73},
 		yetkili: func(ad string, id int64) bool { return ad == "sahte-onaylayici" && id == 73 },
@@ -64,20 +68,54 @@ func yeniProva() *bellekteYayin {
 }
 
 func (y *bellekteYayin) simdi() time.Time { return y.an }
-func (y *bellekteYayin) dagitimAc(govde json.RawMessage) (int64, error) {
+
+// Prova yalnız yanıt üretir. İstek bilgileri hangi kayda ait olduğunu
+// denetlemek için kullanılır. Ağ bağlantısı kurulmaz.
+const provaKaydi = "https://api.github.com/repos/skylab-kulubu/skylab-infra/deployments/86"
+
+func (y *bellekteYayin) yanit(ctx context.Context, yontem, yol string, kod int, v any) (*http.Response, error) {
+	istek, err := http.NewRequestWithContext(ctx, yontem, yol, nil)
+	if err != nil {
+		return nil, err
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	r := &http.Response{
+		Request: istek, StatusCode: kod, Header: make(http.Header),
+		Body: io.NopCloser(bytes.NewReader(b)), ContentLength: int64(len(b)),
+	}
+	if y.yanitiBoz != nil {
+		return r, y.yanitiBoz(r)
+	}
+	return r, nil
+}
+
+func (y *bellekteYayin) dagitimAc(ctx context.Context, govde json.RawMessage) (*http.Response, error) {
 	if err := json.Unmarshal(govde, &y.kayit); err != nil {
-		return 0, err
+		return nil, err
 	}
 	y.yazilan = append(y.yazilan, "kayıt")
-	return 86, nil
-}
-func (y *bellekteYayin) durum(id int64) (github.DagitimDurumu, error) {
-	if id != 86 || len(y.durumlar) == 0 {
-		return github.DagitimDurumu{}, errors.New("durum yok")
+	var d github.Dagitim
+	if err := json.Unmarshal(govde, &d); err != nil {
+		return nil, err
 	}
-	d := y.durumlar[0]
-	y.durumlar = y.durumlar[1:]
-	return d, nil
+	d.ID, d.SHA, d.Olusturma = 86, d.Ref, y.an.Truncate(time.Second)
+	d.Olusturan = github.Kisi{Login: "skylab-release[bot]", Tur: "Bot", ID: 11}
+	return y.yanit(ctx, "POST", strings.TrimSuffix(provaKaydi, "/86"), 201, kayitYaniti{
+		Dagitim: d, URL: provaKaydi, Durumlar: provaKaydi + "/statuses",
+	})
+}
+func (y *bellekteYayin) durumlariOku(ctx context.Context, id int64) (*http.Response, error) {
+	if id != 86 {
+		return nil, errors.New("başka kayıt")
+	}
+	d := []durumYaniti{{DagitimDurumu: y.durumlar[0], ID: 101, Kayit: provaKaydi}}
+	if y.bildirim != nil {
+		d = []durumYaniti{{DagitimDurumu: y.durumlar[1], ID: 103, Kayit: provaKaydi}, *y.bildirim, d[0]}
+	}
+	return y.yanit(ctx, "GET", provaKaydi+"/statuses?per_page=100", 200, d)
 }
 func (y *bellekteYayin) prHazirla(u plan.Urun, iz string) (yayinPR, error) {
 	y.yazilan = append(y.yazilan, "PR")
@@ -107,12 +145,16 @@ func (y *bellekteYayin) bosCommit(ebeveyn, iz string) (commit, error) {
 	y.kosu.SHA = strings.Repeat("5", 40)
 	return commit{SHA: y.kosu.SHA, Ebeveyn: ebeveyn, Agac: y.birlesen.Agac, Konu: "tekrar " + iz}, nil
 }
-func (y *bellekteYayin) bildir(id int64, aciklama string) error {
+func (y *bellekteYayin) bildir(ctx context.Context, id int64, aciklama string) (*http.Response, error) {
 	if id != 86 || aciklama != "terfi tamam" {
-		return errors.New("bildirim hatası")
+		return nil, errors.New("bildirim hatası")
 	}
 	y.yazilan = append(y.yazilan, "bildir")
-	return nil
+	y.bildirim = &durumYaniti{ID: 102, Kayit: provaKaydi, DagitimDurumu: github.DagitimDurumu{
+		Durum: "in_progress", Aciklama: aciklama, Olusturma: y.an.Truncate(time.Second),
+		Olusturan: github.Kisi{Login: "skylab-release[bot]", Tur: "Bot", ID: 11},
+	}}
+	return y.yanit(ctx, "POST", provaKaydi+"/statuses", 201, y.bildirim)
 }
 func (y *bellekteYayin) surum(u plan.Urun, commitSHA string) (bool, error) {
 	if commitSHA != y.kosu.SHA || u.Ad != "skymail-frontend" {
@@ -131,7 +173,7 @@ func (y *bellekteYayin) Kosular(_ context.Context, s string) ([]imaj.Kosu, error
 	if y.eksikKosu > 0 {
 		y.eksikKosu--
 		y.an = y.an.Add(3 * time.Minute)
-		y.durumlar[0].Olusturma = y.an
+		y.durumlar[1].Olusturma = y.an
 		return nil, nil
 	}
 	return []imaj.Kosu{y.kosu}, nil
