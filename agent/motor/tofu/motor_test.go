@@ -377,6 +377,30 @@ func TestBaoVekili(t *testing.T) {
 	}
 }
 
+func TestVekilYonlendirmeAktarmaz(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", "/hedef")
+		if r.URL.Path == "/api/bozuk" {
+			w.Header().Set("Location", "/hedef%zz")
+		}
+		w.WriteHeader(http.StatusTemporaryRedirect)
+		fmt.Fprint(w, "ham-govde")
+	}))
+	defer s.Close()
+	for _, yol := range []string{"/api/ornek", "/api/bozuk"} {
+		r := httptest.NewRequest(http.MethodGet, yol, nil)
+		res, err := gonder(r, s.URL, nil, func(*http.Request) error { return nil })
+		if err != nil {
+			t.Fatal("yönlendirme HTTP yanıtı olarak korunmadı")
+		}
+		w := httptest.NewRecorder()
+		yanitla(w, res)
+		if w.Code != http.StatusTemporaryRedirect || w.Header().Get("Location") != "" || w.Body.Len() != 0 {
+			t.Error("vekil yönlendirmenin ham içeriğini aktardı veya durum kodunu değiştirdi")
+		}
+	}
+}
+
 func TestDokployVekili(t *testing.T) {
 	var gelen []string
 	var mu sync.Mutex

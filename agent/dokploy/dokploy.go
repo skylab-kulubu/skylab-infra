@@ -14,6 +14,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/skylab-kulubu/skylab-infra/agent/internal/kimlikli"
 )
 
 const enCokGovde = 32 << 20
@@ -66,13 +68,13 @@ func (i *Istemci) al1(ctx context.Context, uc string, sorgu url.Values, v any, t
 	if h == nil {
 		h = &http.Client{Timeout: 60 * time.Second}
 	}
-	res, err := h.Do(req)
+	res, err := kimlikli.Gonder(h, req)
 	if err != nil {
 		var ue *url.Error
 		if errors.As(err, &ue) {
 			err = ue.Err
 		}
-		return fmt.Errorf("Dokploy %s: %v", uc, err)
+		return fmt.Errorf("Dokploy %s: %w", uc, err)
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {

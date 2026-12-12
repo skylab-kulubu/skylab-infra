@@ -134,8 +134,13 @@ func calistir(ctx context.Context, komut string, a ayar, cikti io.Writer) error 
 
 	bao := &openbao.Istemci{Adres: a.baoAdresi}
 	gizli := &sirlar{bao: bao, mount: a.baoMount, dokployYolu: a.dokployYolu, dokployAlani: a.dokployAlani}
+	dk := &docker.Istemci{}
+	dp, err := dokployIstemcisi(ctx, a.dokployAdresi, dk, gizli.dokployAnahtari)
+	if err != nil {
+		return err
+	}
 	if komut == "dokploy-olc" {
-		return dokployOlc(ctx, a, gizli, tam, cikti)
+		return dokployOlc(ctx, a, dp, tam, cikti)
 	}
 	g, err := gunluk.Ac(a.gunluk)
 	if err != nil {
@@ -152,13 +157,6 @@ func calistir(ctx context.Context, komut string, a ayar, cikti io.Writer) error 
 	clear(appKaydi)
 	uyg := &github.Uygulama{Kimlik: kimlik, Depolar: []string{politika.Depo}, Izinler: github.GolgeIzinleri()}
 	gh := &github.Istemci{Jeton: uyg, Sahip: politika.Sahip, Depo: politika.Depo}
-
-	dk := &docker.Istemci{}
-	dokployAdresi := a.dokployAdresi
-	if dokployAdresi == "" {
-		dokployAdresi = fmt.Sprintf("http://127.0.0.1:%d", dk.DokployPortu(ctx))
-	}
-	dp := &dokploy.Istemci{Taban: dokployAdresi, Anahtar: gizli.dokployAnahtari}
 
 	motorlar := motor.Motorlar()
 	var ic ajan.Icerik
@@ -193,8 +191,8 @@ func calistir(ctx context.Context, komut string, a ayar, cikti io.Writer) error 
 				Calisma:          filepath.Join(a.tofuDizini, "calisma", k.Ad),
 				BaoAdresi:        a.baoAdresi,
 				BaoGiris:         gizli.giris,
-				DokployAdresi:    dokployAdresi,
-				Dokploy:          gizli.dokployAnahtari,
+				DokployAdresi:    dp.Taban,
+				Dokploy:          dp.Anahtar,
 				YerelDegiskenler: a.tofuYerelDegiskenler,
 				Yedek:            yedek,
 				Calistirici:      calistirici,
@@ -275,13 +273,47 @@ func (s *sirlar) dokployAnahtari(ctx context.Context, taze bool) (string, error)
 	return v, nil
 }
 
-// dokployOlc Dokploy sağlayıcısının salt okur içe aktarma ölçümüdür (tofu.Olcum): hiçbir şey yazmaz.
-func dokployOlc(ctx context.Context, a ayar, gizli *sirlar, tam *rapor.TamGunluk, cikti io.Writer) error {
-	dk := &docker.Istemci{}
-	adres := a.dokployAdresi
-	if adres == "" {
-		adres = fmt.Sprintf("http://127.0.0.1:%d", dk.DokployPortu(ctx))
+// dokployIstemcisi, doğrudan okumalar ve OpenTofu vekili için aynı adresi ve anahtar denetimini kullanır.
+func dokployIstemcisi(ctx context.Context, adres string, dk *docker.Istemci, anahtar tofu.DokployAnahtari) (*dokploy.Istemci, error) {
+	if adres != "" {
+		return &dokploy.Istemci{Taban: adres, Anahtar: anahtar}, nil
 	}
+	dogrula := func(ctx context.Context, beklenen int) (int, error) {
+		p := dk.DokployPortu(ctx)
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		if p == 0 || (beklenen != 0 && p != beklenen) {
+			return 0, errors.New("Dokploy servisinin yerel TCP portu değişti veya doğrulanamadı")
+		}
+		return p, nil
+	}
+	port, err := dogrula(ctx, 0)
+	if err != nil {
+		return nil, err
+	}
+	return &dokploy.Istemci{
+		Taban: fmt.Sprintf("http://127.0.0.1:%d", port),
+		Anahtar: func(ctx context.Context, taze bool) (string, error) {
+			// Ajan çalışırken port başka bir servise geçebilir. Önbellekteki anahtar da bu denetimden geçer.
+			if _, err := dogrula(ctx, port); err != nil {
+				return "", err
+			}
+			deger, err := anahtar(ctx, taze)
+			if err != nil {
+				return "", err
+			}
+			// OpenBao yanıtı gecikebilir. Göndermeden hemen önce aynı hedefi tekrar doğrula.
+			if _, err := dogrula(ctx, port); err != nil {
+				return "", err
+			}
+			return deger, nil
+		},
+	}, nil
+}
+
+// dokployOlc Dokploy sağlayıcısının salt okur içe aktarma ölçümüdür (tofu.Olcum): hiçbir şey yazmaz.
+func dokployOlc(ctx context.Context, a ayar, dp *dokploy.Istemci, tam *rapor.TamGunluk, cikti io.Writer) error {
 	kurucu := &arac.Kurucu{Dizin: filepath.Join(a.tofuDizini, "araclar")}
 	var calistirici tofu.Calistirici = tofu.Dogrudan{}
 	if a.tofuYalitim {
@@ -303,9 +335,8 @@ func dokployOlc(ctx context.Context, a ayar, gizli *sirlar, tam *rapor.TamGunluk
 	}
 	o := &tofu.Olcum{
 		Kurucu: kurucu, Calisma: filepath.Join(a.tofuDizini, "calisma", "olcum"), Calistirici: calistirici,
-		DokployAdresi: adres, Dokploy: gizli.dokployAnahtari,
-		Okuyucu: &dokploy.Istemci{Taban: adres, Anahtar: gizli.dokployAnahtari},
-		Haric:   haric, Cikti: cikti, Rapor: a.olcumRaporu,
+		DokployAdresi: dp.Taban, Dokploy: dp.Anahtar, Okuyucu: dp,
+		Haric: haric, Cikti: cikti, Rapor: a.olcumRaporu,
 		Gunluk: func(f string, x ...any) { _ = tam.Yaz(f, x...) },
 	}
 	_, err := o.Kos(ctx)

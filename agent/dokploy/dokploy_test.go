@@ -2,6 +2,7 @@ package dokploy
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -102,6 +103,40 @@ func TestUygulamaKimligiYenidenKurulum(t *testing.T) {
 	for _, beklenen := range []string{"a1", "a2"} {
 		if id, err := i.UygulamaKimligi(t.Context(), hedef); err != nil || id != beklenen {
 			t.Fatalf("beklenen %s, gelen %q %v", beklenen, id, err)
+		}
+	}
+}
+
+func TestDokployYonlendirmeIzlemez(t *testing.T) {
+	var ikinci atomic.Int32
+	hedef := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		ikinci.Add(1)
+		fmt.Fprint(w, "[]")
+	}))
+	defer hedef.Close()
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("x-api-key") != "deneme" {
+			t.Error("ilk istek anahtarsız")
+		}
+		w.Header().Set("Location", hedef.URL+"/hedef")
+		if r.URL.Path == "/api/bozuk" {
+			w.Header().Set("Location", "/hedef%zz")
+		}
+		w.WriteHeader(http.StatusTemporaryRedirect)
+		fmt.Fprint(w, "ham-govde")
+	}))
+	defer s.Close()
+	for _, h := range []*http.Client{nil, s.Client()} {
+		i := &Istemci{Taban: s.URL, HTTP: h, Anahtar: func(context.Context, bool) (string, error) { return "deneme", nil }}
+		var hata *HTTPHatasi
+		if err := i.Ulasilabilir(t.Context()); !errors.As(err, &hata) || hata.Kod != http.StatusTemporaryRedirect || ikinci.Load() != 0 {
+			t.Errorf("yönlendirme reddedilmedi: %v, ikinci istek sayısı %d", err, ikinci.Load())
+		}
+		if err := i.Oku(t.Context(), "bozuk", nil, nil); err == nil || strings.Contains(err.Error(), "/hedef") || strings.Contains(err.Error(), "ham-govde") {
+			t.Error("bozuk yönlendirme kabul edildi veya hata metninde yanıt bilgisi var")
+		}
+		if h != nil && h.CheckRedirect != nil {
+			t.Error("paylaşılan istemci değiştirildi")
 		}
 	}
 }

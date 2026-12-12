@@ -304,8 +304,13 @@ OpenTofu ve sağlayıcı yalıtımlı birimde (`skylab-tofu` kullanıcısı) ko�
   okuma.
 - Dokploy anahtarı gece dönerse ajan 401 alınca anahtarı OpenBao'dan yeniden okur ve bir kez yeniden dener; Dokploy'a
   ulaşılamazsa kayıt düşmez, planın süresince bekler.
-- Dokploy API adresi verilmezse Docker'dan bulunur: `dokploy` servisinin 3000 numaralı bağlantı noktasının sunucuda
-  yayınlandığı numara, `http://127.0.0.1:<port>`.
+- Ajan, Docker'daki `dokploy` servisinin 3000/TCP için yayınladığı tek yerel portu bulur ve anahtarı her
+  kullanışında yeniden doğrular. Port bulunamazsa veya değişirse anahtar gönderilmez. Port değiştiyse yeni
+  eşlemeyi doğrulayıp ajanı yeniden başlatın.
+- Docker üzerinden keşif kullanmayan bir kurulumda yönetici, doğruladığı Dokploy API adresini
+  `-dokploy-adresi` ile verebilir. Bu durumda Docker port denetimi yapılmaz.
+- Ajan, Dokploy ve OpenBao isteklerinde HTTP yönlendirmelerini izlemez. Adresler doğrudan etkin
+  hizmete ulaşmalıdır. Kurulumun yerel OpenBao geçidi bu koşulu sağlar.
 - Ajan yoklama aralığı varsayılan 30 saniye (`-aralik`).
 
 ## Kimlik
