@@ -2,6 +2,7 @@ package kilit
 
 import (
 	"context"
+	"errors"
 	"os/exec"
 	"strings"
 )
@@ -33,7 +34,7 @@ const (
 	AjanOneki = "skylab-deployer"
 )
 
-// Birim etkin bir systemd servis birimidir.
+// Birim etkin bir systemd servisi ya da zamanlayıcısıdır.
 type Birim struct {
 	Ad       string
 	Aciklama string
@@ -61,22 +62,68 @@ func (s Systemd) Etkin(ctx context.Context) ([]Birim, error) {
 		return nil, err
 	}
 	var birimler []Birim
-	for _, satir := range strings.Split(string(out), "\n") {
+	for satir := range strings.Lines(string(out)) {
 		alan := strings.Fields(satir)
-		if len(alan) < 4 || !(strings.HasSuffix(alan[0], ".service") || strings.HasSuffix(alan[0], ".timer")) {
+		if len(alan) == 0 {
 			continue
 		}
-		b := Birim{Ad: alan[0], Aciklama: strings.Join(alan[4:], " ")}
-		if strings.HasPrefix(b.Aciklama, SihirbazAciklamaOneki) && !strings.HasPrefix(b.Ad, AjanOneki) {
-			g, err := s.koş(ctx, "show", "--property=Transient", "--value", "--", b.Ad)
-			if err != nil {
+		if len(alan) < 5 {
+			return nil, errors.New("systemctl eksik birim satırı döndürdü")
+		}
+		if !strings.HasSuffix(alan[0], ".service") && !strings.HasSuffix(alan[0], ".timer") {
+			continue
+		}
+		switch alan[2] {
+		case "active", "activating", "deactivating", "reloading":
+		default:
+			continue
+		}
+		// UNIT LOAD ACTIVE SUB sütunlarını atla, açıklamanın içindeki boşlukları koru.
+		metin := strings.TrimSpace(satir)
+		for _, sutun := range alan[:4] {
+			metin = strings.TrimSpace(metin[len(sutun):])
+		}
+		b := Birim{Ad: alan[0], Aciklama: metin}
+		if !strings.HasPrefix(b.Ad, AjanOneki) {
+			if err := s.sihirbazDenetle(ctx, &b); err != nil {
 				return nil, err
 			}
-			b.Gecici = strings.TrimSpace(string(g)) == "yes"
 		}
 		birimler = append(birimler, b)
 	}
 	return birimler, nil
+}
+
+// SUB ile DESCRIPTION arasında JOB olabilir. Örneğin "stop" açıklamanın da ilk sözcüğü olabilir.
+// İkisini ayırt etmek için gerçek açıklamayı sor. Liste bu sırada değiştiyse yazmaya başlama.
+func (s Systemd) sihirbazDenetle(ctx context.Context, b *Birim) error {
+	metin := b.Aciklama
+	if !strings.HasPrefix(metin, SihirbazAciklamaOneki) && strings.Contains(metin, " "+SihirbazAciklamaOneki) {
+		d, err := s.koş(ctx, "show", "--property=Description", "--value", "--", b.Ad)
+		if err != nil {
+			return err
+		}
+		b.Aciklama = strings.TrimSuffix(string(d), "\n")
+		_, kalan, _ := strings.Cut(metin, " ")
+		if b.Aciklama != metin && b.Aciklama != strings.TrimSpace(kalan) {
+			return errors.New("systemctl açıklaması birim listesiyle uyuşmuyor")
+		}
+	}
+	if !strings.HasPrefix(b.Aciklama, SihirbazAciklamaOneki) {
+		return nil
+	}
+	g, err := s.koş(ctx, "show", "--property=Transient", "--value", "--", b.Ad)
+	if err != nil {
+		return err
+	}
+	switch strings.TrimSuffix(string(g), "\n") {
+	case "yes":
+		b.Gecici = true
+	case "no":
+	default:
+		return errors.New("systemctl birimin geçici olup olmadığını bildirmedi")
+	}
+	return nil
 }
 
 // BirimOkuyucu etkin birimleri verir (Systemd; testte sahte).
