@@ -16,6 +16,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/skylab-kulubu/skylab-infra/agent/internal/kimlikli"
 )
 
 // Istemci OpenBao istemcisidir.
@@ -63,13 +65,13 @@ func (i *Istemci) istek(ctx context.Context, yontem, yol string, govde []byte, t
 	if h == nil {
 		h = &http.Client{Timeout: 15 * time.Second}
 	}
-	res, err := h.Do(req)
+	res, err := kimlikli.Gonder(h, req)
 	if err != nil {
 		var ue *url.Error
 		if errors.As(err, &ue) {
 			err = ue.Err
 		}
-		return nil, fmt.Errorf("OpenBao: %v", err)
+		return nil, fmt.Errorf("OpenBao: %w", err)
 	}
 	return res, nil
 }

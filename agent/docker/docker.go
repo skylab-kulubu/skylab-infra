@@ -190,23 +190,33 @@ func Ozetler(g []Gorev) []string {
 	return s
 }
 
-// DokployPortu Dokploy servisinin kapsayıcı içindeki 3000 numaralı bağlantı noktasının sunucuda yayınlandığı
-// numaradır; bulunamazsa 3000.
+// DokployPortu, dokploy servisinin 3000/TCP için yayınladığı portu verir.
+// Tek bir eşleşme doğrulanamazsa 0 döner. Bu durumda bağlantı kurulmaz.
 func (i *Istemci) DokployPortu(ctx context.Context) int {
 	var v struct {
+		Spec struct {
+			Name string `json:"Name"`
+		} `json:"Spec"`
 		Endpoint struct {
 			Ports []struct {
-				TargetPort    int `json:"TargetPort"`
-				PublishedPort int `json:"PublishedPort"`
+				Protocol      string `json:"Protocol"`
+				TargetPort    int    `json:"TargetPort"`
+				PublishedPort int    `json:"PublishedPort"`
 			} `json:"Ports"`
 		} `json:"Endpoint"`
 	}
-	if err := i.al(ctx, "/services/dokploy", &v); err == nil {
-		for _, p := range v.Endpoint.Ports {
-			if p.TargetPort == 3000 && p.PublishedPort > 0 {
-				return p.PublishedPort
-			}
-		}
+	if err := i.al(ctx, "/services/dokploy", &v); err != nil || v.Spec.Name != "dokploy" {
+		return 0
 	}
-	return 3000
+	var port int
+	for _, p := range v.Endpoint.Ports {
+		if p.TargetPort != 3000 {
+			continue
+		}
+		if port != 0 || p.Protocol != "tcp" || p.PublishedPort < 1 || p.PublishedPort > 65535 {
+			return 0
+		}
+		port = p.PublishedPort
+	}
+	return port
 }
