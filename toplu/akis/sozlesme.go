@@ -1,0 +1,58 @@
+// Package akis, toplu yayının onaydan önce hazırladığı planı ve onaydan
+// sonra aynı kaynaklardan topladığı kanıtları birbirine bağlar.
+package akis
+
+import (
+	"context"
+	"time"
+
+	"github.com/skylab-kulubu/skylab-infra/agent/plan"
+	"github.com/skylab-kulubu/skylab-infra/toplu/hazirlik"
+)
+
+// AjanSurumu gölge pilotun planını okuyacak sürümdür.
+const AjanSurumu = "v0.1.0"
+
+type Istek struct {
+	Ad        string
+	KaynakSHA string // Boşsa son uygun main commit'i seçilir. Geri alırken zorunludur.
+}
+
+type Girdi struct {
+	Kosu         int64
+	Deneme       int
+	KaynakCommit string // İş akışını çalıştıran platform deposu commit'i.
+	AjanSurumu   string
+	Urunler      []Istek
+	YasakGoc     []string
+	Ekip         []string
+	GeriAl       bool
+	Simdi        time.Time
+}
+
+// Okuyucu bütün kapıları denetler. Eksik veya doğrulanamayan bir kapı hata döndürür.
+// Onaydan sonraki okumada tüm kaynaklar ilk plandaki commit'lere sabitlenir.
+type Okuyucu interface {
+	Oku(context.Context, Girdi) ([]Kanit, error)
+}
+
+type Kanit struct {
+	Urun        plan.Urun
+	Kapsam      []PR
+	Girmeyen    []int
+	Gocler      []Goc
+	UyariSayisi int
+}
+
+type PR = hazirlik.PR
+type Goc = hazirlik.Goc
+
+// Cikti.Plan, zip içindeki tek plan.json dosyasının baytlarıdır. Ozet bu
+// baytların, KanitOzeti ise kapsam ve denetim girdilerinin sha256 özetidir.
+type Cikti struct {
+	Plan       []byte
+	Ozet       string
+	KanitOzeti string
+	OnayMetni  string
+	Ortam      string
+}
