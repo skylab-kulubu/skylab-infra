@@ -124,14 +124,27 @@ func (d *sunucuDunyasi) sunucular(t *testing.T) (dokploySrv, dockerSrv, ghcrSrv,
 		}
 		switch r.URL.Path {
 		case "/api/project.all":
-			yaz(w, []any{map[string]any{"name": "sky-lab", "environments": []any{map[string]any{"applications": []any{
-				map[string]any{"applicationId": "app-sf", "appName": uygulama},
-				map[string]any{"applicationId": "app-x", "appName": "baska"},
-			}}}}})
+			yaz(w, []any{map[string]any{"name": "SKY LAB Production", "projectId": "p", "environments": []any{
+				map[string]any{"name": "production", "environmentId": "e", "isDefault": true, "applications": []any{
+					map[string]any{"applicationId": "app-x", "name": "başka"},
+					map[string]any{"applicationId": "app-sf", "name": "skymail-frontend"},
+				}},
+			}}})
 		case "/api/application.one":
-			yaz(w, map[string]any{"applicationId": "app-sf", "appName": uygulama, "dockerImage": d.alan, "sourceType": "docker",
-				"username": nil, "registryUrl": "", "env": "GIZLI_DEGER=${{vault:x}}"})
+			switch r.URL.Query().Get("applicationId") {
+			case "app-x":
+				yaz(w, map[string]any{"applicationId": "app-x", "name": "başka", "environmentId": "e", "appName": "baska", "serverId": nil})
+			case "app-sf":
+				yaz(w, map[string]any{"applicationId": "app-sf", "name": "skymail-frontend", "environmentId": "e", "serverId": nil,
+					"appName": uygulama, "dockerImage": d.alan, "sourceType": "docker",
+					"username": nil, "registryUrl": "", "env": "GIZLI_DEGER=${{vault:x}}"})
+			default:
+				http.NotFound(w, r)
+			}
 		case "/api/deployment.all":
+			if r.URL.Query().Get("applicationId") != "app-sf" {
+				t.Error("yanlış uygulamanın dağıtımı okundu")
+			}
 			yaz(w, []any{map[string]any{"status": d.dagitim, "createdAt": "2026-12-08T10:40:00.000Z"}, map[string]any{"status": "done", "createdAt": "2026-12-01T10:00:00.000Z"}})
 		default:
 			http.NotFound(w, r)

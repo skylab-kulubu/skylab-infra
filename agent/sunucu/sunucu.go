@@ -31,8 +31,7 @@ import (
 // Dokploy, Docker, GHCR, Saglik ve Iz denetimlerin okuduğu kaynaklardır (testte sahte).
 type (
 	Dokploy interface {
-		UygulamaKimligi(ctx context.Context, appName string) (string, error)
-		Uygulama(ctx context.Context, id string) (dokploy.Uygulama, error)
+		UygulamaBul(ctx context.Context, appName string) (dokploy.Uygulama, error)
 		SonDagitim(ctx context.Context, id string) (dokploy.Dagitim, bool, error)
 	}
 	Docker interface {
@@ -108,12 +107,7 @@ func hataSinifi(err error) string {
 }
 
 func (d *Denetci) uygulama(ctx context.Context, t *toplayici, u politika.Urun) (dokploy.Uygulama, bool) {
-	id, err := d.Dokploy.UygulamaKimligi(ctx, u.Uygulama)
-	if err != nil {
-		t.kotu("Dokploy uygulaması bulunamadı (%s)", hataSinifi(err))
-		return dokploy.Uygulama{}, false
-	}
-	a, err := d.Dokploy.Uygulama(ctx, id)
+	a, err := d.Dokploy.UygulamaBul(ctx, u.Uygulama)
 	if err != nil {
 		t.kotu("Dokploy uygulaması okunamadı (%s)", hataSinifi(err))
 		return dokploy.Uygulama{}, false

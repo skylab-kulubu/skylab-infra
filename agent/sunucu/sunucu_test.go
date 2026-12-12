@@ -17,13 +17,18 @@ type sahte struct {
 	ozet, alan, guncelleme, dagitim, saglik string
 	kodlar                                  []int
 	n                                       int
+	uygulamaHatasi                          error
+	dagitimOkuma                            int
 }
 
-func (s *sahte) UygulamaKimligi(context.Context, string) (string, error) { return "a1", nil }
-func (s *sahte) Uygulama(context.Context, string) (dokploy.Uygulama, error) {
-	return dokploy.Uygulama{ID: "a1", Imaj: s.alan, Kaynak: "docker"}, nil
+func (s *sahte) UygulamaBul(_ context.Context, ad string) (dokploy.Uygulama, error) {
+	if s.uygulamaHatasi != nil {
+		return dokploy.Uygulama{}, s.uygulamaHatasi
+	}
+	return dokploy.Uygulama{ID: "a1", Ad: ad, Imaj: s.alan, Kaynak: "docker"}, nil
 }
 func (s *sahte) SonDagitim(context.Context, string) (dokploy.Dagitim, bool, error) {
+	s.dagitimOkuma++
 	return dokploy.Dagitim{Durum: s.dagitim}, true, nil
 }
 func (s *sahte) Servis(context.Context, string) (docker.Servis, error) {
@@ -53,6 +58,13 @@ func TestDogrulamaDusenDenetimler(t *testing.T) {
 	if r := d(iyi()).Dogrulama(context.Background(), u, p, 7, false); !r.Gecti {
 		t.Fatalf("geçerli: %+v", r.Satirlar)
 	}
+	t.Run("uygulama doğrulanamadığında dağıtımı okumaz", func(t *testing.T) {
+		s := iyi()
+		s.uygulamaHatasi = errors.New("Dokploy uygulama kimliği belirsiz")
+		if r := d(s).Dogrulama(t.Context(), u, p, 7, true); r.Gecti || s.dagitimOkuma != 0 {
+			t.Fatalf("geçti=%v dağıtım okuma=%d", r.Gecti, s.dagitimOkuma)
+		}
+	})
 	durumlar := map[string]func(s *sahte){
 		"geri alınmış Swarm güncellemesi": func(s *sahte) { s.guncelleme = "rollback_completed" },
 		"imaj alanı :production":          func(s *sahte) { s.alan = u.Imaj + ":production" },
