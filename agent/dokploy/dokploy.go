@@ -11,8 +11,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -25,9 +25,6 @@ type Istemci struct {
 	Taban   string
 	Anahtar func(ctx context.Context, taze bool) (string, error)
 	HTTP    *http.Client
-
-	mu        sync.Mutex
-	kimlikler map[string]string
 }
 
 // HTTPHatasi beklenmeyen bir HTTP kodudur (gövde taşımaz).
@@ -99,51 +96,107 @@ func (i *Istemci) Ulasilabilir(ctx context.Context) error {
 	return i.al(ctx, "project.all", nil, &v)
 }
 
-// UygulamaKimligi appName'den applicationId'yi bulur. Dokploy'un proje listesi sürümden sürüme farklı iç içe
-// biçimde gelir (projeler → ortamlar → uygulamalar); liste baştan sona taranır ve appName'i bu olan tek uygulama
-// aranır. Hiç ya da birden çok çıkarsa hata.
-func (i *Istemci) UygulamaKimligi(ctx context.Context, appName string) (string, error) {
-	i.mu.Lock()
-	id, ok := i.kimlikler[appName]
-	i.mu.Unlock()
-	if ok {
-		return id, nil
+// Dokploy 0.30.7 project.all yanıtında uygulamanın görünen adı vardır. Swarm servis
+// adı (appName) yalnız application.one ile doğrulanabilir. Ortam adları projeler arasında ortaktır.
+type ortam struct {
+	ID          string `json:"environmentId"`
+	ProjeID     string `json:"projectId"`
+	Varsayilan  bool   `json:"isDefault"`
+	Uygulamalar []struct {
+		ID string `json:"applicationId"`
+		Ad string `json:"name"`
+	} `json:"applications"`
+}
+
+var reKimlik = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+// productionOrtami yalnız yayın ajanının hedeflediği projenin tek varsayılan ortamını seçer.
+func (i *Istemci) productionOrtami(ctx context.Context) (*ortam, error) {
+	var projeler []struct {
+		ID       string  `json:"projectId"`
+		Ad       string  `json:"name"`
+		Ortamlar []ortam `json:"environments"`
 	}
-	var v any
-	if err := i.al(ctx, "project.all", nil, &v); err != nil {
-		return "", err
+	if err := i.al(ctx, "project.all", nil, &projeler); err != nil {
+		return nil, err
 	}
-	var bulunan []string
-	var gez func(x any)
-	gez = func(x any) {
-		switch t := x.(type) {
-		case map[string]any:
-			if ad, _ := t["appName"].(string); ad == appName {
-				if id, _ := t["applicationId"].(string); id != "" {
-					bulunan = append(bulunan, id)
-				}
-			}
-			for _, d := range t {
-				gez(d)
-			}
-		case []any:
-			for _, d := range t {
-				gez(d)
+	var projeID string
+	var hedef *ortam
+	// Yalnız seçilen ortamın ayrıntılarını okuruz. Listedeki başka bir proje
+	// veya ortam aynı kimlikleri sahipleniyorsa seçim belirsizdir.
+	projeSayisi, ortamSayisi, uygulamaSayisi := map[string]int{}, map[string]int{}, map[string]int{}
+	for _, p := range projeler {
+		projeSayisi[p.ID]++
+		for _, o := range p.Ortamlar {
+			ortamSayisi[o.ID]++
+			for _, a := range o.Uygulamalar {
+				uygulamaSayisi[a.ID]++
 			}
 		}
+		if p.Ad != "SKY LAB Production" {
+			continue
+		}
+		if projeID != "" || !reKimlik.MatchString(p.ID) {
+			return nil, errors.New("Dokploy production projesi doğrulanamadı")
+		}
+		projeID = p.ID
+		for j := range p.Ortamlar {
+			o := &p.Ortamlar[j]
+			if !o.Varsayilan {
+				continue
+			}
+			if hedef != nil || !reKimlik.MatchString(o.ID) || (o.ProjeID != "" && o.ProjeID != p.ID) {
+				return nil, errors.New("Dokploy varsayılan ortamı doğrulanamadı")
+			}
+			hedef = o
+		}
 	}
-	gez(v)
-	if len(bulunan) != 1 {
-		return "", fmt.Errorf("Dokploy'da %s adlı tek uygulama yok (%d)", appName, len(bulunan))
+	if hedef == nil || projeSayisi[projeID] != 1 || ortamSayisi[hedef.ID] != 1 {
+		return nil, errors.New("Dokploy production projesi veya varsayılan ortamı doğrulanamadı")
 	}
-	// Proje ağacı büyüktür (veritabanı servislerinin ayarları dahil); kimlik bir kez bulunup bellekte tutulur.
-	i.mu.Lock()
-	if i.kimlikler == nil {
-		i.kimlikler = map[string]string{}
+	for _, a := range hedef.Uygulamalar {
+		if !reKimlik.MatchString(a.ID) || uygulamaSayisi[a.ID] != 1 || strings.TrimSpace(a.Ad) == "" {
+			return nil, errors.New("Dokploy uygulama listesi doğrulanamadı")
+		}
 	}
-	i.kimlikler[appName] = bulunan[0]
-	i.mu.Unlock()
-	return bulunan[0], nil
+	return hedef, nil
+}
+
+// UygulamaBul her denetimde listeyi yeniler. Uygulama silinip aynı adla tekrar
+// kurulabilir. Kimliği, ortamı ve görünen adı listeyle tutan tek ayrıntıyı kullanır.
+func (i *Istemci) UygulamaBul(ctx context.Context, appName string) (Uygulama, error) {
+	o, err := i.productionOrtami(ctx)
+	if err != nil {
+		return Uygulama{}, err
+	}
+	var bulunan Uygulama
+	for _, kayit := range o.Uygulamalar {
+		a, err := i.Uygulama(ctx, kayit.ID)
+		if err != nil {
+			// Okunamayan bir kayıtta da aranan ad olabilir.
+			return Uygulama{}, err
+		}
+		if a.ID != kayit.ID || a.gorunenAd != kayit.Ad || a.ortamID != o.ID || strings.TrimSpace(a.Ad) == "" {
+			return Uygulama{}, errors.New("Dokploy uygulama ayrıntısı listeyle uyuşmuyor")
+		}
+		if a.Ad != appName {
+			continue
+		}
+		if bulunan.ID != "" || !a.yerel {
+			return Uygulama{}, errors.New("Dokploy uygulaması tek bir yerel servisle eşleşmedi")
+		}
+		bulunan = a
+	}
+	if bulunan.ID == "" {
+		return Uygulama{}, errors.New("Dokploy uygulaması bulunamadı")
+	}
+	return bulunan, nil
+}
+
+// UygulamaKimligi katalogdaki Swarm servis adının güncel Dokploy kimliğini verir.
+func (i *Istemci) UygulamaKimligi(ctx context.Context, appName string) (string, error) {
+	a, err := i.UygulamaBul(ctx, appName)
+	return a.ID, err
 }
 
 // Uygulama bir Dokploy uygulamasının ajanın baktığı alanlarıdır. Ortam değişkenleri ve sırlar okunmaz (yanıt
@@ -154,25 +207,32 @@ type Uygulama struct {
 	Imaj   string
 	Kaynak string
 	// KimlikVar: kayıt defteri kullanıcı adı, adresi ya da kayıt defteri bağı dolu. GHCR anonim çekilir; dolu olmamalı.
-	KimlikVar bool
+	KimlikVar          bool
+	gorunenAd, ortamID string
+	yerel              bool
 }
 
 // Uygulama uygulamayı okur (application.one).
 func (i *Istemci) Uygulama(ctx context.Context, id string) (Uygulama, error) {
 	var v struct {
-		ID          string  `json:"applicationId"`
-		Ad          string  `json:"appName"`
-		Imaj        *string `json:"dockerImage"`
-		Kaynak      *string `json:"sourceType"`
-		Kullanici   *string `json:"username"`
-		KayitAdresi *string `json:"registryUrl"`
-		KayitID     *string `json:"registryId"`
+		ID          string          `json:"applicationId"`
+		Ad          string          `json:"appName"`
+		GorunenAd   string          `json:"name"`
+		OrtamID     string          `json:"environmentId"`
+		SunucuID    json.RawMessage `json:"serverId"`
+		Imaj        *string         `json:"dockerImage"`
+		Kaynak      *string         `json:"sourceType"`
+		Kullanici   *string         `json:"username"`
+		KayitAdresi *string         `json:"registryUrl"`
+		KayitID     *string         `json:"registryId"`
 	}
 	if err := i.al(ctx, "application.one", url.Values{"applicationId": {id}}, &v); err != nil {
 		return Uygulama{}, err
 	}
 	dolu := func(s *string) bool { return s != nil && *s != "" }
-	u := Uygulama{ID: v.ID, Ad: v.Ad, KimlikVar: dolu(v.Kullanici) || dolu(v.KayitAdresi) || dolu(v.KayitID)}
+	// Yerel Swarm'da serverId açıkça null gelir. Eksik alandan yerellik çıkarılamaz.
+	u := Uygulama{ID: v.ID, Ad: v.Ad, gorunenAd: v.GorunenAd, ortamID: v.OrtamID, yerel: string(v.SunucuID) == "null",
+		KimlikVar: dolu(v.Kullanici) || dolu(v.KayitAdresi) || dolu(v.KayitID)}
 	if v.Imaj != nil {
 		u.Imaj = *v.Imaj
 	}
