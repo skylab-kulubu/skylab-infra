@@ -19,6 +19,50 @@ import (
 	"github.com/skylab-kulubu/skylab-infra/agent/docker"
 )
 
+// Dolu hedef adres denetiminden önce reddedilmeli. Boş hedefte olağan
+// doğrulama sürmeli. Adresli örnekte keşif kapalı ve günlük yolu geçersiz.
+func TestGolgeYedekHedefi(t *testing.T) {
+	const ret = "gölge kipte -tofu-yedek-hedefi boş olmalı"
+	const adres = "-bao-adresi gerekli"
+	const hedef = "ornek:ornek-kova/yansitma"
+	for _, ornek := range []struct {
+		ad   string
+		args []string
+		hata string
+	}{
+		{"varsayilan", []string{"calis"}, adres},
+		{"bos", []string{"bir-kez", "-tofu-yedek-hedefi="}, adres},
+		{"yalniz-ayar", []string{"calis", "-tofu-yedek-ayari", "ornek.conf"}, adres},
+		{"olcum", []string{"dokploy-olc"}, adres},
+		{"servis", []string{"calis", "-tofu-yedek-hedefi", hedef}, ret},
+		{"adresli", []string{"calis", "-bao-adresi=http://bao.invalid", "-dokploy-adresi=http://dokploy.invalid",
+			"-gunluk=", "-tofu-yedek-hedefi", hedef}, ret},
+		{"yoklama", []string{"bir-kez", "-kip=golge", "-tofu-yedek-hedefi=" + hedef}, ret},
+		{"bosluk", []string{"calis", "-tofu-yedek-hedefi", " "}, ret},
+		{"kapali", []string{"calis", "-tofu=false", "-tofu-yedek-hedefi", hedef}, ret},
+		{"olcum-hedef", []string{"dokploy-olc", "-tofu-yedek-hedefi", hedef}, ret},
+		{"komut-yerine", []string{"-tofu-yedek-hedefi=" + hedef}, "bilinmeyen komut"},
+		{"komut-yardim", []string{"-tofu-yedek-hedefi=" + hedef, "-h"}, "bilinmeyen komut"},
+	} {
+		t.Run(ornek.ad, func(t *testing.T) {
+			if os.Getenv("GOLGE_YEDEK_TEST") == "1" {
+				os.Args = append([]string{"skylab-deployer"}, ornek.args...)
+				main()
+				return
+			}
+			c := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestGolgeYedekHedefi$/^"+ornek.ad+"$")
+			c.Env = []string{"GOLGE_YEDEK_TEST=1"}
+			cikti, err := c.CombinedOutput()
+			if err == nil || c.ProcessState == nil || c.ProcessState.ExitCode() != 1 {
+				t.Fatalf("çıkış kodu 1 bekleniyordu: %v", err)
+			}
+			if string(cikti) != "skylab-deployer: "+ornek.hata+"\n" {
+				t.Errorf("yalnız %q hatası bekleniyordu", ornek.hata)
+			}
+		})
+	}
+}
+
 func TestDokployAdresi(t *testing.T) {
 	var port, kesif, anahtar, istek atomic.Int32
 	dk := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
