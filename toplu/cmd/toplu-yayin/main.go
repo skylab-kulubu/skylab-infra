@@ -137,7 +137,9 @@ func (d onayDenetimi) dogrula(ctx context.Context, g akis.Girdi, o akis.Okuyucu)
 		return err
 	}
 	g.Simdi = time.Now().UTC()
-	c, err := akis.Dogrula(ctx, g, o, y.ham, beklenen, kanitOzeti)
+	// Aynı gövdeyi yalnız bellek içi prova kullanır. Komut gövdeyi
+	// yayımlamaz ve bir göndericiye aktarmaz.
+	c, _, err := akis.TeslimAdayi(ctx, g, o, y.ham, beklenen, kanitOzeti, time.Now)
 	if err != nil {
 		return err
 	}
@@ -147,7 +149,7 @@ func (d onayDenetimi) dogrula(ctx context.Context, g akis.Girdi, o akis.Okuyucu)
 func (y *yapit) sonucuYaz(onayMetni string) error {
 	// Beklerken main'e giren yeni PR'lar kapsamı genişletmez. Bu son okumanın
 	// “Girmeyen PR'lar” listesi ilk özettekinden daha uzun olabilir.
-	metin := "### Gölge denetimi\n\nPlan ve kanıtlar yeniden doğrulandı. Yayın yapılmadı.\n\n" + onayMetni
+	metin := "### Gölge denetimi\n\nPlan ve kanıtlar yeniden doğrulandı. Kayıt taslağı yalnız bellekte oluşturuldu. Ajana teslim edilmedi. Yayın yapılmadı.\n\n" + onayMetni
 	if len(metin) > 1<<20 {
 		return errors.New("doğrulama özeti sınırı aştı")
 	}

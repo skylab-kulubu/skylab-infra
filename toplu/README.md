@@ -2,9 +2,9 @@
 
 [Toplu yayın iş akışı](../.github/workflows/toplu-yayin.yml) yalnız
 `skymail-frontend` için bir plan hazırlar. İnsan onayından sonra aynı kaynağı
-yeniden denetler. **Başarılı sonuç yalnız bu karşılaştırmayı gösterir.**
+yeniden denetler ve dağıtım kaydının taslağını bellekte oluşturur.
+**Taslak GitHub'a yazılmaz ve ajana teslim edilmez.**
 Birleştirme, imaj terfisi, dağıtım, geri alma veya sürüm etiketi işlemi yoktur.
-Sunucudaki yayın ajanına görev gönderilmez.
 
 ## Başlatma ve onay
 
@@ -42,6 +42,9 @@ Dış bağımlılık, ayar gereksinimi veya zorunlu Keycloak rolü varsa iş dur
    numarasını denetler. Yapıtı indirir ve sabit kaynaktan yeniden kanıt toplar.
    Production başı, imaj özetleri veya onaylanan kapsam değişmişse durur.
    Kaynak sınırından sonra birleşen PR'lar ikinci özette de kapsam dışında kalır.
+   Plan hâlâ geçerliyse komut, kayıt taslağına koşu ve deneme numaralarını
+   ve doğrulanan `plan.json` dosyasının SHA-256 değerini koyar.
+   Taslağın gövdesi iş çıktısına, özete veya yapıta eklenmez.
 
 Eksik veri veya erişim hatası başarı sayılmaz. Plan en çok 24 saat geçerlidir.
 Yeniden denemek için bütün işleri yeniden çalıştırmak gerekir. Tek başına

@@ -281,7 +281,10 @@ func TestYapitVeOnay(t *testing.T) {
 		t.Run(ad, func(t *testing.T) {
 			q := p
 			degistir(&q)
-			if err := q.dogrula(t, okuma(kanit)); err == nil {
+			if err := q.dogrula(t, okuma(func(akis.Girdi) ([]akis.Kanit, error) {
+				t.Fatal("onay veya yapıt geçerli olmadan ürün yeniden okundu")
+				return nil, nil
+			})); err == nil {
 				t.Fatal("geçersiz kayıt kabul edildi")
 			}
 		})
@@ -298,7 +301,10 @@ func TestYapitVeOnay(t *testing.T) {
 	if err := (&yapit{son: time.Now()}).sonucuYaz("eski plan"); err == nil || oku(t, "sonuc") != "" {
 		t.Fatal("yeniden okuma sırasında süresi dolan plan onaylandı")
 	}
+	cikti := oku(t, "cikti")
+	sayi := 0
 	yeni := okuma(func(g akis.Girdi) ([]akis.Kanit, error) {
+		sayi++
 		k, err := kanit(g)
 		if err == nil {
 			k[0].Girmeyen = []int{13}
@@ -308,7 +314,11 @@ func TestYapitVeOnay(t *testing.T) {
 	if err := p.dogrula(t, yeni); err != nil {
 		t.Fatal(err)
 	}
-	if s := oku(t, "sonuc"); !strings.Contains(s, "Yayın yapılmadı") || !strings.Contains(s, "#13") {
+	if sayi != 1 || oku(t, "cikti") != cikti || oku(t, "plan.json") != ham {
+		t.Fatal("tekrar okuma sayısı, iş çıktısı veya plan değişti")
+	}
+	if s := oku(t, "sonuc"); !strings.Contains(s, "Ajana teslim edilmedi") || !strings.Contains(s, "Yayın yapılmadı") ||
+		!strings.Contains(s, "#13") || strings.Contains(s, `"payload"`) || strings.Contains(s, "deploy:toplu") {
 		t.Fatal("gölge sınırı veya sonradan birleşen PR bilgisi yok")
 	}
 }
