@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/skylab-kulubu/skylab-infra/agent/kilit"
 	"github.com/skylab-kulubu/skylab-infra/agent/motor/tofu/arac"
 	"github.com/skylab-kulubu/skylab-infra/agent/motor/tofu/sabitler"
 )
@@ -41,7 +42,7 @@ type Olcum struct {
 	Okuyucu interface {
 		Oku(ctx context.Context, uc string, sorgu url.Values, v any) error
 	}
-	// Haric appName'inde bu parçalardan biri (ad sınırında) geçen servisler yönetilmez (yalnız adları sayılır).
+	// Haric, katalogdaki yönetilmeyen uygulamalara ek olarak atlanacak ad parçalarıdır.
 	Haric  []string
 	Cikti  io.Writer
 	Gunluk func(format string, a ...any)
@@ -57,10 +58,14 @@ var reKimlik = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 // OlcumRaporu ölçümün sonucudur (değer yok).
 type OlcumRaporu struct {
-	Zaman     string         `json:"zaman"`
-	Uygulama  int            `json:"uygulama"`
-	Haric     []string       `json:"haric"`
-	Kaynaklar map[string]int `json:"kaynaklar"`
+	Tamamlandi          bool           `json:"tamamlandi"`
+	Planlanan           int            `json:"planlanan"`
+	OrtakOlculemedi     map[string]int `json:"ortak_olculemedi"`
+	DogrulanamayanSwarm map[string]int `json:"dogrulanamayan_swarm"`
+	Zaman               string         `json:"zaman"`
+	Uygulama            int            `json:"uygulama"`
+	Haric               []string       `json:"haric"`
+	Kaynaklar           map[string]int `json:"kaynaklar"`
 	// KapsamDisi ölçülmeyen Dokploy servis türleri ve sayıları (compose, mariadb …).
 	KapsamDisi map[string]int            `json:"kapsam_disi"`
 	Atlanan    int                       `json:"atlanan_gecersiz_kimlik"`
@@ -94,11 +99,23 @@ var olcumServisleri = map[string]struct{ kimlik, uc, tur string }{
 	"redis":        {"redisId", "redis.one", "dokploy_redis"},
 }
 
-var kapsamDisiServisler = map[string]string{"compose": "composeId", "mariadb": "mariadbId", "mongo": "mongoId",
-	"mysql": "mysqlId", "libsql": "libsqlId"}
+var kapsamDisiServisler = []string{"compose", "mariadb", "mongo", "mysql", "libsql"}
 
-// haricMi appName'in yönetilmeyenlerden olup olmadığını söyler: parça ad sınırında (-, _, . ya da baş/son) eşleşmeli.
+// Her iki projenin ortamı da "production" adını taşıyabilir. Önce projeyi, sonra varsayılan
+// ortamının kimliğini seç. Servis adı ancak aynı proje ve ortam için doğrulandıktan sonra kullanılır.
+var olcumProjeleri = map[string]string{"SKY LAB Production": "production", "SKY LAB Sandbox": "sandbox"}
+var reUygulama = regexp.MustCompile(`^sky-lab-(production|sandbox)-([a-z0-9]+(?:-[a-z0-9]+)*)-[a-z0-9]{6}$`)
+
 func haricMi(appName string, haric []string) bool {
+	if m := reUygulama.FindStringSubmatch(appName); m != nil {
+		switch m[2] {
+		case "forms", "formsfrontend", "forms-backend", "forms-frontend", "inscribed", "arge", "skylab-site":
+			return true
+		}
+		if (m[1] == "production" && m[2] == "main-frontend") || (m[1] == "sandbox" && m[2] == "skylabsite") {
+			return true
+		}
+	}
 	for _, h := range haric {
 		if regexp.MustCompile(`(^|[-_.])` + regexp.QuoteMeta(h) + `([-_.]|$)`).MatchString(appName) {
 			return true
@@ -107,45 +124,139 @@ func haricMi(appName string, haric []string) bool {
 	return false
 }
 
-// Kos ölçümü yapar ve raporu basar.
+// Kos ölçümü yapar. Eşzamanlı bir deneme, önceki işin dizinine ve raporuna dokunamaz.
 func (o *Olcum) Kos(ctx context.Context) (OlcumRaporu, error) {
-	r := OlcumRaporu{Zaman: time.Now().UTC().Format(time.RFC3339), Kaynaklar: map[string]int{}, KapsamDisi: map[string]int{},
+	var r OlcumRaporu
+	if o.Calisma == "" {
+		return r, errors.New("ölçüm dizini gerekli")
+	}
+	if err := os.MkdirAll(o.Calisma, 0o700); err != nil {
+		return r, err
+	}
+	k, err := kilit.Dene(filepath.Clean(o.Calisma) + ".lock")
+	if err != nil {
+		return r, fmt.Errorf("ölçüm kilidi: %w", err)
+	}
+	defer k.Birak()
+	r = yeniOlcumRaporu()
+	err = o.olc(ctx, &r)
+	r.Tamamlandi = err == nil
+	if yazim := o.yaz(r); yazim != nil {
+		r.Tamamlandi = false
+		return r, errors.Join(err, yazim)
+	}
+	return r, err
+}
+
+func yeniOlcumRaporu() OlcumRaporu {
+	return OlcumRaporu{Zaman: time.Now().UTC().Format(time.RFC3339), Kaynaklar: map[string]int{}, KapsamDisi: map[string]int{},
 		Farkli: map[string]map[string]int{}, Okunmayan: map[string]map[string]int{}, Eylemler: map[string]int{},
+		OrtakOlculemedi: map[string]int{}, DogrulanamayanSwarm: map[string]int{},
 		KarsiliksizAlan: map[string]int{}, DuzSir: map[string]int{}, KaynakUygulamasi: map[string]string{}}
-	// Önceki bir koşu öldüyse kalan çalışma dizinleri (üretilen yapılandırma açık metin taşır) silinir.
-	if es, err := os.ReadDir(o.Calisma); err == nil {
-		for _, e := range es {
-			if strings.HasPrefix(e.Name(), "is-") {
-				_ = os.RemoveAll(filepath.Join(o.Calisma, e.Name()))
+}
+
+func (o *Olcum) olc(ctx context.Context, r *OlcumRaporu) error {
+	// Yarım kalmış işin ürettiği yapılandırma canlı değerler içerebilir.
+	es, err := os.ReadDir(o.Calisma)
+	if err != nil {
+		return err
+	}
+	for _, e := range es {
+		if e.IsDir() && strings.HasPrefix(e.Name(), "is-") {
+			if err := os.RemoveAll(filepath.Join(o.Calisma, e.Name())); err != nil {
+				return err
 			}
 		}
 	}
+	hedefler, err := o.hedefleriBul(ctx, r)
+	if err != nil {
+		return err
+	}
+	if len(hedefler) == 0 {
+		return errors.New("içe aktarılacak kaynak bulunamadı")
+	}
+	return o.planla(ctx, r, hedefler)
+}
+
+type olcumServisi struct{ anahtar, id, proje, ortamID string }
+
+func (o *Olcum) servisleriBul(projeler any, r *OlcumRaporu) ([]olcumServisi, error) {
+	var servisler []olcumServisi
+	projeAdlari, projeIDleri, ortamIDleri := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	gorulen := map[string]bool{}
+	for _, p := range dizi(projeler) {
+		ad, _ := p["name"].(string)
+		proje, ok := olcumProjeleri[ad]
+		if !ok {
+			continue
+		}
+		pid, _ := p["projectId"].(string)
+		if !reKimlik.MatchString(pid) || projeAdlari[ad] || projeIDleri[pid] {
+			return nil, errors.New("ölçüm projesi tekil bir kimlikle eşleşmedi")
+		}
+		projeAdlari[ad], projeIDleri[pid] = true, true
+		var ortam map[string]any
+		for _, e := range dizi(p["environments"]) {
+			if e["isDefault"] == true {
+				if ortam != nil {
+					return nil, errors.New("ölçüm projesinde birden çok varsayılan ortam var")
+				}
+				ortam = e
+			}
+		}
+		eid, _ := ortam["environmentId"].(string)
+		if !reKimlik.MatchString(eid) || ortamIDleri[eid] || (ortam["projectId"] != nil && ortam["projectId"] != pid) {
+			return nil, errors.New("projenin varsayılan ortamı doğrulanamadı")
+		}
+		ortamIDleri[eid] = true
+		for duzey, kayit := range map[string]map[string]any{"proje": p, "ortam": ortam} {
+			if _, ok := kayit["env"].(string); !ok {
+				r.OrtakOlculemedi[duzey]++
+				continue
+			}
+			o.duzSirSay(duzey+" "+proje, kayit, r.DuzSir)
+		}
+		for _, tur := range kapsamDisiServisler {
+			if n := len(dizi(ortam[tur])); n > 0 {
+				r.KapsamDisi[tur] += n
+			}
+		}
+		for _, anahtar := range []string{"applications", "postgres", "redis"} {
+			sv := olcumServisleri[anahtar]
+			kayitlar, liste := ortam[anahtar].([]any)
+			if !liste && ortam[anahtar] != nil {
+				return nil, errors.New("ölçüm servis listesi beklenen biçimde değil")
+			}
+			for _, kayit := range kayitlar {
+				m, _ := kayit.(map[string]any)
+				id, _ := m[sv.kimlik].(string)
+				if !reKimlik.MatchString(id) {
+					r.Atlanan++
+					continue
+				}
+				if gorulen[anahtar+":"+id] {
+					return nil, errors.New("aynı servis kimliği listede birden çok kez var")
+				}
+				gorulen[anahtar+":"+id] = true
+				servisler = append(servisler, olcumServisi{anahtar, id, proje, eid})
+			}
+		}
+	}
+	if len(projeAdlari) != len(olcumProjeleri) {
+		return nil, errors.New("production ve sandbox projeleri birlikte bulunamadı")
+	}
+	return servisler, nil
+}
+
+func (o *Olcum) hedefleriBul(ctx context.Context, r *OlcumRaporu) ([]hedef, error) {
 	var projeler any
 	if err := o.Okuyucu.Oku(ctx, "project.all", nil, &projeler); err != nil {
-		return r, fmt.Errorf("Dokploy proje listesi: %w", err)
+		return nil, errors.New("Dokploy proje listesi okunamadı")
 	}
-	// project.all yalnız kimlikleri verir; adlar ve ayrıntı her servisin kendi okuma ucundan gelir.
-	type servis struct{ anahtar, id string }
-	var servisler []servis
-	gorulen := map[string]bool{}
-	yuru(projeler, func(anahtar string, m map[string]any) {
-		if sv, ok := olcumServisleri[anahtar]; ok {
-			if id, _ := m[sv.kimlik].(string); id != "" && !gorulen[anahtar+id] {
-				gorulen[anahtar+id] = true
-				servisler = append(servisler, servis{anahtar, id})
-			}
-		}
-		if alan, ok := kapsamDisiServisler[anahtar]; ok && m[alan] != nil {
-			r.KapsamDisi[anahtar]++
-		}
-		// Proje ve ortam düzeyindeki ortak değişkenler de taranır.
-		if m["applicationId"] == nil && m["postgresId"] == nil && m["redisId"] == nil {
-			if _, var_ := m["env"].(string); var_ && (m["projectId"] != nil || m["environmentId"] != nil) {
-				ad, _ := m["name"].(string)
-				o.duzSirSay("ortak "+ad, m, r.DuzSir)
-			}
-		}
-	})
+	servisler, err := o.servisleriBul(projeler, r)
+	if err != nil {
+		return nil, err
+	}
 	var hedefler []hedef
 	sayac := map[string]int{}
 	ekle := func(tur, id, uygulama string, tam map[string]any) {
@@ -156,17 +267,15 @@ func (o *Olcum) Kos(ctx context.Context) (OlcumRaporu, error) {
 	}
 	for _, sv := range servisler {
 		tanim := olcumServisleri[sv.anahtar]
-		if !reKimlik.MatchString(sv.id) {
-			r.Atlanan++
-			continue
-		}
 		var tam map[string]any
 		if err := o.Okuyucu.Oku(ctx, tanim.uc, url.Values{tanim.kimlik: {sv.id}}, &tam); err != nil {
 			r.Hatalar = append(r.Hatalar, tanim.uc+" okunamadı")
+			r.Okunamayan = append(r.Okunamayan, tanim.tur+" (ayrıntı okunamadı)")
 			continue
 		}
 		appName, _ := tam["appName"].(string)
-		if appName == "" {
+		m := reUygulama.FindStringSubmatch(appName)
+		if tam[tanim.kimlik] != sv.id || tam["environmentId"] != sv.ortamID || m == nil || m[1] != sv.proje {
 			r.Atlanan++
 			continue
 		}
@@ -184,7 +293,7 @@ func (o *Olcum) Kos(ctx context.Context) (OlcumRaporu, error) {
 		r.Uygulama++
 		for _, d := range dizi(tam["domains"]) {
 			did, _ := d["domainId"].(string)
-			if !reKimlik.MatchString(did) {
+			if !reKimlik.MatchString(did) || (d["applicationId"] != nil && d["applicationId"] != sv.id) {
 				r.Atlanan++
 				continue
 			}
@@ -192,7 +301,7 @@ func (o *Olcum) Kos(ctx context.Context) (OlcumRaporu, error) {
 		}
 		for _, mt := range dizi(tam["mounts"]) {
 			mid, _ := mt["mountId"].(string)
-			if !reKimlik.MatchString(mid) {
+			if !reKimlik.MatchString(mid) || (mt["applicationId"] != nil && mt["applicationId"] != sv.id) {
 				r.Atlanan++
 				continue
 			}
@@ -203,30 +312,7 @@ func (o *Olcum) Kos(ctx context.Context) (OlcumRaporu, error) {
 	for _, h := range hedefler {
 		r.Kaynaklar[h.tur]++
 	}
-	if len(hedefler) == 0 {
-		o.yaz(r)
-		return r, errors.New("içe aktarılacak kaynak bulunamadı")
-	}
-	sema, err := o.planla(ctx, &r, hedefler)
-	if err != nil {
-		o.yaz(r)
-		return r, err
-	}
-	// Dokploy alanlarından sağlayıcının şemasında karşılığı olmayanlar (değeri dolu, düz alanlar).
-	for _, h := range hedefler {
-		if h.tur != "dokploy_application" {
-			continue
-		}
-		for k, v := range h.tam {
-			// İç nesne ve nesne dizileri ilişkilerdir (alan adları, bağlar, proje), ayrı kaynaklar.
-			if bosDeger(v) || slices.Contains(sema, yilanAdi(k)) || iliski(v) || k == "applicationId" {
-				continue
-			}
-			r.KarsiliksizAlan[k]++
-		}
-	}
-	o.yaz(r)
-	return r, nil
+	return hedefler, nil
 }
 
 // kilitDosyasi geçici kökün kilit dosyasıdır: sabit sürüm, sabit zip özetleri (zh:) ve aynadaki (sabit özetle
@@ -257,43 +343,43 @@ func kilitDosyasi(ayna string) (string, error) {
 }
 
 // planla geçici kökte içe aktarmayı planlar; düşen kaynakları (okunamayan ya da yapılandırması eksik) çıkarıp en çok
-// beş kez yeniden dener. Sağlayıcının dokploy_application şemasındaki öznitelik adlarını döner.
-func (o *Olcum) planla(ctx context.Context, r *OlcumRaporu, hedefler []hedef) ([]string, error) {
+// beş tur çalışır. Yalnız doğrulanmış içe aktarma planlarını sayar.
+func (o *Olcum) planla(ctx context.Context, r *OlcumRaporu, hedefler []hedef) error {
 	a, err := o.Kurucu.Kur(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("OpenTofu kurulamadı: %w", err)
+		return fmt.Errorf("OpenTofu kurulamadı: %w", err)
 	}
 	calisma, err := calismaDizini(o.Calisma)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer os.RemoveAll(calisma)
 	kok := filepath.Join(calisma, "kok")
 	state := filepath.Join(calisma, "state")
 	for _, d := range []string{kok, state} {
 		if err := os.Mkdir(d, 0o700); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	kilit, err := kilitDosyasi(a.Ayna)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if err := yazAtomik(filepath.Join(kok, ".terraform.lock.hcl"), []byte(kilit)); err != nil {
-		return nil, err
+		return err
 	}
-	dv, err := dokployVekili(o.DokployAdresi, o.Dokploy, olcumOkumaUclari, nil, true, o.gunluk)
+	dv, err := dokployVekili(o.DokployAdresi, o.Dokploy, olcumOkumaUclari, nil, true, func(string, ...any) { o.gunluk("Dokploy ölçüm vekili isteği tamamlayamadı") })
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer func() { r.ReddedilenIstek = dv.Reddedilen(); dv.Kapat() }()
 	parola, err := kosuAnahtari()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	cli := filepath.Join(calisma, "tofu.tfrc")
 	if err := yazAtomik(cli, []byte(arac.CLIAyari(a.Ayna, tamAdresler()))); err != nil {
-		return nil, err
+		return err
 	}
 	ortam := append(temelOrtam(calisma),
 		"TF_CLI_CONFIG_FILE="+cli,
@@ -310,32 +396,33 @@ func (o *Olcum) planla(ctx context.Context, r *OlcumRaporu, hedefler []hedef) ([
 	for tur := 0; ; tur++ {
 		_ = os.Remove(uretilen)
 		if err := yazAtomik(filepath.Join(kok, "ana.tf"), []byte(olcumYapilandirmasi(kalan))); err != nil {
-			return nil, err
+			return err
 		}
 		if tur == 0 {
 			s, err := kos("init", "-input=false", "-no-color", "-lockfile=readonly")
 			if err != nil {
-				return nil, err
+				return err
 			}
 			if s.Kod != 0 {
-				o.gunluk("init: %s", kaynakSatirlariniAt(s.Hata))
-				return nil, errors.New("tofu init düştü")
+				o.gunluk("init çıkışı %d", s.Kod)
+				return errors.New("tofu init düştü")
 			}
 		}
 		s, err := kos("plan", "-input=false", "-no-color", "-generate-config-out="+uretilen, "-out="+plan)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if s.Kod == 0 {
 			break
 		}
-		o.gunluk("ölçüm planı (tur %d) çıkış %d: %s", tur, s.Kod, kaynakSatirlariniAt(s.Hata))
+		o.gunluk("ölçüm planı (tur %d) çıkış %d", tur, s.Kod)
 		bloklar := hataBloklari(string(s.Hata))
 		dusen := map[string]bool{}
 		adressiz := false
 		for _, b := range bloklar {
 			if !slices.Contains(r.Hatalar, b.baslik) {
 				r.Hatalar = append(r.Hatalar, b.baslik)
+				o.gunluk("hata sınıfı: %s", b.baslik)
 			}
 			if b.adres == "" {
 				adressiz = true
@@ -345,13 +432,12 @@ func (o *Olcum) planla(ctx context.Context, r *OlcumRaporu, hedefler []hedef) ([
 			// Okuma başarılı, ama OpenTofu'nun okunandan ürettiği yapılandırma sağlayıcının kurallarına uymuyor
 			// (zorunlu gizli alan boş, izinli değer listesi dışında bir değer …): sağlayıcı kendi okuduğunu geri
 			// yazamıyor demektir.
-			if strings.Contains(b.baslik, "Missing Configuration") || strings.Contains(b.baslik, "Invalid Attribute") ||
-				strings.Contains(b.baslik, "Invalid Configuration") {
+			if b.baslik == "Missing Configuration for Required Attribute" || b.baslik == "Invalid Attribute" || b.baslik == "Invalid Configuration" {
 				dusen[b.adres+"#eksik"] = true
 			}
 		}
 		if len(dusen) == 0 || tur == 4 {
-			return nil, errors.New("ölçüm planı düştü (hata başlıkları raporda, ayrıntı tam günlükte)")
+			return errors.New("ölçüm planı alınamadı (hata sınıfları raporda)")
 		}
 		var yeni []hedef
 		for _, h := range kalan {
@@ -367,62 +453,21 @@ func (o *Olcum) planla(ctx context.Context, r *OlcumRaporu, hedefler []hedef) ([
 			}
 		}
 		if len(yeni) == len(kalan) && adressiz {
-			return nil, errors.New("ölçüm planı adres taşımayan bir hatayla düştü (hata başlıkları raporda)")
+			return errors.New("ölçüm planı adres taşımayan bir hatayla düştü (hata sınıfları raporda)")
 		}
 		if len(yeni) == 0 {
-			return nil, errors.New("hiçbir kaynak planlanamadı")
+			return errors.New("hiçbir kaynak planlanamadı")
 		}
 		kalan = yeni
 	}
 	g, err := kos("show", "-json", "-no-color", plan)
 	if err != nil || g.Kod != 0 {
-		return nil, errors.New("tofu show düştü")
+		return errors.New("tofu show düştü")
 	}
-	var p struct {
-		ResourceChanges []map[string]any `json:"resource_changes"`
-	}
-	if err := sayiliCoz(g.Cikti, &p); err != nil {
-		return nil, err
-	}
-	clear(g.Cikti)
-	tamlar := map[string]map[string]any{}
-	for _, h := range kalan {
-		tamlar[h.tur+"."+h.ad] = h.tam
-	}
-	for _, rc := range p.ResourceChanges {
-		tur, _ := rc["type"].(string)
-		ad, _ := rc["name"].(string)
-		ch, _ := rc["change"].(map[string]any)
-		e := strings.Join(eylemListesi(ch["actions"]), "+")
-		r.Eylemler[tur+" "+e]++
-		// Sadakat: Dokploy'da dolu olan her düz alan, sağlayıcının içe aktardığı state'te de dolu olmalı.
-		once, _ := ch["before"].(map[string]any)
-		for k, v := range tamlar[tur+"."+ad] {
-			if bosDeger(v) || iliski(v) {
-				continue
-			}
-			sa := yilanAdi(k)
-			if x, var_ := once[sa]; var_ && bosDeger(x) {
-				if r.Okunmayan[tur] == nil {
-					r.Okunmayan[tur] = map[string]int{}
-				}
-				r.Okunmayan[tur][sa]++
-			}
-		}
-		if e == "no-op" {
-			r.SifirFark++
-			continue
-		}
-		for _, alan := range degisenAlanlar(ch) {
-			if r.Farkli[tur] == nil {
-				r.Farkli[tur] = map[string]int{}
-			}
-			r.Farkli[tur][alan]++
-		}
-	}
+	defer clear(g.Cikti)
 	sm, err := kos("providers", "schema", "-json")
 	if err != nil || sm.Kod != 0 {
-		return nil, errors.New("tofu providers schema düştü")
+		return errors.New("tofu providers schema düştü")
 	}
 	var sema struct {
 		Saglayicilar map[string]struct {
@@ -434,15 +479,98 @@ func (o *Olcum) planla(ctx context.Context, r *OlcumRaporu, hedefler []hedef) ([
 		} `json:"provider_schemas"`
 	}
 	if err := json.Unmarshal(sm.Cikti, &sema); err != nil {
-		return nil, err
+		return errors.New("sağlayıcı şeması okunamadı")
 	}
-	var adlar []string
+	var alanlar map[string]any
 	for _, s := range sema.Saglayicilar {
-		for ad := range s.Kaynaklar["dokploy_application"].Blok.Oznitelikler {
-			adlar = append(adlar, ad)
+		if a := s.Kaynaklar["dokploy_application"].Blok.Oznitelikler; len(a) > 0 {
+			alanlar = a
 		}
 	}
-	return adlar, nil
+	if len(alanlar) == 0 {
+		return errors.New("uygulama şeması bulunamadı")
+	}
+	return olcumPlani(r, g.Cikti, hedefler, kalan, alanlar)
+}
+
+// Bütün beklenen adresleri doğrulamadan rapora bir tek başarılı plan bile ekleme.
+func olcumPlani(r *OlcumRaporu, gosterim []byte, hedefler, kalan []hedef, alanlar map[string]any) error {
+	var p struct {
+		ResourceChanges []map[string]any `json:"resource_changes"`
+		Errored         bool             `json:"errored"`
+	}
+	if err := sayiliCoz(gosterim, &p); err != nil || p.Errored || len(p.ResourceChanges) != len(kalan) {
+		return errors.New("plan eksik ya da geçersiz")
+	}
+	beklenen := map[string]string{}
+	for _, h := range kalan {
+		beklenen[h.tur+"."+h.ad] = h.id
+	}
+	degisimler := map[string]map[string]any{}
+	for _, rc := range p.ResourceChanges {
+		adres, _ := rc["address"].(string)
+		tur, _ := rc["type"].(string)
+		ad, _ := rc["name"].(string)
+		ch, _ := rc["change"].(map[string]any)
+		aktarim, _ := ch["importing"].(map[string]any)
+		id, _ := aktarim["id"].(string)
+		if adres != tur+"."+ad || id == "" || id != beklenen[adres] || degisimler[adres] != nil {
+			return errors.New("içe aktarma planı beklenen kaynakla eşleşmedi")
+		}
+		ham, _ := ch["actions"].([]any)
+		eylemler := eylemListesi(ham)
+		if len(ham) != len(eylemler) || !(len(eylemler) == 1 && slices.Contains([]string{"no-op", "update", "create", "delete"}, eylemler[0]) ||
+			slices.Equal(eylemler, []string{"delete", "create"}) || slices.Equal(eylemler, []string{"create", "delete"})) {
+			return errors.New("plan eylemi tanınmadı")
+		}
+		degisimler[adres] = ch
+	}
+	for _, h := range hedefler {
+		ch := degisimler[h.tur+"."+h.ad]
+		once, _ := ch["before"].(map[string]any)
+		for k, v := range h.tam {
+			swarm := strings.HasSuffix(k, "Swarm")
+			if bosDeger(v) || (!swarm && iliski(v)) || k == "applicationId" {
+				continue
+			}
+			sa := yilanAdi(k)
+			x, varMi := once[sa]
+			if h.tur == "dokploy_application" {
+				if _, var_ := alanlar[sa]; !var_ {
+					r.KarsiliksizAlan[k]++
+					continue
+				}
+			}
+			if swarm && (!varMi || iliski(v) && !bosDeger(x)) {
+				// İç içe değerlerin anlamsal eşitliğini düz alan denetimi doğrulayamaz.
+				r.DogrulanamayanSwarm[k]++
+				continue
+			}
+			if ch != nil && (varMi || h.tur == "dokploy_application") && bosDeger(x) {
+				if r.Okunmayan[h.tur] == nil {
+					r.Okunmayan[h.tur] = map[string]int{}
+				}
+				r.Okunmayan[h.tur][sa]++
+			}
+		}
+		if ch == nil {
+			continue
+		}
+		r.Planlanan++
+		e := strings.Join(eylemListesi(ch["actions"]), "+")
+		r.Eylemler[h.tur+" "+e]++
+		if e == "no-op" {
+			r.SifirFark++
+			continue
+		}
+		for _, alan := range degisenAlanlar(ch) {
+			if r.Farkli[h.tur] == nil {
+				r.Farkli[h.tur] = map[string]int{}
+			}
+			r.Farkli[h.tur][alan]++
+		}
+	}
+	return nil
 }
 
 func (o *Olcum) calistirici() Calistirici {
@@ -524,13 +652,11 @@ provider "dokploy" {
 type hataBlogu struct{ baslik, adres string }
 
 var (
-	reHataBaslangici = regexp.MustCompile(`(?m)^[│╷╵ ]*Error: (.{1,160})$`)
+	reHataBaslangici = regexp.MustCompile(`(?m)^[│╷╵ ]*Error: (.*)$`)
 	reWith           = regexp.MustCompile(`with (dokploy_[a-z_]+\.k[0-9]+)`)
-	reKaynakSatiri   = regexp.MustCompile(`(?m)^[│ ]*[0-9]+: .*$`)
 )
 
-// hataBloklari OpenTofu'nun hata çıktısını "Error:" başlıklarına böler; her bloğun başlığını ve (varsa) ilgili
-// kaynağın adresini döner. Başlıklar değer taşımaz; kaynak satırları alınmaz.
+// Hata başlığı ve ayrıntısı canlı değer taşıyabilir. Yalnız sabit sınıfı ve geçici kaynak adresini kullan.
 func hataBloklari(hata string) []hataBlogu {
 	konumlar := reHataBaslangici.FindAllStringSubmatchIndex(hata, -1)
 	var l []hataBlogu
@@ -539,18 +665,19 @@ func hataBloklari(hata string) []hataBlogu {
 		if i+1 < len(konumlar) {
 			son = konumlar[i+1][0]
 		}
-		b := hataBlogu{baslik: hata[k[2]:k[3]]}
+		b := hataBlogu{baslik: "Diğer plan hatası"}
+		for _, sinif := range []string{"Missing Configuration for Required Attribute", "Invalid Attribute", "Invalid Configuration", "Cannot import non-existent remote object"} {
+			if strings.HasPrefix(hata[k[2]:k[3]], sinif) {
+				b.baslik = sinif
+				break
+			}
+		}
 		if m := reWith.FindStringSubmatch(hata[k[0]:son]); m != nil {
 			b.adres = m[1]
 		}
 		l = append(l, b)
 	}
 	return l
-}
-
-// kaynakSatirlariniAt hata çıktısından yapılandırma kaynak satırlarını (üretilen yapılandırma canlı değer taşır) atar.
-func kaynakSatirlariniAt(b []byte) string {
-	return kisalt([]byte(reKaynakSatiri.ReplaceAllString(string(b), "    [kaynak satırı atıldı]")))
 }
 
 var (
@@ -580,16 +707,17 @@ func (o *Olcum) duzSirSay(uygulama string, tam map[string]any, sayim map[string]
 	}
 }
 
-func (o *Olcum) yaz(r OlcumRaporu) {
-	w := o.Cikti
-	if w == nil {
-		w = io.Discard
-	}
+func (o *Olcum) yaz(r OlcumRaporu) error {
+	var b strings.Builder
+	w := &b
 	toplam := 0
 	for _, n := range r.Kaynaklar {
 		toplam += n
 	}
-	fmt.Fprintf(w, "ÖLÇÜM (salt okur): %d uygulama, %d kaynak içe aktarıldı; %d dışarıda bırakıldı (yönetilmeyen)\n", r.Uygulama, toplam, len(r.Haric))
+	if !r.Tamamlandi {
+		fmt.Fprintln(w, "ÖLÇÜM TAMAMLANAMADI")
+	}
+	fmt.Fprintf(w, "ÖLÇÜM (salt okur): %d uygulama, %d kaynak bulundu, %d kaynak için içe aktarma planlandı, %d servis dışarıda bırakıldı\n", r.Uygulama, toplam, r.Planlanan, len(r.Haric))
 	for _, t := range sirali(r.Kaynaklar) {
 		fmt.Fprintf(w, "  kaynak %s: %d\n", t, r.Kaynaklar[t])
 	}
@@ -620,10 +748,16 @@ func (o *Olcum) yaz(r OlcumRaporu) {
 		fmt.Fprintf(w, "YAPILANDIRMA GEÇERSİZ %s (okundu; okunandan üretilen yapılandırma sağlayıcının kurallarına uymuyor)\n", x)
 	}
 	for _, x := range r.Hatalar {
-		fmt.Fprintf(w, "HATA %s\n", temizSatir(x))
+		fmt.Fprintf(w, "HATA %s\n", x)
 	}
 	for _, a := range sirali(r.KarsiliksizAlan) {
 		fmt.Fprintf(w, "SAĞLAYICIDA YOK %s: %d uygulamada dolu\n", a, r.KarsiliksizAlan[a])
+	}
+	for _, a := range sirali(r.DogrulanamayanSwarm) {
+		fmt.Fprintf(w, "DOĞRULANAMADI %s: %d kaynak\n", a, r.DogrulanamayanSwarm[a])
+	}
+	for _, a := range sirali(r.OrtakOlculemedi) {
+		fmt.Fprintf(w, "ÖLÇÜLEMEDİ: %d %s kaydında ortak ortam metni yok\n", r.OrtakOlculemedi[a], a)
 	}
 	duz := 0
 	for _, a := range sirali(r.DuzSir) {
@@ -636,41 +770,22 @@ func (o *Olcum) yaz(r OlcumRaporu) {
 		fmt.Fprintf(w, "DIŞARIDA %s\n", h)
 	}
 	if o.Rapor != "" {
-		if b, err := json.MarshalIndent(r, "", "  "); err == nil {
-			_ = os.MkdirAll(filepath.Dir(o.Rapor), 0o700)
-			_ = yazAtomik(o.Rapor, b)
+		veri, err := json.MarshalIndent(r, "", "  ")
+		if err != nil {
+			return errors.New("ölçüm raporu oluşturulamadı")
+		}
+		if err := os.MkdirAll(filepath.Dir(o.Rapor), 0o700); err != nil {
+			return fmt.Errorf("ölçüm raporu dizini oluşturulamadı: %w", err)
+		}
+		if err := yazAtomik(o.Rapor, veri); err != nil {
+			return fmt.Errorf("ölçüm raporu yazılamadı, önceki raporu kullanmayın: %w", err)
 		}
 	}
-}
-
-// temizSatir ekrana basılan hata satırından adres ve uzun parçaları atar.
-func temizSatir(s string) string {
-	var b strings.Builder
-	for _, r := range s {
-		if unicode.IsPrint(r) {
-			b.WriteRune(r)
-		}
+	if o.Cikti != nil {
+		_, err := io.WriteString(o.Cikti, b.String())
+		return err
 	}
-	return regexp.MustCompile(`[a-z]+://[^ ]+`).ReplaceAllString(b.String(), "[adres]")
-}
-
-// yuru JSON ağacını gezer; her nesneyi, içinde bulunduğu dizinin anahtarıyla (ör. "applications") verir.
-func yuru(v any, f func(anahtar string, m map[string]any)) {
-	var gez func(anahtar string, v any)
-	gez = func(anahtar string, v any) {
-		switch x := v.(type) {
-		case map[string]any:
-			f(anahtar, x)
-			for k, c := range x {
-				gez(k, c)
-			}
-		case []any:
-			for _, c := range x {
-				gez(anahtar, c)
-			}
-		}
-	}
-	gez("", v)
+	return nil
 }
 
 func dizi(v any) []map[string]any {

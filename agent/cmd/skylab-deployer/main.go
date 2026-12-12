@@ -99,7 +99,7 @@ func main() {
 	fs.BoolVar(&a.tofuYalitim, "tofu-yalitim", true, "OpenTofu'yu root olmayan, ağı yalnız 127.0.0.1'e açık geçici systemd biriminde koş")
 	fs.StringVar(&a.tofuKullanici, "tofu-kullanici", "skylab-tofu", "OpenTofu'nun koştuğu sistem kullanıcısı (yalıtımda)")
 	fs.StringVar(&a.olcumRaporu, "olcum-raporu", "/var/lib/skylab-deployer/olcum/dokploy-olc.json", "ölçüm raporu (0600 JSON; dokploy-olc)")
-	fs.StringVar(&a.olcumHaric, "olcum-haric", "forms,inscribed,arge,skylab-site", "yönetilmeyen uygulamaların appName parçaları (virgüllü; dokploy-olc)")
+	fs.StringVar(&a.olcumHaric, "olcum-haric", "", "katalog dışında ayrıca atlanacak appName parçaları (virgüllü; dokploy-olc)")
 	fs.StringVar(&a.tofuYerelDegiskenler, "tofu-yerel-degiskenler", "/etc/skylab-infra/yerel.tfvars", "public depoya yazılmayan değişken değerleri (varsa)")
 	_ = fs.Parse(os.Args[2:])
 
@@ -121,16 +121,16 @@ func calistir(ctx context.Context, komut string, a ayar, cikti io.Writer) error 
 	if a.baoAdresi == "" {
 		return errors.New("-bao-adresi gerekli")
 	}
-	g, err := gunluk.Ac(a.gunluk)
-	if err != nil {
-		return err
-	}
 	tam := &rapor.TamGunluk{Dizin: a.tamGunluk}
 
 	bao := &openbao.Istemci{Adres: a.baoAdresi}
 	gizli := &sirlar{bao: bao, mount: a.baoMount, dokployYolu: a.dokployYolu, dokployAlani: a.dokployAlani}
 	if komut == "dokploy-olc" {
 		return dokployOlc(ctx, a, gizli, tam, cikti)
+	}
+	g, err := gunluk.Ac(a.gunluk)
+	if err != nil {
+		return err
 	}
 	appKaydi, err := gizli.oku(ctx, a.appYolu)
 	if err != nil {

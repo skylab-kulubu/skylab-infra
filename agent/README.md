@@ -255,22 +255,30 @@ yazılmaz; uygula işi koşmaz, onay istenmez.
 
 ### Dokploy sağlayıcısının salt okur ölçümü (`skylab-deployer dokploy-olc`)
 
-Topluluk sağlayıcısının bizim kurulumumuzu karşılayıp karşılamadığını canlıda ölçer; hiçbir şey yazmaz, state
-saklamaz. Dokploy'dan uygulama, Postgres ve Redis listesini okur; yönetilmeyen uygulamaları (`-olcum-haric`, appName
-parçaları) dışarıda bırakır; geri kalanlar için geçici bir kökte içe aktarma blokları kurar ve OpenTofu'ya
-yapılandırmayı canlıdan ürettirip aynı koşuda planlatır (sağlayıcı okuduğunu doğru geri yazabiliyorsa her kaynak
-"yalnız içe aktar" çıkar). Rapor: kaynak sayıları, sıfır fark sayısı, fark veren öznitelik adları ve kaç kaynakta,
-okunamayan kaynaklar ve hata başlıkları, Dokploy'da dolu olup sağlayıcıda karşılığı olmayan alan adları, ortam
-metinlerinde (proje ve ortam düzeyi dahil) OpenBao referansı olmayan parola/sır/token/API anahtarı satırları ve
-kullanıcı adı-parola taşıyan adresler, vekilin reddettiği istek sayısı; değer
-basılmaz. Vekil yalnız sağlayıcının okuma uçlarına GET geçirir, plan dosyası koşuya özgü rastgele parolayla şifrelenir,
-çalışma dizini koşu bitince silinir. JSON raporu `-olcum-raporu` (0600).
+Bu komut, Dokploy'un topluluk sağlayıcısının okuyabildiği kaynakları ve eksik kalan ayarları ölçer.
+Dokploy'a yalnız okuma isteği gönderir. OpenTofu geçici bir dizinde içe aktarma planı üretir.
+Plan uygulanmaz, state saklanmaz. Plan koşuya özel bir anahtarla şifrelenir. Aynı çalışma dizininde ikinci
+ölçüm başlayamaz. İş bittiğinde geçici dosyalar silinir.
 
-Kapsam: uygulamalar (alan adları ve bağlarıyla), Postgres ve Redis. Compose, MariaDB, Mongo, MySQL ve libsql servisleri
-ölçülmez, yalnız sayılır. Dokploy'un proje listesi yalnız kimlik verdiği için adlar ve ayrıntı her servisin kendi
-okuma ucundan (`application.one`, `postgres.one`, `redis.one`) okunur. Sadakat denetimi: Dokploy'da dolu olup
-sağlayıcının içe aktardığı state'te boş kalan alanlar ayrıca sayılır (yapılandırma state'ten üretildiği için "sıfır
-fark" tek başına yeterli değildir).
+Komut yalnız `SKY LAB Production` ve `SKY LAB Sandbox` projelerinin varsayılan ortamlarını tarar. İki projenin
+de ortam adı `production` olabilir. Bu yüzden her proje ve ortam için tekil kimlik aranır. Ayrıntı yanıtındaki
+servis kimliği, ortam kimliği ve `appName` içindeki proje adı listeyle uyuşmazsa kaynak atlanır ve sayılır.
+Yönetilmeyen Forms, Inscribed, Arge ve site uygulamaları ölçüme alınmaz. Katalogdaki site adı production'da
+`main-frontend`, sandbox'ta `skylabsite` olarak geçer. `-olcum-haric` ek ad parçalarını virgülle ayırarak
+dışarıda bırakır. Uygulamalar alan adları ve bağlarıyla ölçülür. Postgres ve Redis servislerinin kendisi
+ölçülür. Compose, MariaDB, Mongo, MySQL ve libsql servisleri yalnız sayılır.
+
+Raporda bulunan ve içe aktarma planına giren kaynakların sayıları ayrıdır. Her plan adresi tekil olmalı ve
+beklenen bir içe aktarmayı göstermelidir. Sıfır fark, sağlayıcının kendi okuduğu durumdan üretilen planı
+anlatır. Dokploy'da dolu olup içe aktarılan durumda boş kalan alanlar, sağlayıcıda karşılığı bulunmayan
+uygulama alanları ve içeriği doğrulanamayan Swarm ayarları ayrıca sayılır. Okunamayan kaynaklar ile
+okunup geçerli yapılandırma üretilemeyen kaynaklar ayrı gösterilir.
+
+Ortam metinlerinde olası düz sırlar yalnız sayılır. Dokploy proje veya ortam düzeyinde ortak metni
+döndürmezse rapor o düzeyi “ölçülemedi” diye belirtir. Örneğin v0.30.7 proje listesinde ortam metni yoktur.
+Rapora ve günlüğe ham sağlayıcı hataları yerine hata sınıfları yazılır. `-olcum-raporu` ile seçilen JSON
+dosyası 0600 izniyle yazılır. Komut hata verirse önceki dosyayı güncel saymayın. `tamamlandi` ölçümün
+bittiğini gösterir. Sonucu değerlendirirken atlanan, eksik ve ölçülemeyen alanlara da bakın.
 
 Nasıl koşulur: sunucuda root olarak, servisle aynı OpenBao kimliğiyle (`LoadCredential=role_id:…`,
 `LoadCredential=secret_id:…`) geçici bir systemd biriminde:
