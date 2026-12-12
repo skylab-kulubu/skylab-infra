@@ -253,6 +253,39 @@ Plan özetinin iş akışına dönüşü (canlı kip): ajan plan kaydına `succe
 ajanın App'inin yazdığı durumdan okur ve onaydan sonra ayar kaydının `plan_sha256` alanına koyar. Gölge kipte özet
 yazılmaz; uygula işi koşmaz, onay istenmez.
 
+### Dokploy sağlayıcısının salt okur ölçümü (`skylab-deployer dokploy-olc`)
+
+Bu komut, Dokploy'un topluluk sağlayıcısının okuyabildiği kaynakları ve eksik kalan ayarları ölçer.
+Dokploy'a yalnız okuma isteği gönderir. OpenTofu geçici bir dizinde içe aktarma planı üretir.
+Plan uygulanmaz, state saklanmaz. Plan koşuya özel bir anahtarla şifrelenir. Aynı çalışma dizininde ikinci
+ölçüm başlayamaz. İş bittiğinde geçici dosyalar silinir.
+
+Komut yalnız `SKY LAB Production` ve `SKY LAB Sandbox` projelerinin varsayılan ortamlarını tarar. İki projenin
+de ortam adı `production` olabilir. Bu yüzden her proje ve ortam için tekil kimlik aranır. Ayrıntı yanıtındaki
+servis kimliği, ortam kimliği ve `appName` içindeki proje adı listeyle uyuşmazsa kaynak atlanır ve sayılır.
+Yönetilmeyen Forms, Inscribed, Arge ve site uygulamaları ölçüme alınmaz. Katalogdaki site adı production'da
+`main-frontend`, sandbox'ta `skylabsite` olarak geçer. `-olcum-haric` ek ad parçalarını virgülle ayırarak
+dışarıda bırakır. Uygulamalar alan adları ve bağlarıyla ölçülür. Postgres ve Redis servislerinin kendisi
+ölçülür. Compose, MariaDB, Mongo, MySQL ve libsql servisleri yalnız sayılır.
+
+Raporda bulunan ve içe aktarma planına giren kaynakların sayıları ayrıdır. Her plan adresi tekil olmalı ve
+beklenen bir içe aktarmayı göstermelidir. Sıfır fark, sağlayıcının kendi okuduğu durumdan üretilen planı
+anlatır. Dokploy'da dolu olup içe aktarılan durumda boş kalan alanlar, sağlayıcıda karşılığı bulunmayan
+uygulama alanları ve içeriği doğrulanamayan Swarm ayarları ayrıca sayılır. Okunamayan kaynaklar ile
+okunup geçerli yapılandırma üretilemeyen kaynaklar ayrı gösterilir.
+
+Ortam metinlerinde olası düz sırlar yalnız sayılır. Dokploy proje veya ortam düzeyinde ortak metni
+döndürmezse rapor o düzeyi “ölçülemedi” diye belirtir. Örneğin v0.30.7 proje listesinde ortam metni yoktur.
+Rapora ve günlüğe ham sağlayıcı hataları yerine hata sınıfları yazılır. `-olcum-raporu` ile seçilen JSON
+dosyası 0600 izniyle yazılır. Komut hata verirse önceki dosyayı güncel saymayın. `tamamlandi` ölçümün
+bittiğini gösterir. Sonucu değerlendirirken atlanan, eksik ve ölçülemeyen alanlara da bakın.
+
+Nasıl koşulur: sunucuda root olarak, servisle aynı OpenBao kimliğiyle (`LoadCredential=role_id:…`,
+`LoadCredential=secret_id:…`) geçici bir systemd biriminde:
+`systemd-run --wait --pipe --collect -p LoadCredential=role_id:<role_id dosyası> -p LoadCredential=secret_id:<secret_id dosyası> /usr/local/sbin/skylab-deployer dokploy-olc -bao-adresi <OpenBao geçidi>`.
+OpenTofu ve sağlayıcı yalıtımlı birimde (`skylab-tofu` kullanıcısı) koşar.
+
+
 ## Kurulum için sözleşme (bilet 07)
 
 - İkili: bu deponun `vX.Y.Z` Release'indeki `skylab-deployer-linux-amd64` (ya da arm64). `Yayın ajanı sürümü` iş akışı

@@ -1,0 +1,267 @@
+package tofu
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/skylab-kulubu/skylab-infra/agent/kilit"
+)
+
+func TestHataBloklari(t *testing.T) {
+	h := "╷\n│ Error: Missing Configuration for Required Attribute\n│\n│   with dokploy_postgres.k1,\n│   on uretilen.tf line 3:\n│    3: database_password = null\n╵\n╷\n│ Error: json: cannot unmarshal array\n│\n│   with dokploy_application.k3,\n╵\nError: Cannot import non-existent remote object\n"
+	b := hataBloklari(h)
+	if len(b) != 3 || b[0].adres != "dokploy_postgres.k1" || b[1].adres != "dokploy_application.k3" || b[2].adres != "" ||
+		b[0].baslik != "Missing Configuration for Required Attribute" {
+		t.Fatalf("%+v", b)
+	}
+	for _, metin := range []string{"Error: ayrinti-ornegi", "Error: Invalid Attribute Value ayrinti-ornegi\n    3: veri"} {
+		b := hataBloklari(metin)
+		if len(b) != 1 || strings.Contains(b[0].baslik, "ayrinti-ornegi") {
+			t.Fatal("sağlayıcının metni hata sınıfına girdi")
+		}
+	}
+}
+
+func TestHaricMi(t *testing.T) {
+	haric := []string{"forms", "arge", "skylab-site"}
+	for ad, beklenen := range map[string]bool{
+		"sky-lab-production-forms-backend-x": true, "sky-lab-production-arge-1": true, "skylab-site-abc": true,
+		"sky-lab-production-platforms-x": false, "sky-lab-production-large-x": false, "sky-lab-skynotify-backend-x": false,
+	} {
+		if haricMi(ad, haric) != beklenen {
+			t.Fatalf("%s: %v", ad, !beklenen)
+		}
+	}
+}
+
+func TestOlcumYonetilmeyenServisler(t *testing.T) {
+	for _, ad := range []string{"production-formsfrontend", "sandbox-formsfrontend", "production-main-frontend", "sandbox-skylabsite",
+		"production-forms", "sandbox-forms", "production-inscribed", "sandbox-arge"} {
+		if !haricMi("sky-lab-"+ad+"-abc123", nil) {
+			t.Errorf("yönetilmeyen uygulama hedef oldu: %s", ad)
+		}
+	}
+	for _, ad := range []string{"sandbox-main-frontend", "production-skylabsite", "production-platforms", "sandbox-large", "production-main-frontend-worker"} {
+		if haricMi("sky-lab-"+ad+"-abc123", nil) {
+			t.Errorf("benzer ad yanlış dışlandı: %s", ad)
+		}
+	}
+}
+
+func TestDuzSirSay(t *testing.T) {
+	o := &Olcum{}
+	say := map[string]int{}
+	o.duzSirSay("uyg", map[string]any{
+		"env":       "DB_PASSWORD=duz-deger\nAPI_TOKEN=${{vault.kv/x#y}}\n# SECRET=yorum\nNORMAL=1\nJWT_SECRET='baska'\nBOS_TOKEN=\n",
+		"buildArgs": "NPM_TOKEN=x",
+	}, say)
+	if say["uyg env"] != 2 || say["uyg buildArgs"] != 1 {
+		t.Fatalf("%v", say)
+	}
+}
+
+func TestYilanAdiVeIliski(t *testing.T) {
+	if yilanAdi("stopGracePeriodSwarm") != "stop_grace_period_swarm" || yilanAdi("env") != "env" {
+		t.Fatal(yilanAdi("stopGracePeriodSwarm"))
+	}
+	if !iliski(map[string]any{"a": 1}) || !iliski([]any{map[string]any{}}) || iliski([]any{"a"}) || iliski("x") {
+		t.Fatal("ilişki sınıflaması")
+	}
+}
+
+func TestOlcumYapilandirmasiKimlikleriTirnaklar(t *testing.T) {
+	y := olcumYapilandirmasi([]hedef{{tur: "dokploy_application", ad: "k1", id: "abc_DEF-1"}, {tur: "dokploy_domain", ad: "k1", id: "application:a:b"}})
+	for _, p := range []string{"to = dokploy_application.k1\n  id = \"abc_DEF-1\"", "id = \"application:a:b\"", `version = "= 0.8.0"`, "ephemeral = true"} {
+		if !strings.Contains(y, p) {
+			t.Fatalf("%q yok:\n%s", p, y)
+		}
+	}
+	if !strings.Contains(olcumSifrelemesi("p"), `key_provider "pbkdf2"`) {
+		t.Fatal("ölçüm planı şifrelenmiyor")
+	}
+}
+
+type sahteOkuyucu struct {
+	cagrilar  []string
+	projeler  []any
+	servisler map[string]map[string]any
+}
+
+func (s *sahteOkuyucu) Oku(_ context.Context, uc string, q url.Values, v any) error {
+	s.cagrilar = append(s.cagrilar, uc+q.Encode())
+	if uc == "project.all" {
+		*v.(*any) = s.projeler
+		return nil
+	}
+	id := q.Get(strings.TrimSuffix(uc, ".one") + "Id")
+	if m, ok := s.servisler[id]; ok {
+		*v.(*map[string]any) = m
+		return nil
+	}
+	return errors.New("beklenmeyen okuma")
+}
+
+func TestOlcumKaynakYoksaDurur(t *testing.T) {
+	o := &Olcum{Okuyucu: &sahteOkuyucu{}, Calisma: t.TempDir()}
+	if _, err := o.Kos(context.Background()); err == nil {
+		t.Fatal("kaynaksız ölçüm geçti")
+	}
+}
+
+func TestOlcumKilitTemizliktenOnce(t *testing.T) {
+	d := filepath.Join(t.TempDir(), "olcum")
+	acik := filepath.Join(d, "is-devam")
+	if err := os.MkdirAll(acik, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	k, err := kilit.Dene(d + ".lock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer k.Birak()
+	okuyucu := &sahteOkuyucu{}
+	o := &Olcum{Okuyucu: okuyucu, Calisma: d}
+	if _, err := o.Kos(t.Context()); !errors.Is(err, kilit.ErrTutuluyor) || len(okuyucu.cagrilar) != 0 {
+		t.Fatalf("eşzamanlı ölçüm durmadı: %v", err)
+	}
+	if _, err := os.Stat(acik); err != nil {
+		t.Fatal("koşan işin dizini silindi")
+	}
+}
+
+func TestOlcumBasarisizRapor(t *testing.T) {
+	d := t.TempDir()
+	var cikti bytes.Buffer
+	o := &Olcum{Okuyucu: &sahteOkuyucu{}, Calisma: filepath.Join(d, "olcum"), Cikti: &cikti, Rapor: d}
+	_, err := o.Kos(t.Context())
+	if err == nil || !strings.Contains(err.Error(), "rapor") {
+		t.Fatalf("rapor yazılamadı ama hata yok: %v", err)
+	}
+	o.Rapor = filepath.Join(d, "olcum.json")
+	_, err = o.Kos(t.Context())
+	b, okuma := os.ReadFile(o.Rapor)
+	var r map[string]any
+	if err == nil || okuma != nil || json.Unmarshal(b, &r) != nil || r["tamamlandi"] != false || strings.Contains(cikti.String(), "içe aktarıldı") {
+		t.Fatal("başarısız deneme başarılı gibi gösterildi")
+	}
+}
+
+func TestOlcumIptalRaporu(t *testing.T) {
+	ctx, iptal := context.WithCancel(t.Context())
+	iptal()
+	o := &Olcum{Rapor: filepath.Join(t.TempDir(), "olcum.json")}
+	// Plan tamamlandıktan sonra, rapor hazırlanırken gelen iptal.
+	r, err := o.sonuclandir(ctx, yeniOlcumRaporu(), nil)
+	veri, okuma := os.ReadFile(o.Rapor)
+	var kayit map[string]any
+	if !errors.Is(err, context.Canceled) || r.Tamamlandi || okuma != nil ||
+		json.Unmarshal(veri, &kayit) != nil || kayit["tamamlandi"] != false {
+		t.Fatal("iptal edilen ölçüm tamamlanmış görünüyor")
+	}
+}
+
+func ornekProje(ad, id string, servisler ...any) map[string]any {
+	return map[string]any{"name": ad, "projectId": id, "env": "", "environments": []any{map[string]any{
+		"environmentId": "e" + id, "name": "production", "isDefault": true, "applications": servisler,
+	}}}
+}
+
+func TestOlcumProjeSiniriVeKimlik(t *testing.T) {
+	pr := ornekProje("SKY LAB Production", "pr", map[string]any{"applicationId": "a"}, map[string]any{},
+		map[string]any{"applicationId": "b"}, map[string]any{"applicationId": "c"}, map[string]any{"applicationId": "d"})
+	sb := ornekProje("SKY LAB Sandbox", "sb", map[string]any{"applicationId": "s"})
+	dis := ornekProje("SKY LAB Tools", "x", map[string]any{"applicationId": "dis"})
+	dis["env"] = "TEST_TOKEN=ornek"
+	pr["environments"] = append(pr["environments"].([]any), map[string]any{"name": "production", "environmentId": "eX",
+		"isDefault": false, "applications": []any{map[string]any{"applicationId": "fazla"}}})
+	pr["env"] = "TEST_TOKEN=ornek"
+	dizi(sb["environments"])[0]["env"] = ""
+	dizi(sb["environments"])[0]["postgres"] = []any{map[string]any{"postgresId": "db"}}
+	okuyucu := &sahteOkuyucu{projeler: []any{pr, sb, dis}, servisler: map[string]map[string]any{
+		"a": {"applicationId": "a", "environmentId": "epr", "appName": "sky-lab-production-core-abc123",
+			"domains": []any{map[string]any{"domainId": "d1", "applicationId": "a"}, map[string]any{"domainId": "d2", "applicationId": "b"}}},
+		"b":  {"applicationId": "yanlis", "environmentId": "epr", "appName": "sky-lab-production-core-abc123", "env": "B_TOKEN=ornek"},
+		"c":  {"applicationId": "c", "environmentId": "esb", "appName": "sky-lab-production-core-abc123"},
+		"d":  {"applicationId": "d", "environmentId": "epr", "appName": "sky-lab-sandbox-core-abc123"},
+		"s":  {"applicationId": "s", "environmentId": "esb", "appName": "sky-lab-sandbox-skylabsite-abc123", "env": "S_TOKEN=ornek"},
+		"db": {"postgresId": "db", "environmentId": "esb", "appName": "sky-lab-sandbox-postgres-abc123"},
+	}}
+	o := &Olcum{Okuyucu: okuyucu}
+	r := yeniOlcumRaporu()
+	h, err := o.hedefleriBul(t.Context(), &r)
+	if err != nil || len(h) != 3 || h[0].id != "a" || h[1].id != "application:a:d1" || h[2].id != "db" ||
+		len(r.Haric) != 1 || r.Atlanan != 5 || r.OrtakOlculemedi["ortam"] != 1 || len(r.DuzSir) != 1 || r.DuzSir["proje production env"] != 1 {
+		t.Fatalf("kapsam veya kimlik denetimi: %v %+v", err, r)
+	}
+	if !slices.Equal(okuyucu.cagrilar, []string{"project.all", "application.oneapplicationId=a", "application.oneapplicationId=b",
+		"application.oneapplicationId=c", "application.oneapplicationId=d", "application.oneapplicationId=s", "postgres.onepostgresId=db"}) {
+		t.Fatalf("beklenmeyen okuma: %v", okuyucu.cagrilar)
+	}
+}
+
+func TestOlcumBelirsizKapsam(t *testing.T) {
+	pr := ornekProje("SKY LAB Production", "pr")
+	sb := ornekProje("SKY LAB Sandbox", "sb")
+	for _, projeler := range [][]any{{pr}, {pr, pr, sb}, {pr, ornekProje("SKY LAB Sandbox", "pr")}, {pr, ornekProje("SKY LAB Sandbox", "")}} {
+		r := yeniOlcumRaporu()
+		if _, err := (&Olcum{}).servisleriBul(projeler, &r); err == nil {
+			t.Fatal("tekil olmayan kapsam geçti")
+		}
+	}
+	dizi(sb["environments"])[0]["applications"] = map[string]any{"applicationId": "a"}
+	r := yeniOlcumRaporu()
+	if _, err := (&Olcum{}).servisleriBul([]any{pr, sb}, &r); err == nil {
+		t.Fatal("bozuk uygulama listesi boş sayıldı")
+	}
+}
+
+func TestOlcumPlanVeSwarm(t *testing.T) {
+	hedefler := []hedef{{tur: "dokploy_application", ad: "k1", id: "a", tam: map[string]any{
+		"buildSecrets": "ornek", "networkSwarm": []any{map[string]any{"Target": "ag"}},
+		"updateConfigSwarm": map[string]any{"Delay": 1}, "restartPolicySwarm": map[string]any{"Condition": "any"},
+		"domains": []any{map[string]any{"domainId": "d"}},
+	}}, {tur: "dokploy_application", ad: "k2", id: "b"}}
+	alanlar := map[string]any{"build_secrets": true, "update_config_swarm": true, "restart_policy_swarm": true}
+	const degisim = `{"address":"dokploy_application.k1","type":"dokploy_application","name":"k1",
+		"change":{"importing":{"id":"a"},"actions":["no-op"],"before":{"build_secrets":null,"update_config_swarm":{},"restart_policy_swarm":{"condition":"any"}}}}`
+	plan := func(s string) []byte { return []byte(`{"resource_changes":[` + s + `]}`) }
+	r := yeniOlcumRaporu()
+	if err := olcumPlani(&r, plan(degisim), hedefler, hedefler[:1], alanlar); err != nil || r.Planlanan != 1 || r.SifirFark != 1 ||
+		r.Okunmayan["dokploy_application"]["build_secrets"] != 1 || r.Okunmayan["dokploy_application"]["update_config_swarm"] != 1 ||
+		r.DogrulanamayanSwarm["restartPolicySwarm"] != 1 || r.KarsiliksizAlan["networkSwarm"] != 1 || len(r.KarsiliksizAlan) != 1 {
+		t.Fatalf("plan doğrulaması: %v %+v", err, r)
+	}
+	for ad, veri := range map[string]string{
+		"eksik": degisim, "çift": degisim + "," + degisim,
+		"fazla":           degisim + "," + strings.ReplaceAll(degisim, "k1", "k3"),
+		"içe aktarma yok": degisim + "," + strings.NewReplacer("k1", "k2", `"a"`, `"b"`, "importing", "yok").Replace(degisim),
+		"kimlik farklı":   degisim + "," + strings.ReplaceAll(degisim, "k1", "k2"),
+	} {
+		r := yeniOlcumRaporu()
+		if err := olcumPlani(&r, plan(veri), hedefler, hedefler, alanlar); err == nil || r.Planlanan != 0 || r.SifirFark != 0 || len(r.Eylemler) != 0 {
+			t.Errorf("geçersiz plan başarılı sayıldı: %s", ad)
+		}
+	}
+	for ad, veri := range map[string]string{
+		"boş içe aktarma": strings.Replace(degisim, `{"id":"a"}`, `{}`, 1),
+		"null kimlik":     strings.Replace(degisim, `"id":"a"`, `"id":null`, 1),
+		"boş kimlik":      strings.Replace(degisim, `"id":"a"`, `"id":""`, 1),
+		"başka kimlik":    strings.Replace(degisim, `"id":"a"`, `"id":"ornek"`, 1),
+		"bozuk eylem":     strings.Replace(degisim, `["no-op"]`, `["no-op",null]`, 1),
+		"birleşik eylem":  strings.Replace(degisim, `["no-op"]`, `["create+delete"]`, 1),
+	} {
+		r := yeniOlcumRaporu()
+		err := olcumPlani(&r, plan(veri), hedefler, hedefler[:1], alanlar)
+		if err == nil || strings.Contains(err.Error(), "ornek") || r.Planlanan != 0 || r.SifirFark != 0 || len(r.Eylemler) != 0 {
+			t.Errorf("bozuk içe aktarma kabul edildi veya değer basıldı: %s", ad)
+		}
+	}
+}
