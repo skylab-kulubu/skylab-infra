@@ -82,6 +82,11 @@ func komutSatiri(calistir func(context.Context, string, ayar, io.Writer) error) 
 		}
 		return
 	}
+	// flag, komut adını yardım metnine yazar. Tanınmayan girdiyi yansıtma.
+	if komut != "calis" && komut != "bir-kez" && komut != "dokploy-olc" {
+		fmt.Fprintln(os.Stderr, "skylab-deployer: bilinmeyen komut")
+		os.Exit(1)
+	}
 	var a ayar
 	fs := flag.NewFlagSet(komut, flag.ExitOnError)
 	fs.StringVar(&a.kip, "kip", "golge", "çalışma kipi; bu sürümde yalnız golge")
@@ -98,8 +103,8 @@ func komutSatiri(calistir func(context.Context, string, ayar, io.Writer) error) 
 	fs.BoolVar(&a.tofu, "tofu", true, "OpenTofu ayar motorları (ayar planı kayıtlarında plan hesaplar)")
 	fs.StringVar(&a.tofuDizini, "tofu-dizini", "/var/lib/skylab-deployer/tofu", "OpenTofu araçları, state'ler ve çalışma dizinleri")
 	fs.StringVar(&a.icerikDizini, "icerik-dizini", "/var/lib/skylab-deployer/icerik", "onaylı commit içerikleri (salt okur açılır)")
-	fs.StringVar(&a.tofuYedekHedefi, "tofu-yedek-hedefi", "", "şifreli state kopyasının rclone hedefi (<uzak>:<kova>/<önek>); boşsa kopya yok")
-	fs.StringVar(&a.tofuYedekAyari, "tofu-yedek-ayari", "/etc/skylab-db-backup/rclone.conf", "rclone ayar dosyası (gece yedeğinin)")
+	fs.StringVar(&a.tofuYedekHedefi, "tofu-yedek-hedefi", "", "gölge kipte boş olmalı, uzak yedekleme kapalı")
+	fs.StringVar(&a.tofuYedekAyari, "tofu-yedek-ayari", "/etc/skylab-db-backup/rclone.conf", "rclone ayar dosyası (gölge kipte okunmaz)")
 	fs.BoolVar(&a.tofuYalitim, "tofu-yalitim", true, "OpenTofu'yu root olmayan, ağı yalnız 127.0.0.1'e açık geçici systemd biriminde koş")
 	fs.StringVar(&a.tofuKullanici, "tofu-kullanici", "skylab-tofu", "OpenTofu'nun koştuğu sistem kullanıcısı (yalıtımda)")
 	fs.StringVar(&a.olcumRaporu, "olcum-raporu", "/var/lib/skylab-deployer/olcum/dokploy-olc.json", "ölçüm raporu (0600 JSON; dokploy-olc)")
@@ -124,8 +129,8 @@ func calistir(ctx context.Context, komut string, a ayar, cikti io.Writer) error 
 	if a.kip != "golge" {
 		return errors.New("bu sürüm yalnız gölge kipte çalışır (canlı kip bilet 13)")
 	}
-	if komut != "calis" && komut != "bir-kez" && komut != "dokploy-olc" {
-		return fmt.Errorf("bilinmeyen komut %q", komut)
+	if a.tofuYedekHedefi != "" {
+		return errors.New("gölge kipte -tofu-yedek-hedefi boş olmalı")
 	}
 	if a.baoAdresi == "" {
 		return errors.New("-bao-adresi gerekli")
@@ -179,10 +184,7 @@ func calistir(ctx context.Context, komut string, a ayar, cikti io.Writer) error 
 			}
 			calistirici = tofu.Systemd{Kullanici: a.tofuKullanici, Sarmalayici: kendi, Gizle: gizle, Araclar: kurucu.Dizin}
 		}
-		var yedek tofu.Yedekleyici
-		if a.tofuYedekHedefi != "" {
-			yedek = tofu.Rclone{Ayar: a.tofuYedekAyari, Hedef: a.tofuYedekHedefi}
-		}
+		// Planla eski bir yedeği tazeleyebilir. Gölge motora yedekleyici verilmez.
 		for _, k := range sabitler.Kokler {
 			motorlar = append(motorlar, &tofu.Motor{
 				Kok:              k,
@@ -194,7 +196,6 @@ func calistir(ctx context.Context, komut string, a ayar, cikti io.Writer) error 
 				DokployAdresi:    dp.Taban,
 				Dokploy:          dp.Anahtar,
 				YerelDegiskenler: a.tofuYerelDegiskenler,
-				Yedek:            yedek,
 				Calistirici:      calistirici,
 				Gunluk:           func(f string, x ...any) { _ = tam.Yaz(f, x...) },
 			})

@@ -245,8 +245,12 @@ Ayar planı ve ayar kayıtlarında ajan şunları yapar (`motor/tofu`, `icerik`)
    aynı değilse hiçbir şey uygulamaz. Aynıysa o taze şifreli planı `tofu apply` ile uygular (OpenTofu, plandan sonra
    state değiştiyse reddeder). Uygulamadan önce planın kopyası (yenilenmiş canlı değerleri şifreli taşır) saklanır;
    uygulama düşerse OpenTofu'nun bütün hata çıktısı (kurtarma için basılan şifreli state dahil) ajan dizinine yazılır.
-   Uygulamadan sonra plan boş olmalı. Sonra şifreli state'in kopyası gece yedeğinin nesne deposuna
-   (`-tofu-yedek-hedefi`) gider; state değişmese de haftada bir.
+   Uygulamadan sonra plan boş olmalı. Yedekleyici verilen motor, şifreli state'i uygulama sonrasında
+   kopyalar. Son yedek yoksa veya en az yedi günlükse başarılı bir planda da kopyayı yenileyebilir.
+
+**Gölge kipte uzak yedekleme kapalıdır.** Ajan motora yedekleyici vermez ve `-tofu-yedek-ayari` dosyasını
+okumaz. `-tofu-yedek-hedefi` varsayılan olarak boştur. Dolu bir hedef, istemciler kurulmadan reddedilir.
+Bu kontrol `calis`, `bir-kez` ve `dokploy-olc` için `-tofu=false` verilse de geçerlidir.
 
 Plan özetinin iş akışına dönüşü (canlı kip): ajan plan kaydına `success` durumu yazar, açıklaması
 `plan <64 onaltılık özet>`; değişen kaynakların satırları check run'a gider. `ayar-uygula.yml` bu açıklamayı yalnız
