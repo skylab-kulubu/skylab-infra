@@ -1,0 +1,30 @@
+name: İlişkilendirme dosyaları
+
+# Mobil uygulamanın (SkyApp) bağlantıları açabilmesi için alan adlarının sunduğu dosyaların günlük denetimi
+# (ci/iliskilendirme-denetimi.sh): yildizskylab.com, skyl.app ve app.yildizskylab.com'da apple-app-site-association
+# 200, application/json, yönlendirmesiz ve beklenen appID'yle dönmeli; düşerse iş kırmızı. assetlinks.json Android
+# parmak izleri tanımlanana kadar yalnız uyarı. PR'da koşmaz (canlı adresleri okur); betiğin shellcheck'i CI-5'te.
+on:
+  schedule:
+    - cron: '37 5 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: iliskilendirme
+  cancel-in-progress: true
+
+jobs:
+  denetim:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Üç alan adında dosyalar
+        run: ci/iliskilendirme-denetimi.sh
