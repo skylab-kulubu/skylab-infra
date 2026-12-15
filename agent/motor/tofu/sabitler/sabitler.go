@@ -105,9 +105,11 @@ func (s Saglayici) Adres(p Platform) string { return fmt.Sprintf(s.AdresBicimi, 
 // Dokploy sağlayıcısı: topluluk sağlayıcısının (ahmedali6/terraform-provider-dokploy) kulübün çatalındaki sürümü.
 // Asıl projenin 0.8.0 sürümü var olan uygulamaları sıfır farkla içe aktaramıyor; çatalın skylab dalı bunun
 // düzeltmelerini taşır. Bu sürüm içe aktarma ve ölçüm içindir: Dokploy'a yazmaya açılmadan önce sağlayıcının yazma
-// yolundaki eksikler giderilmeli (Kokler'de hiçbir kaynak türü izinli değil). OpenTofu kayıt defterinde yok: sürüm dosyaları çatalın GitHub sürümlerinden alınır ve
-// özet listesi GitHub artifact attestation ile (çatalın sürüm iş akışı, skylab dalı) doğrulanır; özetler burada ve
-// CI'da sabittir. Düzeltmeler asıl projeye girince bu sabit asıl projenin sürümüne döner.
+// yolundaki eksikler giderilmeli (Kokler'de hiçbir kaynak türü izinli değil).
+//
+// OpenTofu kayıt defterinde yok: sürüm dosyaları çatalın GitHub sürümlerinden alınır ve özet listesi GitHub artifact
+// attestation ile (çatalın sürüm iş akışı, skylab dalı, aşağıdaki commit) doğrulanır; özetler burada ve CI'da sabittir.
+// Düzeltmeler asıl projeye girince bu sabit asıl projenin sürümüne döner.
 var Dokploy = Saglayici{
 	Kaynak:   "skylab-kulubu/dokploy",
 	TamAdres: "registry.opentofu.org/skylab-kulubu/dokploy",
