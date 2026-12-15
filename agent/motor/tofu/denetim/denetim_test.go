@@ -9,12 +9,18 @@ import (
 	"github.com/skylab-kulubu/skylab-infra/agent/motor/tofu/sabitler"
 )
 
-const iyiKok = `terraform {
+// Sağlayıcının kaynak adresi, sürümü ve özeti ajanın sabitlerinden gelir: sabitler değişince örnekler de değişir.
+var (
+	kaynakSatiri = `source  = "` + sabitler.Dokploy.Kaynak + `"`
+	surumSatiri  = `version = "= ` + sabitler.Dokploy.Surum + `"`
+)
+
+var iyiKok = `terraform {
   required_version = "~> 1.13.0"
   required_providers {
     dokploy = {
-      source  = "ahmedali6/dokploy"
-      version = "= 0.8.0"
+      ` + kaynakSatiri + `
+      ` + surumSatiri + `
     }
   }
   backend "local" {}
@@ -46,11 +52,11 @@ provider "dokploy" {
 }
 `
 
-const iyiKilit = `provider "registry.opentofu.org/ahmedali6/dokploy" {
-  version     = "0.8.0"
-  constraints = "0.8.0"
+var iyiKilit = `provider "` + sabitler.Dokploy.TamAdres + `" {
+  version     = "` + sabitler.Dokploy.Surum + `"
+  constraints = "` + sabitler.Dokploy.Surum + `"
   hashes = [
-    "zh:a203075eafd2385bf737f4787c28ace6eedf8197b045b2fa9548117515a3ce7e",
+    "zh:` + sabitler.Dokploy.Ozetler[sabitler.LinuxAMD64] + `",
   ]
 }
 `
@@ -334,9 +340,9 @@ func TestTerraformBlogu(t *testing.T) {
 		{"şifreleme kapalı", degistir("state {\n      enforced = true", "state {\n      enforced = false"), KuralTerraform},
 		{"şifreleme yöntemi", degistir("encryption {", "encryption {\n    method \"unencrypted\" \"x\" {}"), KuralTerraform},
 		{"şifreleme yok", degistir("encryption {\n    state {\n      enforced = true\n    }\n    plan {\n      enforced = true\n    }\n  }", ""), KuralTerraform},
-		{"sağlayıcı sürümü aralık", degistir(`version = "= 0.8.0"`, `version = ">= 0.8.0"`), KuralSaglayici},
-		{"sağlayıcı adresi", degistir(`source  = "ahmedali6/dokploy"`, `source  = "baskasi/dokploy"`), KuralSaglayici},
-		{"sağlayıcı tam adresi değişti", degistir(`source  = "ahmedali6/dokploy"`, `source  = "registry.terraform.io/ahmedali6/dokploy"`), KuralSaglayici},
+		{"sağlayıcı sürümü aralık", degistir(surumSatiri, `version = ">= `+sabitler.Dokploy.Surum+`"`), KuralSaglayici},
+		{"sağlayıcı adresi", degistir(kaynakSatiri, `source  = "baskasi/dokploy"`), KuralSaglayici},
+		{"sağlayıcı tam adresi değişti", degistir(kaynakSatiri, `source  = "registry.terraform.io/`+sabitler.Dokploy.Kaynak+`"`), KuralSaglayici},
 		{"gizli olmayan değişken", degistir("sensitive = true\n  ephemeral = true\n}\n\nvariable \"dokploy_anahtari\"", "ephemeral = true\n}\n\nvariable \"dokploy_anahtari\""), KuralKimlik},
 		{"geçici olmayan değişken", degistir("ephemeral = true\n}\n\nprovider", "default = \"x\"\n}\n\nprovider"), KuralKimlik},
 		{"required_version yok", degistir(`required_version = "~> 1.13.0"`, ``), KuralTerraform},
@@ -346,12 +352,12 @@ provider "registry.opentofu.org/hashicorp/external" {
   version = "2.0.0"
 }
 `}), KuralKilit},
-		{"kilitte başka sürüm", iyiDepo(map[string]string{"tofu/dokploy/.terraform.lock.hcl": strings.Replace(iyiKilit, `version     = "0.8.0"`, `version     = "0.7.0"`, 1)}), KuralKilit},
+		{"kilitte başka sürüm", iyiDepo(map[string]string{"tofu/dokploy/.terraform.lock.hcl": strings.Replace(iyiKilit, `version     = "`+sabitler.Dokploy.Surum+`"`, `version     = "0.7.0"`, 1)}), KuralKilit},
 		{"kök yok", map[string]string{"tofu/README.md": "x"}, KuralKok},
 		{"iki terraform bloğu", iyiDepo(map[string]string{"tofu/dokploy/ek.tf": "terraform {\n  required_version = \"~> 1.13.0\"\n}\n"}), KuralTekrar},
 		{"modülde backend", iyiDepo(map[string]string{"tofu/moduller/m/ana.tf": "terraform {\n  backend \"local\" {}\n}\n"}), KuralTerraform},
 		{"modülde provider", iyiDepo(map[string]string{"tofu/moduller/m/ana.tf": "provider \"dokploy\" {\n  host = var.x\n}\n"}), KuralSaglayici},
-		{"required_providers dışı kaynak türü (izinli tür)", iyiDepo(map[string]string{"tofu/dokploy/ana.tf": strings.Replace(iyiKok, "dokploy = {\n      source  = \"ahmedali6/dokploy\"\n      version = \"= 0.8.0\"\n    }", "", 1), "tofu/dokploy/x.tf": "data \"dokploy_application\" \"a\" {}\n"}), KuralSaglayici},
+		{"required_providers dışı kaynak türü (izinli tür)", iyiDepo(map[string]string{"tofu/dokploy/ana.tf": strings.Replace(iyiKok, "dokploy = {\n      "+kaynakSatiri+"\n      "+surumSatiri+"\n    }", "", 1), "tofu/dokploy/x.tf": "data \"dokploy_application\" \"a\" {}\n"}), KuralSaglayici},
 	}
 	for _, d := range durumlar {
 		t.Run(d.ad, func(t *testing.T) {
