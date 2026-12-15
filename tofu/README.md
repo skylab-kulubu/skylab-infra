@@ -6,8 +6,9 @@ ile gelir, main'e birleşince sunucudaki yayın ajanı planı (ne değişecek) h
 Uygulamadan sonra plan boş olmalı. Akış: `.github/workflows/ayar-uygula.yml`; ajan tarafı: `agent/motor/tofu`.
 Ajan bugün gölge kipte: planı sunucuda hesaplar ve günlüğe yazar, uygulamaz; uygulama canlı kiple açılır.
 
-Bugün `tofu/dokploy` boştur: hiçbir Dokploy kaynağı yönetilmiyor. Topluluk sağlayıcısının bizim alanlarımızı karşılayıp
-karşılamadığı ayrıca değerlendiriliyor.
+Bugün `tofu/dokploy` boştur: hiçbir Dokploy kaynağı yönetilmiyor. Topluluk sağlayıcısının 0.8.0 sürümü var olan
+uygulamaları sıfır farkla içe aktaramadığı için kulübün çatalı kullanılır. Çatalın bugünkü sürümü içe aktarma ve ölçüm
+içindir; yazmaya açılmadan önce sağlayıcının yazma yolundaki eksikler giderilir.
 
 ## Kök modüller
 
@@ -17,7 +18,7 @@ bir şey açmaz, CI reddeder.
 
 | Kök | Sağlayıcı | State |
 |---|---|---|
-| `tofu/dokploy` | `ahmedali6/dokploy` 0.8.0 (topluluk sağlayıcısı) | sunucuda, şifreli |
+| `tofu/dokploy` | `skylab-kulubu/dokploy` 0.8.1-skylab.1 (topluluk sağlayıcısının çatalı, [skylab dalı](https://github.com/skylab-kulubu/terraform-provider-dokploy/tree/skylab)) | sunucuda, şifreli |
 
 Paylaşılan modüller yalnız `tofu/moduller/<ad>` altında olur ve yerel yoldan çağrılır.
 
@@ -59,5 +60,5 @@ go run ./agent/cmd/tofu-arac denetle .
 ci/tofu.sh denetim   # Linux'ta: OpenTofu'yu sabit sürümle kurar; fmt, init (yalnız yerel aynadan), validate, tflint
 ```
 
-Sağlayıcı sürümü değişince kilit dosyası `go run ./agent/cmd/tofu-arac kilit ahmedali6/dokploy` ile üretilir; özetler
+Sağlayıcı sürümü değişince kilit dosyası `go run ./agent/cmd/tofu-arac kilit skylab-kulubu/dokploy` ile üretilir; özetler
 ajanın kodunda değişir ve CI yayımcının imzalı özet listesiyle karşılaştırır.

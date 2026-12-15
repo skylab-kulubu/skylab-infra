@@ -21,11 +21,15 @@ import (
 )
 
 // Ölçüm gerçek OpenTofu ve gerçek Dokploy sağlayıcısıyla, sahte bir Dokploy'a karşı uçtan uca koşar: içe aktarma
-// planı alınır, rapor yazılır, Dokploy'a hiçbir yazma isteği gitmez, yönetilmeyen uygulama içe aktarılmaz.
+// planı alınır, rapor yazılır, Dokploy'a hiçbir yazma isteği gitmez, yönetilmeyen uygulama içe aktarılmaz. Örnekler
+// Dokploy 0.30.7'nin şemasına göre elle yazıldı. Sabitlenen sağlayıcı geçerli örneklerin hepsini (uygulama, alan adı,
+// dosya bağlaması, PostgreSQL, Redis) sıfır farkla, okunmayan ve karşılıksız alan bırakmadan içe aktarmalı.
 func TestTumlesikDokployOlcumu(t *testing.T) {
 	var mu sync.Mutex
 	var yazimlar, okumalar []string
 	ayrinti := map[string]int{}
+	baglama := map[string]any{"mountId": "bag1", "type": "file", "filePath": "ayar.yml", "content": "ornek-dosya-icerigi",
+		"mountPath": "/ayar.yml", "serviceType": "application", "applicationId": "app1", "hostPath": nil, "volumeName": nil}
 	uygulama := map[string]any{
 		"applicationId": "app1", "name": "skymail-frontend", "appName": "sky-lab-production-skymail-frontend-abc123",
 		"description": nil, "env": "DB_PASSWORD=duz\nAPI_TOKEN=${{vault.kv/x#y}}\nNORMAL=1", "buildArgs": nil,
@@ -36,13 +40,31 @@ func TestTumlesikDokployOlcumu(t *testing.T) {
 		"dockerImage": "ghcr.io/skylab-kulubu/skymail-frontend:production", "registryUrl": "", "username": nil,
 		"password": nil, "applicationStatus": "done", "replicas": 1, "autoDeploy": true, "createEnvFile": true,
 		"stopGracePeriodSwarm": 30000000000, "ulimitsSwarm": nil, "environmentId": "env1",
+		"updateConfigSwarm": map[string]any{"Parallelism": 1, "Delay": 10000000000, "Order": "start-first"},
+		"branch":            nil, "dockerContextPath": nil, "dockerfile": "Dockerfile", "buildType": "nixpacks", "triggerType": "push",
+		"buildPath": "/", "gitlabBuildPath": "/", "giteaBuildPath": "/", "bitbucketBuildPath": "/", "railpackVersion": "0.15.4",
+		"herokuVersion": "24", "previewPort": 3000, "previewPath": "/", "previewLimit": 3, "previewRequireCollaboratorPermissions": true,
+		"createdAt": "2026-03-01T10:00:00.000Z", "networkIds": []any{"ag-1"}, "detachDokployNetwork": true,
+		"hasGitProviderAccess": true, "unauthorizedProvider": nil,
 		"domains": []any{map[string]any{"domainId": "dom1", "host": "posta.example.org", "https": true, "port": 3000,
-			"path": "/", "certificateType": "letsencrypt", "applicationId": "app1", "domainType": "application"}},
-		"mounts": []any{},
+			"path": "/", "certificateType": "letsencrypt", "applicationId": "app1", "domainType": "application",
+			"uniqueConfigKey": 1, "createdAt": "2026-03-01T10:00:00.000Z", "internalPath": "/", "stripPath": false,
+			"middlewares": []any{}, "forwardAuthEnabled": false, "customEntrypoint": nil, "customCertResolver": nil, "enabled": true}},
+		"mounts": []any{baglama},
 	}
+	// 13.12 ölçümünde planlanamayan türler: parola ve Redis ön eki zorunluydu.
+	veritabani := func(tur, kimlik, appName string) map[string]any {
+		return map[string]any{tur + "Id": kimlik, "name": tur, "appName": appName, "databasePassword": "ornek-parola-" + tur,
+			"dockerImage": tur + ":1", "applicationStatus": "done", "replicas": 1, "createdAt": "2026-03-01T10:00:00.000Z",
+			"environmentId": "env1", "networkIds": []any{"ag-1"}, "detachDokployNetwork": true,
+			"healthCheckSwarm": map[string]any{"Test": []any{"CMD-SHELL", "true"}, "Interval": 10000000000}}
+	}
+	pg := veritabani("postgres", "pg1", "sky-lab-production-ornekdb-abc123")
+	pg["databaseName"], pg["databaseUser"] = "ornek", "ornek"
+	rd := veritabani("redis", "rd1", "sky-lab-production-onbellek-abc123")
 	gecersiz := maps.Clone(uygulama)
 	gecersiz["applicationId"], gecersiz["appName"], gecersiz["environmentId"] = "app3", "sky-lab-sandbox-ornek-abc123", "env2"
-	gecersiz["domains"] = []any{}
+	gecersiz["domains"], gecersiz["mounts"] = []any{}, []any{}
 	delete(gecersiz, "previewCertificateType")
 	dk := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
@@ -67,7 +89,7 @@ func TestTumlesikDokployOlcumu(t *testing.T) {
 					map[string]any{"applicationId": "app1", "name": "skymail-frontend", "applicationStatus": "done"},
 					map[string]any{"applicationId": "app2", "name": "forms", "applicationStatus": "done"},
 				},
-				"postgres": []any{}, "redis": []any{}, "compose": []any{map[string]any{"composeId": "c1"}},
+				"postgres": []any{map[string]any{"postgresId": "pg1"}}, "redis": []any{map[string]any{"redisId": "rd1"}}, "compose": []any{map[string]any{"composeId": "c1"}},
 			}}}, map[string]any{"projectId": "p2", "name": "SKY LAB Sandbox", "env": "", "environments": []any{map[string]any{
 				"environmentId": "env2", "name": "production", "isDefault": true,
 				"applications": []any{map[string]any{"applicationId": "app3", "name": "ornek"}},
@@ -85,6 +107,12 @@ func TestTumlesikDokployOlcumu(t *testing.T) {
 			default:
 				http.NotFound(w, r)
 			}
+		case "/api/mounts.one":
+			yaz(baglama)
+		case "/api/postgres.one":
+			yaz(pg)
+		case "/api/redis.one":
+			yaz(rd)
 		case "/api/application.readTraefikConfig":
 			yaz("http:\n  routers: {}\n")
 		default:
@@ -127,10 +155,17 @@ func TestTumlesikDokployOlcumu(t *testing.T) {
 			t.Fatal("yönetilmeyen uygulama hedefe girdi")
 		}
 	}
-	if !r.Tamamlandi || r.Planlanan != 2 || r.Eylemler["dokploy_application no-op"]+r.Eylemler["dokploy_application update"] != 1 ||
-		r.Okunmayan["dokploy_application"]["build_secrets"] != 1 || len(r.Okunamayan) != 0 ||
+	if !r.Tamamlandi || len(r.Okunamayan) != 0 ||
 		len(r.EksikYapilandirma) != 1 || r.EksikYapilandirma[0] != "dokploy_application sky-lab-sandbox-ornek-abc123" {
-		t.Fatalf("uygulama planı veya okuma kaybı doğrulanamadı: %+v", r)
+		t.Fatalf("geçersiz örnek ayrı sayılmalı, ötekiler planlanmalı: %+v", r)
+	}
+	// Geçerli beş kaynağın hepsi yalnız içe aktarma: fark, okunmayan ve karşılıksız alan yok.
+	if r.Planlanan != 5 || r.SifirFark != 5 || len(r.Farkli) != 0 || len(r.Okunmayan) != 0 || len(r.KarsiliksizAlan) != 0 {
+		t.Fatalf("sağlayıcı geçerli örnekleri sıfır farkla içe aktarmalı: %+v", r)
+	}
+	// Swarm ayarları yalnız planlanamayan geçersiz örnekte doğrulanamaz.
+	if w := map[string]int{"networkSwarm": 1, "stopGracePeriodSwarm": 1, "updateConfigSwarm": 1}; !maps.Equal(r.DogrulanamayanSwarm, w) {
+		t.Fatalf("doğrulanamayan Swarm ayarları %v, beklenen %v", r.DogrulanamayanSwarm, w)
 	}
 	if r.KapsamDisi["compose"] != 1 {
 		t.Fatalf("kapsam dışı servis sayılmadı: %v", r.KapsamDisi)
@@ -142,7 +177,7 @@ func TestTumlesikDokployOlcumu(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, yasak := range []string{"gercek-anahtar", "posta.example.org", "268435456", "ornek-yapi-degeri", "ornek-ag"} {
+	for _, yasak := range []string{"gercek-anahtar", "posta.example.org", "268435456", "ornek-yapi-degeri", "ornek-ag", "ornek-parola", "ornek-dosya-icerigi"} {
 		if strings.Contains(cikti.String(), yasak) || bytes.Contains(veri, []byte(yasak)) {
 			t.Fatalf("raporda değer var: %s", yasak)
 		}
