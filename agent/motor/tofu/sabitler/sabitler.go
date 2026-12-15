@@ -49,7 +49,7 @@ func TofuAdresi(p Platform) string {
 // Saglayici depodaki yapılandırmanın kullanabileceği bir OpenTofu sağlayıcısıdır. Sağlayıcı ağdan değil, ajanın
 // yerel aynasından kurulur; ayna yalnız buradaki özetleri tutan dosyalardan kurulur.
 type Saglayici struct {
-	// Kaynak yapılandırmadaki kaynak adresidir (required_providers source), ör. "ahmedali6/dokploy".
+	// Kaynak yapılandırmadaki kaynak adresidir (required_providers source), ör. "skylab-kulubu/dokploy".
 	Kaynak string
 	// TamAdres OpenTofu'nun kilit dosyasında ve aynada kullandığı tam adrestir.
 	TamAdres string
@@ -99,25 +99,31 @@ func (s Saglayici) ZipAdi(p Platform) string {
 // Adres sağlayıcının platform için indirme adresidir.
 func (s Saglayici) Adres(p Platform) string { return fmt.Sprintf(s.AdresBicimi, s.Surum, p) }
 
-// Dokploy topluluk sağlayıcısı. OpenTofu kayıt defterinde yok; sürüm dosyaları geliştiricinin GitHub sürümlerinden
-// alınır, imza anahtarı ve özetler burada ve CI'da sabittir. Bizim alanlarımızı karşılayıp karşılamadığı ayrıca
-// ölçülüyor; bugün hiçbir Dokploy kaynağı yönetilmiyor.
+// Dokploy sağlayıcısı: topluluk sağlayıcısının (ahmedali6/terraform-provider-dokploy) kulübün çatalındaki sürümü.
+// Asıl projenin 0.8.0 sürümü var olan uygulamaları sıfır farkla içe aktaramıyor; çatalın skylab dalı asıl projeye
+// önerilen düzeltmeleri taşır. OpenTofu kayıt defterinde yok: sürüm dosyaları çatalın GitHub sürümlerinden alınır ve
+// özet listesi GitHub artifact attestation ile (çatalın sürüm iş akışı, skylab dalı) doğrulanır; özetler burada ve
+// CI'da sabittir. Düzeltmeler asıl projeye girince bu sabit asıl projenin sürümüne döner.
 var Dokploy = Saglayici{
-	Kaynak:   "ahmedali6/dokploy",
-	TamAdres: "registry.opentofu.org/ahmedali6/dokploy",
+	Kaynak:   "skylab-kulubu/dokploy",
+	TamAdres: "registry.opentofu.org/skylab-kulubu/dokploy",
 	Tur:      "dokploy",
-	Surum:    "0.8.0",
+	Surum:    "0.8.1-skylab.1",
+	// DOLDURULACAK: çatalın v0.8.1-skylab.1 sürümündeki terraform-provider-dokploy_0.8.1-skylab.1_SHA256SUMS
+	// listesinden (önce gh attestation verify). Doldurulmadan sabitler testi ve CI imza denetimi düşer.
 	Ozetler: map[Platform]string{
-		LinuxAMD64:  "a203075eafd2385bf737f4787c28ace6eedf8197b045b2fa9548117515a3ce7e",
-		LinuxARM64:  "8102560604d7e5ac079df04bd834df692260af659964a6a1fad260cee1e70c4e",
-		DarwinARM64: "2c221ad81b20b131d0f7231b500665db5d37b5d83cdd1ea0228fef2b2a3b0114",
+		LinuxAMD64:  "DOLDURULACAK-linux_amd64",
+		LinuxARM64:  "DOLDURULACAK-linux_arm64",
+		DarwinARM64: "DOLDURULACAK-darwin_arm64",
 	},
-	AdresBicimi:       "https://github.com/ahmedali6/terraform-provider-dokploy/releases/download/v%[1]s/terraform-provider-dokploy_%[1]s_%[2]s.zip",
+	AdresBicimi:       "https://github.com/skylab-kulubu/terraform-provider-dokploy/releases/download/v%[1]s/terraform-provider-dokploy_%[1]s_%[2]s.zip",
 	Ayarlar:           map[string]string{"host": "dokploy_adresi", "api_key": "dokploy_anahtari"},
-	OzetListesiBicimi: "https://github.com/ahmedali6/terraform-provider-dokploy/releases/download/v%[1]s/terraform-provider-dokploy_%[1]s_SHA256SUMS",
-	// Anahtar kayıt defterinin sağlayıcı imza anahtarları uç noktasında yayımlı (JSON, gpg_public_keys).
-	ImzaParmakIzi: "3395146F57626DCB912E74C311BF68CC942C3A8C",
-	AnahtarAdresi: "https://registry.terraform.io/v1/providers/ahmedali6/dokploy/0.8.0/download/linux/amd64",
+	OzetListesiBicimi: "https://github.com/skylab-kulubu/terraform-provider-dokploy/releases/download/v%[1]s/terraform-provider-dokploy_%[1]s_SHA256SUMS",
+	Kanit: &Kanit{
+		Depo:    "skylab-kulubu/terraform-provider-dokploy",
+		IsAkisi: "skylab-kulubu/terraform-provider-dokploy/.github/workflows/skylab-surum.yml",
+		Ref:     "refs/heads/skylab",
+	},
 }
 
 // Saglayicilar izinli bütün sağlayıcılardır.
@@ -182,7 +188,7 @@ const TransitYolu = "transit/prod"
 var Kokler = []Kok{
 	// Dokploy kökünde bugün hiçbir tür izinli değil: hangi kaynakların yönetileceği sağlayıcı değerlendirmesinden sonra
 	// karara bağlanır.
-	{Ad: "dokploy", Dizin: "tofu/dokploy", Saglayicilar: []string{"ahmedali6/dokploy"}, TransitAnahtari: "tofu-dokploy",
+	{Ad: "dokploy", Dizin: "tofu/dokploy", Saglayicilar: []string{"skylab-kulubu/dokploy"}, TransitAnahtari: "tofu-dokploy",
 		Kimlikler: []Kimlik{KimlikDokploy}},
 }
 

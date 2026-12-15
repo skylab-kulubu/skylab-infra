@@ -51,7 +51,7 @@ type Olcum struct {
 	Rapor string
 }
 
-// olcumOkumaUclari sağlayıcının okuma yollarının kullandığı Dokploy uçlarıdır (sürüm 0.8.0); ölçümde vekil yalnız
+// olcumOkumaUclari sağlayıcının okuma yollarının kullandığı Dokploy uçlarıdır (sabitlerdeki sürüm); ölçümde vekil yalnız
 // bunlara GET geçirir.
 var olcumOkumaUclari = []string{"application.one", "application.readTraefikConfig", "mounts.one", "postgres.one", "redis.one"}
 
