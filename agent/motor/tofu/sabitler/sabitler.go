@@ -103,8 +103,9 @@ func (s Saglayici) ZipAdi(p Platform) string {
 func (s Saglayici) Adres(p Platform) string { return fmt.Sprintf(s.AdresBicimi, s.Surum, p) }
 
 // Dokploy sağlayıcısı: topluluk sağlayıcısının (ahmedali6/terraform-provider-dokploy) kulübün çatalındaki sürümü.
-// Asıl projenin 0.8.0 sürümü var olan uygulamaları sıfır farkla içe aktaramıyor; çatalın skylab dalı asıl projeye
-// önerilen düzeltmeleri taşır. OpenTofu kayıt defterinde yok: sürüm dosyaları çatalın GitHub sürümlerinden alınır ve
+// Asıl projenin 0.8.0 sürümü var olan uygulamaları sıfır farkla içe aktaramıyor; çatalın skylab dalı bunun
+// düzeltmelerini taşır. Bu sürüm içe aktarma ve ölçüm içindir: Dokploy'a yazmaya açılmadan önce sağlayıcının yazma
+// yolundaki eksikler giderilmeli (Kokler'de hiçbir kaynak türü izinli değil). OpenTofu kayıt defterinde yok: sürüm dosyaları çatalın GitHub sürümlerinden alınır ve
 // özet listesi GitHub artifact attestation ile (çatalın sürüm iş akışı, skylab dalı) doğrulanır; özetler burada ve
 // CI'da sabittir. Düzeltmeler asıl projeye girince bu sabit asıl projenin sürümüne döner.
 var Dokploy = Saglayici{
@@ -112,12 +113,10 @@ var Dokploy = Saglayici{
 	TamAdres: "registry.opentofu.org/skylab-kulubu/dokploy",
 	Tur:      "dokploy",
 	Surum:    "0.8.1-skylab.1",
-	// DOLDURULACAK: çatalın v0.8.1-skylab.1 sürümündeki terraform-provider-dokploy_0.8.1-skylab.1_SHA256SUMS
-	// listesinden (önce gh attestation verify). Doldurulmadan sabitler testi ve CI imza denetimi düşer.
 	Ozetler: map[Platform]string{
-		LinuxAMD64:  "DOLDURULACAK-linux_amd64",
-		LinuxARM64:  "DOLDURULACAK-linux_arm64",
-		DarwinARM64: "DOLDURULACAK-darwin_arm64",
+		LinuxAMD64:  "404b20ddaf4d7a854ad971df3c78f9f2663e8ece79ca098922b477e03155e8c1",
+		LinuxARM64:  "7e0fd747f5486cc86a08495ab636fa7374676c01f5aacee17820c7a61f61a688",
+		DarwinARM64: "2aa7a0b9c6355194822cabb54bad18afca16738a2775afdc999e657185164352",
 	},
 	AdresBicimi:       "https://github.com/skylab-kulubu/terraform-provider-dokploy/releases/download/v%[1]s/terraform-provider-dokploy_%[1]s_%[2]s.zip",
 	Ayarlar:           map[string]string{"host": "dokploy_adresi", "api_key": "dokploy_anahtari"},
@@ -126,8 +125,7 @@ var Dokploy = Saglayici{
 		Depo:    "skylab-kulubu/terraform-provider-dokploy",
 		IsAkisi: "skylab-kulubu/terraform-provider-dokploy/.github/workflows/skylab-surum.yml",
 		Ref:     "refs/heads/skylab",
-		// DOLDURULACAK: sürümün derlendiği skylab commit'i (sürüm işinin GITHUB_SHA'sı).
-		Commit: "DOLDURULACAK",
+		Commit:  "4a376d73b94d10c9791852e444613cba2d0750e7",
 	},
 }
 

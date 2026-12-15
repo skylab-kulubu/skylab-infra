@@ -7,7 +7,8 @@ Uygulamadan sonra plan boş olmalı. Akış: `.github/workflows/ayar-uygula.yml`
 Ajan bugün gölge kipte: planı sunucuda hesaplar ve günlüğe yazar, uygulamaz; uygulama canlı kiple açılır.
 
 Bugün `tofu/dokploy` boştur: hiçbir Dokploy kaynağı yönetilmiyor. Topluluk sağlayıcısının 0.8.0 sürümü var olan
-uygulamaları sıfır farkla içe aktaramadığı için kulübün çatalı kullanılır; çatalın düzeltmeleri asıl projeye önerilmiştir.
+uygulamaları sıfır farkla içe aktaramadığı için kulübün çatalı kullanılır. Çatalın bugünkü sürümü içe aktarma ve ölçüm
+içindir; yazmaya açılmadan önce sağlayıcının yazma yolundaki eksikler giderilir.
 
 ## Kök modüller
 
