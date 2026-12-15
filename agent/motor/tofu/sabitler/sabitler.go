@@ -126,6 +126,8 @@ var Dokploy = Saglayici{
 		Depo:    "skylab-kulubu/terraform-provider-dokploy",
 		IsAkisi: "skylab-kulubu/terraform-provider-dokploy/.github/workflows/skylab-surum.yml",
 		Ref:     "refs/heads/skylab",
+		// DOLDURULACAK: sürümün derlendiği skylab commit'i (sürüm işinin GITHUB_SHA'sı).
+		Commit: "DOLDURULACAK",
 	},
 }
 
