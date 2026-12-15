@@ -14,6 +14,10 @@ Go modülü `github.com/skylab-kulubu/skylab-infra` (sürüm `go.mod`'da; `Go` i
 - `toplu/etiket`: PR etiket kapıları (`yayina-hazir`, `yayin-engeli`, `goc-incelendi`) ve etiketi kimin koyduğu. Saf işlev: girdi PR bilgisi, çıktı karar.
 - `toplu/ghpr`: bu iki pakete girdi toplayan, yalnız okuyan GitHub istemcisi.
 
+## Denetimler
+
+- **İlişkilendirme dosyaları** (`ci/iliskilendirme-denetimi.sh`, her gün): mobil uygulamanın bağlantıları açabilmesi için `yildizskylab.com`, `skyl.app` ve `app.yildizskylab.com`'un `/.well-known/apple-app-site-association` dosyası 200, `application/json`, yönlendirmesiz ve beklenen appID'yle dönmeli; düşerse iş kırmızı. `assetlinks.json` için Android imza parmak izleri betikte tanımlanana kadar yalnız uyarı verilir.
+
 ## Kurallar
 
 - Depo herkese açık. Sır, IP adresi ve kişisel veri girmez; sır değerleri OpenBao'da durur, burada yalnız referansı olur. CI-5 denetler.
