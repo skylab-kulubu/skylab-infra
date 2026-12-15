@@ -11,7 +11,7 @@
 //	tofu-arac imzalar                      GPG imzalı her sabit için: ad, özet listesi, imza, anahtar adresi, parmak izi
 //	                                       (sekmeyle)
 //	tofu-arac kanitlar                     kaynak kanıtıyla (GitHub artifact attestation) doğrulanan her sağlayıcı için:
-//	                                       ad, özet listesi, depo, iş akışı, dal (sekmeyle)
+//	                                       ad, özet listesi, depo, iş akışı, dal, commit (sekmeyle)
 //	tofu-arac kokler                       her kök için: dizin ve sağlayıcıları (boşlukla)
 package main
 
@@ -109,7 +109,7 @@ func listele(ne string) {
 				continue
 			}
 			l, _ := s.OzetListesi()
-			fmt.Printf("%s\t%s\t%s\t%s\t%s\n", s.Kaynak, l, s.Kanit.Depo, s.Kanit.IsAkisi, s.Kanit.Ref)
+			fmt.Printf("%s\t%s\t%s\t%s\t%s\t%s\n", s.Kaynak, l, s.Kanit.Depo, s.Kanit.IsAkisi, s.Kanit.Ref, s.Kanit.Commit)
 		}
 	case "kokler":
 		for _, k := range sabitler.Kokler {

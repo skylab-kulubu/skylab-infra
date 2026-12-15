@@ -231,14 +231,14 @@ func TestOlcumPlanVeSwarm(t *testing.T) {
 		"updateConfigSwarm": map[string]any{"Delay": 1}, "restartPolicySwarm": map[string]any{"Condition": "any"},
 		"domains": []any{map[string]any{"domainId": "d"}},
 	}}, {tur: "dokploy_application", ad: "k2", id: "b"}}
-	alanlar := map[string]any{"build_secrets": true, "update_config_swarm": true, "restart_policy_swarm": true}
+	alanlar := map[string]map[string]any{"dokploy_application": {"build_secrets": true, "update_config_swarm": true, "restart_policy_swarm": true}}
 	const degisim = `{"address":"dokploy_application.k1","type":"dokploy_application","name":"k1",
 		"change":{"importing":{"id":"a"},"actions":["no-op"],"before":{"build_secrets":null,"update_config_swarm":{},"restart_policy_swarm":{"condition":"any"}}}}`
 	plan := func(s string) []byte { return []byte(`{"resource_changes":[` + s + `]}`) }
 	r := yeniOlcumRaporu()
 	if err := olcumPlani(&r, plan(degisim), hedefler, hedefler[:1], alanlar); err != nil || r.Planlanan != 1 || r.SifirFark != 1 ||
 		r.Okunmayan["dokploy_application"]["build_secrets"] != 1 || r.Okunmayan["dokploy_application"]["update_config_swarm"] != 1 ||
-		r.DogrulanamayanSwarm["restartPolicySwarm"] != 1 || r.KarsiliksizAlan["networkSwarm"] != 1 || len(r.KarsiliksizAlan) != 1 {
+		r.DogrulanamayanSwarm["restartPolicySwarm"] != 1 || r.KarsiliksizAlan["dokploy_application"]["networkSwarm"] != 1 || len(r.KarsiliksizAlan["dokploy_application"]) != 1 {
 		t.Fatalf("plan doğrulaması: %v %+v", err, r)
 	}
 	for ad, veri := range map[string]string{
@@ -277,8 +277,8 @@ func TestOlcumSwarmMetniVeAlanKarsiligi(t *testing.T) {
 		"rollbackConfigSwarm": map[string]any{"Parallelism": 1},
 		"healthCheckSwarm":    map[string]any{"Test": []any{"CMD", "true"}},
 	}}}
-	alanlar := map[string]any{"dockerfile": true, "dockerfile_path": true, "update_config_swarm": true,
-		"rollback_config_swarm": true, "health_check_swarm": true}
+	alanlar := map[string]map[string]any{"dokploy_application": {"dockerfile": true, "dockerfile_path": true,
+		"update_config_swarm": true, "rollback_config_swarm": true, "health_check_swarm": true}}
 	// update: aynı değer, başka anahtar sırası; rollback: farklı değer; health: metin değil.
 	const degisim = `{"address":"dokploy_application.k1","type":"dokploy_application","name":"k1",
 		"change":{"importing":{"id":"a"},"actions":["no-op"],"before":{"dockerfile":null,"dockerfile_path":"Dockerfile",
@@ -315,5 +315,41 @@ func TestAyniJSON(t *testing.T) {
 		if got := ayniJSON(c.metin, c.deger); got != c.ayni {
 			t.Errorf("ayniJSON(%v, %v) = %v", c.metin, c.deger, got)
 		}
+	}
+}
+
+// Karşılıksız alan kuralı bütün kaynak türlerinde geçerli: yalnız listedeki kimlik ve tarihler sayılmaz, sağlayıcının
+// tanımadığı her ayar kendi türünün altında görünür (planlanamayan kaynakta da).
+func TestOlcumKarsiliksizAlanButunTurlerde(t *testing.T) {
+	hedefler := []hedef{
+		{tur: "dokploy_domain", ad: "k1", id: "application:a:d", tam: map[string]any{"domainId": "d", "createdAt": "2026",
+			"uniqueConfigKey": 1.0, "applicationId": "a", "host": "ornek", "internalPath": "/", "enabled": true, "stripPath": false}},
+		{tur: "dokploy_mount", ad: "k1", id: "m", tam: map[string]any{"mountId": "m", "applicationId": "a", "mountPath": "/veri"}},
+		{tur: "dokploy_postgres", ad: "k1", id: "p", tam: map[string]any{"postgresId": "p", "createdAt": "2026", "name": "db",
+			"networkIds": []any{"ag"}, "healthCheckSwarm": map[string]any{"Retries": 3.0}}},
+		{tur: "dokploy_redis", ad: "k1", id: "r", tam: map[string]any{"redisId": "r", "createdAt": "2026", "detachDokployNetwork": true}},
+	}
+	alanlar := map[string]map[string]any{
+		"dokploy_domain": {"application_id": true, "host": true}, "dokploy_mount": {"mount_path": true, "service_id": true},
+		"dokploy_postgres": {"name": true}, "dokploy_redis": {"name": true},
+	}
+	degisim := func(tur, id, once string) string {
+		return `{"address":"` + tur + `.k1","type":"` + tur + `","name":"k1","change":{"importing":{"id":"` + id + `"},"actions":["no-op"],"before":` + once + `}}`
+	}
+	gosterim := `{"resource_changes":[` + strings.Join([]string{
+		degisim("dokploy_domain", "application:a:d", `{"application_id":"a","host":"ornek"}`),
+		degisim("dokploy_mount", "m", `{"mount_path":"/veri","service_id":"a"}`),
+		degisim("dokploy_postgres", "p", `{"name":"db"}`)}, ",") + `]}`
+	r := yeniOlcumRaporu()
+	if err := olcumPlani(&r, []byte(gosterim), hedefler, hedefler[:3], alanlar); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]map[string]int{
+		"dokploy_domain":   {"enabled": 1, "internalPath": 1},
+		"dokploy_postgres": {"healthCheckSwarm": 1, "networkIds": 1},
+		"dokploy_redis":    {"detachDokployNetwork": 1},
+	}
+	if !reflect.DeepEqual(r.KarsiliksizAlan, want) || len(r.Okunmayan) != 0 || len(r.DogrulanamayanSwarm) != 0 {
+		t.Errorf("karşılıksız %v (beklenen %v), okunmayan %v, Swarm %v", r.KarsiliksizAlan, want, r.Okunmayan, r.DogrulanamayanSwarm)
 	}
 }
