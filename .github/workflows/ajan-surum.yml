@@ -50,10 +50,14 @@ jobs:
         run: |
           set -euo pipefail
           [[ $SURUM =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "sürüm vX.Y.Z biçiminde değil" >&2; exit 1; }
-          if gh api "repos/$R/git/ref/tags/$SURUM" >/dev/null 2>&1; then
-            echo "$SURUM etiketi zaten var: aynı sürüm ikinci kez derlenmez" >&2
-            exit 1
-          fi
+          # Yalnız açık bir 404 "etiket yok" demektir; ağ, yetki ya da sunucu hatasında sürüm çıkmaz.
+          yanit=$(gh api -i "repos/$R/git/ref/tags/$SURUM" 2>/dev/null) || true
+          durum=$(sed -nE '1s/^HTTP\/[0-9.]+ ([0-9]{3}).*/\1/p' <<<"$yanit")
+          case $durum in
+            404) ;;
+            200) echo "$SURUM etiketi zaten var: aynı sürüm ikinci kez derlenmez" >&2; exit 1 ;;
+            *) echo "$SURUM etiketinin durumu okunamadı (HTTP ${durum:-yanıt yok}); sürüm çıkarılmadı" >&2; exit 1 ;;
+          esac
 
       - name: Test
         run: go test -race -count=1 ./agent/...
