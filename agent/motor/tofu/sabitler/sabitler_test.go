@@ -7,11 +7,12 @@ import (
 )
 
 // Her sağlayıcının özet listesi tam olarak bir yolla doğrulanır: GPG imzası (parmak izi ve anahtar adresi) ya da
-// GitHub artifact attestation (depo, iş akışı, dal). İkisi birden ya da hiçbiri olursa CI'daki imza denetimi o
+// GitHub artifact attestation (depo, iş akışı, dal, commit). İkisi birden ya da hiçbiri olursa CI'daki imza denetimi o
 // sağlayıcıyı atlayabilir.
 func TestSaglayiciDogrulamaYolu(t *testing.T) {
 	reParmak := regexp.MustCompile(`^[0-9A-F]{40}$`)
 	reOzet := regexp.MustCompile(`^[0-9a-f]{64}$`)
+	reCommit := regexp.MustCompile(`^[0-9a-f]{40}$`)
 	for _, s := range Saglayicilar {
 		gpg := s.ImzaParmakIzi != "" || s.AnahtarAdresi != ""
 		switch {
@@ -24,7 +25,7 @@ func TestSaglayiciDogrulamaYolu(t *testing.T) {
 		case s.Kanit != nil:
 			k := s.Kanit
 			if strings.Count(k.Depo, "/") != 1 || !strings.HasPrefix(k.IsAkisi, k.Depo+"/.github/workflows/") ||
-				!strings.HasPrefix(k.Ref, "refs/heads/") {
+				!strings.HasPrefix(k.Ref, "refs/heads/") || !reCommit.MatchString(k.Commit) {
 				t.Errorf("%s: kaynak kanıtı tanımı geçersiz: %+v", s.Kaynak, *k)
 			}
 		default:

@@ -77,13 +77,15 @@ type OlcumRaporu struct {
 	Eylemler  map[string]int            `json:"eylemler"`
 	// Okunamayan sağlayıcının okuyamadığı kaynaklar; EksikYapilandirma okunan ama okunandan üretilen yapılandırması
 	// sağlayıcının kurallarına uymadığı için planlanamayan kaynaklar.
-	Okunamayan        []string          `json:"okunamayan"`
-	EksikYapilandirma []string          `json:"eksik_yapilandirma"`
-	Hatalar           []string          `json:"hatalar"`
-	KarsiliksizAlan   map[string]int    `json:"saglayicida_karsiligi_olmayan_alanlar"`
-	DuzSir            map[string]int    `json:"duz_sir_satirlari"`
-	ReddedilenIstek   int64             `json:"reddedilen_istek"`
-	KaynakUygulamasi  map[string]string `json:"kaynak_uygulama"`
+	Okunamayan        []string `json:"okunamayan"`
+	EksikYapilandirma []string `json:"eksik_yapilandirma"`
+	Hatalar           []string `json:"hatalar"`
+	// KarsiliksizAlan: Dokploy'da dolu olup sağlayıcının o kaynak türünde özniteliği olmayan alanlar (tür → alan → sayı).
+	// Yapılandırma olmayan kimlik ve tarih alanları (olcumYokSayilan) sayılmaz.
+	KarsiliksizAlan  map[string]map[string]int `json:"saglayicida_karsiligi_olmayan_alanlar"`
+	DuzSir           map[string]int            `json:"duz_sir_satirlari"`
+	ReddedilenIstek  int64                     `json:"reddedilen_istek"`
+	KaynakUygulamasi map[string]string         `json:"kaynak_uygulama"`
 }
 
 type hedef struct {
@@ -160,7 +162,7 @@ func yeniOlcumRaporu() OlcumRaporu {
 	return OlcumRaporu{Zaman: time.Now().UTC().Format(time.RFC3339), Kaynaklar: map[string]int{}, KapsamDisi: map[string]int{},
 		Farkli: map[string]map[string]int{}, Okunmayan: map[string]map[string]int{}, Eylemler: map[string]int{},
 		OrtakOlculemedi: map[string]int{}, DogrulanamayanSwarm: map[string]int{},
-		KarsiliksizAlan: map[string]int{}, DuzSir: map[string]int{}, KaynakUygulamasi: map[string]string{}}
+		KarsiliksizAlan: map[string]map[string]int{}, DuzSir: map[string]int{}, KaynakUygulamasi: map[string]string{}}
 }
 
 func (o *Olcum) olc(ctx context.Context, r *OlcumRaporu) error {
@@ -489,20 +491,25 @@ func (o *Olcum) planla(ctx context.Context, r *OlcumRaporu, hedefler []hedef) er
 	if err := json.Unmarshal(sm.Cikti, &sema); err != nil {
 		return errors.New("sağlayıcı şeması okunamadı")
 	}
-	var alanlar map[string]any
+	alanlar := map[string]map[string]any{}
 	for _, s := range sema.Saglayicilar {
-		if a := s.Kaynaklar["dokploy_application"].Blok.Oznitelikler; len(a) > 0 {
-			alanlar = a
+		for tur, k := range s.Kaynaklar {
+			if len(k.Blok.Oznitelikler) > 0 {
+				alanlar[tur] = k.Blok.Oznitelikler
+			}
 		}
 	}
-	if len(alanlar) == 0 {
-		return errors.New("uygulama şeması bulunamadı")
+	// Her ölçülen türün şeması gerekir: eksik şema, karşılıksız alanları görünmez yapardı.
+	for tur := range r.Kaynaklar {
+		if len(alanlar[tur]) == 0 {
+			return fmt.Errorf("%s şeması bulunamadı", tur)
+		}
 	}
 	return olcumPlani(r, g.Cikti, hedefler, kalan, alanlar)
 }
 
 // Bütün beklenen adresleri doğrulamadan rapora bir tek başarılı plan bile ekleme.
-func olcumPlani(r *OlcumRaporu, gosterim []byte, hedefler, kalan []hedef, alanlar map[string]any) error {
+func olcumPlani(r *OlcumRaporu, gosterim []byte, hedefler, kalan []hedef, alanlar map[string]map[string]any) error {
 	var p struct {
 		ResourceChanges []map[string]any `json:"resource_changes"`
 		Errored         bool             `json:"errored"`
@@ -538,16 +545,17 @@ func olcumPlani(r *OlcumRaporu, gosterim []byte, hedefler, kalan []hedef, alanla
 		once, _ := ch["before"].(map[string]any)
 		for k, v := range h.tam {
 			swarm := strings.HasSuffix(k, "Swarm")
-			if bosDeger(v) || (!swarm && iliski(v)) || k == "applicationId" {
+			if bosDeger(v) || (!swarm && iliski(v)) || slices.Contains(olcumYokSayilan[h.tur], k) {
 				continue
 			}
 			sa := alanOzniteligi(k)
 			x, varMi := once[sa]
-			if h.tur == "dokploy_application" {
-				if _, var_ := alanlar[sa]; !var_ {
-					r.KarsiliksizAlan[k]++
-					continue
+			if _, var_ := alanlar[h.tur][sa]; !var_ {
+				if r.KarsiliksizAlan[h.tur] == nil {
+					r.KarsiliksizAlan[h.tur] = map[string]int{}
 				}
+				r.KarsiliksizAlan[h.tur][k]++
+				continue
 			}
 			if swarm && !varMi {
 				r.DogrulanamayanSwarm[k]++
@@ -561,7 +569,7 @@ func olcumPlani(r *OlcumRaporu, gosterim []byte, hedefler, kalan []hedef, alanla
 				}
 				continue
 			}
-			if ch != nil && (varMi || h.tur == "dokploy_application") && bosDeger(x) {
+			if ch != nil && bosDeger(x) {
 				if r.Okunmayan[h.tur] == nil {
 					r.Okunmayan[h.tur] = map[string]int{}
 				}
@@ -765,8 +773,10 @@ func (o *Olcum) yaz(r OlcumRaporu) error {
 	for _, x := range r.Hatalar {
 		fmt.Fprintf(w, "HATA %s\n", x)
 	}
-	for _, a := range sirali(r.KarsiliksizAlan) {
-		fmt.Fprintf(w, "SAĞLAYICIDA YOK %s: %d uygulamada dolu\n", a, r.KarsiliksizAlan[a])
+	for _, t := range siraliHarita(r.KarsiliksizAlan) {
+		for _, a := range sirali(r.KarsiliksizAlan[t]) {
+			fmt.Fprintf(w, "SAĞLAYICIDA YOK %s.%s: %d kaynakta dolu\n", t, a, r.KarsiliksizAlan[t][a])
+		}
 	}
 	for _, a := range sirali(r.DogrulanamayanSwarm) {
 		fmt.Fprintf(w, "DOĞRULANAMADI %s: %d kaynak\n", a, r.DogrulanamayanSwarm[a])
@@ -848,6 +858,19 @@ var olcumAlanKarsiliklari = map[string]string{
 	"dockerfile":                 "dockerfile_path",
 	"isPreviewDeploymentsActive": "preview_deployments_enabled",
 	"customGitSSHKeyId":          "custom_git_ssh_key_id",
+}
+
+// olcumYokSayilan, sağlayıcıda karşılığı aranmayan Dokploy alanlarıdır: yalnız yapılandırma olmayan kimlikler ve
+// tarihler. Bir ayar buraya eklenmez; sağlayıcıda yoksa "karşılıksız" sayılmalı ki ölçüm eksik bir sağlayıcıyı yeterli
+// göstermesin. Uygulamanın createdAt alanı listede yok: sağlayıcının çatalında özniteliği var.
+var olcumYokSayilan = map[string][]string{
+	"dokploy_application": {"applicationId"},
+	// uniqueConfigKey Traefik yapılandırmasındaki sıra numarasıdır, Dokploy üretir.
+	"dokploy_domain": {"domainId", "createdAt", "uniqueConfigKey"},
+	// applicationId service_id'ye okunur (ölçülen bağlamaların hepsi uygulamalarındır).
+	"dokploy_mount":    {"mountId", "applicationId"},
+	"dokploy_postgres": {"postgresId", "createdAt"},
+	"dokploy_redis":    {"redisId", "createdAt"},
 }
 
 // alanOzniteligi bir Dokploy alanının sağlayıcıdaki özniteliğinin adıdır.

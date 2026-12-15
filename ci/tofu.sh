@@ -4,7 +4,7 @@
 #   imza     Sabit özetler, yayımcının imzalı SHA256SUMS listesiyle aynı mı: imza anahtarı yayımlandığı yerden alınır,
 #            parmak izi sabitle karşılaştırılır, imza doğrulanır, her sabit özet listede tam satır olarak aranır.
 #            GPG yerine GitHub artifact attestation ile yayımlanan sağlayıcıda (sabitlerde Kanit) listenin kaynak kanıtı
-#            gh attestation verify ile sabit depo, iş akışı ve dala karşı doğrulanır (GH_TOKEN gerekir).
+#            gh attestation verify ile sabit depo, iş akışı, dal ve commit'e karşı doğrulanır (GH_TOKEN gerekir).
 #   denetim  Güvenlik kuralları (tofu-arac denetle), kilit dosyası sabitlerle aynı mı, tofu fmt, init (yalnız yerel
 #            aynadan; ağdan sağlayıcı kurulmaz), validate ve tflint.
 # Kullanım: ci/tofu.sh imza|denetim
@@ -46,15 +46,16 @@ imza() {
     done <<<"$ozetler"
     printf '%s: %d sabit özet imzalı listede (imza %s)\n' "$ad" "$(grep -c . <<<"$ozetler")" "$parmak"
   done <<<"$satirlar"
-  local depo='' isakisi='' ref='' k=0
+  local depo='' isakisi='' ref='' commit='' k=0
   satirlar=$(arac kanitlar)
-  while IFS=$'\t' read -r ad liste depo isakisi ref; do
+  while IFS=$'\t' read -r ad liste depo isakisi ref commit; do
     [[ -n $ad ]] || continue
     k=$((k + 1))
+    [[ $commit =~ ^[0-9a-f]{40}$ ]] || { printf '%s: kaynak kanıtının commit sabiti geçersiz\n' "$ad" >&2; exit 1; }
     curl --proto '=https' --tlsv1.2 -fsSL -o "$gecici/k$k.liste" "$liste"
     gh attestation verify "$gecici/k$k.liste" --repo "$depo" --signer-workflow "$isakisi" --source-ref "$ref" \
-      --deny-self-hosted-runners >/dev/null ||
-      { printf '%s: özet listesinin kaynak kanıtı (%s, %s) doğrulanmadı\n' "$ad" "$isakisi" "$ref" >&2; exit 1; }
+      --source-digest "$commit" --deny-self-hosted-runners >/dev/null ||
+      { printf '%s: özet listesinin kaynak kanıtı (%s, %s, %s) doğrulanmadı\n' "$ad" "$isakisi" "$ref" "$commit" >&2; exit 1; }
     ozetler=$(arac ozetler "$ad")
     while IFS= read -r satir; do
       grep -qxF -- "$satir" "$gecici/k$k.liste" || { printf '%s: sabit özet kanıtlı listede yok: %s\n' "$ad" "${satir#*  }" >&2; exit 1; }

@@ -70,12 +70,13 @@ type Saglayici struct {
 	ImzaParmakIzi string
 	AnahtarAdresi string
 	// Kanit doluysa SHA256SUMS listesi GPG imzasıyla değil, GitHub artifact attestation (Sigstore, anahtarsız) ile
-	// doğrulanır: liste Kanit.Depo'da, Kanit.IsAkisi iş akışının Kanit.Ref dalındaki koşusunda üretilmiş olmalı.
+	// doğrulanır: liste Kanit.Depo'da, Kanit.IsAkisi iş akışının Kanit.Ref dalında, Kanit.Commit'ten koşan işinde
+	// üretilmiş olmalı.
 	Kanit *Kanit
 }
 
 // Kanit bir sürüm dosyasının GitHub artifact attestation ile doğrulanacağı kaynaktır (gh attestation verify --repo,
-// --signer-workflow, --source-ref).
+// --signer-workflow, --source-ref, --source-digest).
 type Kanit struct {
 	// Depo sürümü yayımlayan depo (sahip/ad).
 	Depo string
@@ -83,6 +84,8 @@ type Kanit struct {
 	IsAkisi string
 	// Ref iş akışının koştuğu dal (refs/heads/…).
 	Ref string
+	// Commit sürümün derlendiği, incelenmiş commit (40 haneli SHA): dal ilerlese de kanıt bu kaynağa bağlı kalır.
+	Commit string
 }
 
 // OzetListesi sağlayıcının imzalı SHA256SUMS dosyası ve imzası.
