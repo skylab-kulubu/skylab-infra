@@ -8,7 +8,10 @@
 //	                                       TF_CLI_CONFIG_FILE= satırlarını yazar (GITHUB_ENV için)
 //	tofu-arac kilit <kaynak>…              sabit sürüm ve özetlerden .terraform.lock.hcl metnini yazar
 //	tofu-arac ozetler tofu|<kaynak>        sabit özetleri SHA256SUMS biçiminde yazar (CI imzalı listeyle karşılaştırır)
-//	tofu-arac imzalar                      her sabit için: ad, özet listesi, imza, anahtar adresi, parmak izi (sekmeyle)
+//	tofu-arac imzalar                      GPG imzalı her sabit için: ad, özet listesi, imza, anahtar adresi, parmak izi
+//	                                       (sekmeyle)
+//	tofu-arac kanitlar                     kaynak kanıtıyla (GitHub artifact attestation) doğrulanan her sağlayıcı için:
+//	                                       ad, özet listesi, depo, iş akışı, dal (sekmeyle)
 //	tofu-arac kokler                       her kök için: dizin ve sağlayıcıları (boşlukla)
 package main
 
@@ -24,7 +27,7 @@ import (
 )
 
 func main() {
-	if len(os.Args) == 2 && (os.Args[1] == "imzalar" || os.Args[1] == "kokler") {
+	if len(os.Args) == 2 && (os.Args[1] == "imzalar" || os.Args[1] == "kanitlar" || os.Args[1] == "kokler") {
 		listele(os.Args[1])
 		return
 	}
@@ -94,8 +97,19 @@ func listele(ne string) {
 		l, i := sabitler.TofuOzetListesi()
 		fmt.Printf("tofu\t%s\t%s\t%s\t%s\n", l, i, sabitler.TofuAnahtarAdresi, sabitler.TofuImzaParmakIzi)
 		for _, s := range sabitler.Saglayicilar {
+			if s.Kanit != nil {
+				continue
+			}
 			l, i := s.OzetListesi()
 			fmt.Printf("%s\t%s\t%s\t%s\t%s\n", s.Kaynak, l, i, s.AnahtarAdresi, s.ImzaParmakIzi)
+		}
+	case "kanitlar":
+		for _, s := range sabitler.Saglayicilar {
+			if s.Kanit == nil {
+				continue
+			}
+			l, _ := s.OzetListesi()
+			fmt.Printf("%s\t%s\t%s\t%s\t%s\n", s.Kaynak, l, s.Kanit.Depo, s.Kanit.IsAkisi, s.Kanit.Ref)
 		}
 	case "kokler":
 		for _, k := range sabitler.Kokler {

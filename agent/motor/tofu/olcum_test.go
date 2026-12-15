@@ -8,11 +8,13 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/skylab-kulubu/skylab-infra/agent/kilit"
+	"github.com/skylab-kulubu/skylab-infra/agent/motor/tofu/sabitler"
 )
 
 func TestHataBloklari(t *testing.T) {
@@ -79,7 +81,7 @@ func TestYilanAdiVeIliski(t *testing.T) {
 
 func TestOlcumYapilandirmasiKimlikleriTirnaklar(t *testing.T) {
 	y := olcumYapilandirmasi([]hedef{{tur: "dokploy_application", ad: "k1", id: "abc_DEF-1"}, {tur: "dokploy_domain", ad: "k1", id: "application:a:b"}})
-	for _, p := range []string{"to = dokploy_application.k1\n  id = \"abc_DEF-1\"", "id = \"application:a:b\"", `version = "= 0.8.0"`, "ephemeral = true"} {
+	for _, p := range []string{"to = dokploy_application.k1\n  id = \"abc_DEF-1\"", "id = \"application:a:b\"", `version = "= ` + sabitler.Dokploy.Surum + `"`, "ephemeral = true"} {
 		if !strings.Contains(y, p) {
 			t.Fatalf("%q yok:\n%s", p, y)
 		}
@@ -262,6 +264,56 @@ func TestOlcumPlanVeSwarm(t *testing.T) {
 		err := olcumPlani(&r, plan(veri), hedefler, hedefler[:1], alanlar)
 		if err == nil || strings.Contains(err.Error(), "ornek") || r.Planlanan != 0 || r.SifirFark != 0 || len(r.Eylemler) != 0 {
 			t.Errorf("bozuk içe aktarma kabul edildi veya değer basıldı: %s", ad)
+		}
+	}
+}
+
+// Sağlayıcı Swarm ayarlarını JSON metni olarak tutar: Dokploy'daki değerle anlamca aynı metin doğrulanmış sayılır.
+// Dokploy'un "dockerfile" alanı (Dockerfile'ın yolu) sağlayıcıda dockerfile_path'tir.
+func TestOlcumSwarmMetniVeAlanKarsiligi(t *testing.T) {
+	hedefler := []hedef{{tur: "dokploy_application", ad: "k1", id: "a", tam: map[string]any{
+		"dockerfile":          "Dockerfile",
+		"updateConfigSwarm":   map[string]any{"Parallelism": 1, "Delay": 10000000000, "Order": "start-first"},
+		"rollbackConfigSwarm": map[string]any{"Parallelism": 1},
+		"healthCheckSwarm":    map[string]any{"Test": []any{"CMD", "true"}},
+	}}}
+	alanlar := map[string]any{"dockerfile": true, "dockerfile_path": true, "update_config_swarm": true,
+		"rollback_config_swarm": true, "health_check_swarm": true}
+	// update: aynı değer, başka anahtar sırası; rollback: farklı değer; health: metin değil.
+	const degisim = `{"address":"dokploy_application.k1","type":"dokploy_application","name":"k1",
+		"change":{"importing":{"id":"a"},"actions":["no-op"],"before":{"dockerfile":null,"dockerfile_path":"Dockerfile",
+		"update_config_swarm":"{\"Order\":\"start-first\",\"Delay\":10000000000,\"Parallelism\":1}",
+		"rollback_config_swarm":"{\"Parallelism\":2}","health_check_swarm":{"Test":["CMD","true"]}}}}`
+	r := yeniOlcumRaporu()
+	if err := olcumPlani(&r, []byte(`{"resource_changes":[`+degisim+`]}`), hedefler, hedefler, alanlar); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Okunmayan) != 0 || len(r.KarsiliksizAlan) != 0 {
+		t.Errorf("dockerfile dockerfile_path'e okunmuş sayılmalı: okunmayan %v karşılıksız %v", r.Okunmayan, r.KarsiliksizAlan)
+	}
+	want := map[string]int{"rollbackConfigSwarm": 1, "healthCheckSwarm": 1}
+	if !reflect.DeepEqual(r.DogrulanamayanSwarm, want) {
+		t.Errorf("Swarm doğrulaması: %v, beklenen %v", r.DogrulanamayanSwarm, want)
+	}
+	if r.SifirFark != 1 {
+		t.Errorf("sıfır fark: %d", r.SifirFark)
+	}
+}
+
+func TestAyniJSON(t *testing.T) {
+	for _, c := range []struct {
+		metin any
+		deger any
+		ayni  bool
+	}{
+		{`{"a":1,"b":[1,2]}`, map[string]any{"b": []any{1, 2}, "a": 1.0}, true},
+		{`{"a":1}`, map[string]any{"a": 2}, false},
+		{`bozuk`, map[string]any{"a": 1}, false},
+		{map[string]any{"a": 1}, map[string]any{"a": 1}, false},
+		{`[{"Target":"ag"}]`, []any{map[string]any{"Target": "ag"}}, true},
+	} {
+		if got := ayniJSON(c.metin, c.deger); got != c.ayni {
+			t.Errorf("ayniJSON(%v, %v) = %v", c.metin, c.deger, got)
 		}
 	}
 }

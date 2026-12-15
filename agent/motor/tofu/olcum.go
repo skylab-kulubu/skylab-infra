@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -540,7 +541,7 @@ func olcumPlani(r *OlcumRaporu, gosterim []byte, hedefler, kalan []hedef, alanla
 			if bosDeger(v) || (!swarm && iliski(v)) || k == "applicationId" {
 				continue
 			}
-			sa := yilanAdi(k)
+			sa := alanOzniteligi(k)
 			x, varMi := once[sa]
 			if h.tur == "dokploy_application" {
 				if _, var_ := alanlar[sa]; !var_ {
@@ -548,9 +549,16 @@ func olcumPlani(r *OlcumRaporu, gosterim []byte, hedefler, kalan []hedef, alanla
 					continue
 				}
 			}
-			if swarm && (!varMi || iliski(v) && !bosDeger(x)) {
-				// İç içe değerlerin anlamsal eşitliğini düz alan denetimi doğrulayamaz.
+			if swarm && !varMi {
 				r.DogrulanamayanSwarm[k]++
+				continue
+			}
+			if swarm && iliski(v) && !bosDeger(x) {
+				// Sağlayıcı iç içe Swarm ayarını JSON metni olarak tutar: metin Dokploy'daki değerle anlamca aynıysa
+				// doğrulanmıştır, değilse (ya da metin değilse) doğrulanamadı sayılır.
+				if !ayniJSON(x, v) {
+					r.DogrulanamayanSwarm[k]++
+				}
 				continue
 			}
 			if ch != nil && (varMi || h.tur == "dokploy_application") && bosDeger(x) {
@@ -831,6 +839,41 @@ func bosDeger(v any) bool {
 		return len(x) == 0
 	}
 	return false
+}
+
+// olcumAlanKarsiliklari, sağlayıcı özniteliğinin adı Dokploy alanının snake_case biçimi olmayan alanlardır. Dokploy'un
+// "dockerfile" alanı Dockerfile'ın yoludur; sağlayıcı onu dockerfile_path'e okur ("dockerfile" özniteliği Dokploy'da
+// karşılığı olmayan, kullanılmayan bir alandır).
+var olcumAlanKarsiliklari = map[string]string{
+	"dockerfile":                 "dockerfile_path",
+	"isPreviewDeploymentsActive": "preview_deployments_enabled",
+	"customGitSSHKeyId":          "custom_git_ssh_key_id",
+}
+
+// alanOzniteligi bir Dokploy alanının sağlayıcıdaki özniteliğinin adıdır.
+func alanOzniteligi(alan string) string {
+	if a, ok := olcumAlanKarsiliklari[alan]; ok {
+		return a
+	}
+	return yilanAdi(alan)
+}
+
+// ayniJSON, state'teki JSON metninin (sağlayıcının Swarm ayarı) Dokploy'daki iç içe değerle anlamca aynı olup
+// olmadığını söyler: ikisi de JSON'a çevrilip yeniden çözülür (sayılar aynı türe iner), sonra karşılaştırılır.
+func ayniJSON(metin, deger any) bool {
+	s, ok := metin.(string)
+	if !ok {
+		return false
+	}
+	var a, b any
+	if json.Unmarshal([]byte(s), &a) != nil {
+		return false
+	}
+	ham, err := json.Marshal(deger)
+	if err != nil || json.Unmarshal(ham, &b) != nil {
+		return false
+	}
+	return reflect.DeepEqual(a, b)
 }
 
 // yilanAdi camelCase'i snake_case'e çevirir (Dokploy alanı → sağlayıcı özniteliği).

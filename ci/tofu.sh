@@ -3,6 +3,8 @@
 # sabittir (agent/motor/tofu/sabitler); burada aynı değerler kullanılır.
 #   imza     Sabit özetler, yayımcının imzalı SHA256SUMS listesiyle aynı mı: imza anahtarı yayımlandığı yerden alınır,
 #            parmak izi sabitle karşılaştırılır, imza doğrulanır, her sabit özet listede tam satır olarak aranır.
+#            GPG yerine GitHub artifact attestation ile yayımlanan sağlayıcıda (sabitlerde Kanit) listenin kaynak kanıtı
+#            gh attestation verify ile sabit depo, iş akışı ve dala karşı doğrulanır (GH_TOKEN gerekir).
 #   denetim  Güvenlik kuralları (tofu-arac denetle), kilit dosyası sabitlerle aynı mı, tofu fmt, init (yalnız yerel
 #            aynadan; ağdan sağlayıcı kurulmaz), validate ve tflint.
 # Kullanım: ci/tofu.sh imza|denetim
@@ -20,7 +22,7 @@ imza() {
   local ad='' liste='' imzasi='' anahtar='' parmak='' i=0 durum='' ozetler='' satirlar=''
   # Liste önce değişkene alınır: komut düşerse set -e burada durdurur (süreç ikamesinde düşüş görülmezdi).
   satirlar=$(arac imzalar)
-  (( $(grep -c . <<<"$satirlar") >= 2 )) || { printf 'imza listesi eksik\n' >&2; exit 1; }
+  (( $(grep -c . <<<"$satirlar") >= 1 )) || { printf 'imza listesi eksik\n' >&2; exit 1; }
   while IFS=$'\t' read -r ad liste imzasi anahtar parmak; do
     i=$((i + 1))
     curl --proto '=https' --tlsv1.2 -fsSL -o "$gecici/$i.liste" "$liste"
@@ -44,7 +46,22 @@ imza() {
     done <<<"$ozetler"
     printf '%s: %d sabit özet imzalı listede (imza %s)\n' "$ad" "$(grep -c . <<<"$ozetler")" "$parmak"
   done <<<"$satirlar"
-  (( i >= 2 )) || { printf 'imza denetimi koşmadı\n' >&2; exit 1; }
+  local depo='' isakisi='' ref='' k=0
+  satirlar=$(arac kanitlar)
+  while IFS=$'\t' read -r ad liste depo isakisi ref; do
+    [[ -n $ad ]] || continue
+    k=$((k + 1))
+    curl --proto '=https' --tlsv1.2 -fsSL -o "$gecici/k$k.liste" "$liste"
+    gh attestation verify "$gecici/k$k.liste" --repo "$depo" --signer-workflow "$isakisi" --source-ref "$ref" \
+      --deny-self-hosted-runners >/dev/null ||
+      { printf '%s: özet listesinin kaynak kanıtı (%s, %s) doğrulanmadı\n' "$ad" "$isakisi" "$ref" >&2; exit 1; }
+    ozetler=$(arac ozetler "$ad")
+    while IFS= read -r satir; do
+      grep -qxF -- "$satir" "$gecici/k$k.liste" || { printf '%s: sabit özet kanıtlı listede yok: %s\n' "$ad" "${satir#*  }" >&2; exit 1; }
+    done <<<"$ozetler"
+    printf '%s: %d sabit özet kanıtlı listede (%s, %s)\n' "$ad" "$(grep -c . <<<"$ozetler")" "$isakisi" "$ref"
+  done <<<"$satirlar"
+  (( i + k >= 2 )) || { printf 'imza denetimi koşmadı\n' >&2; exit 1; }
 }
 
 denetim() {

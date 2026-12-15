@@ -88,6 +88,9 @@ jobs:
 
       - name: OpenTofu ve sağlayıcı sabitlerinin imzası
         if: ${{ !cancelled() }}
+        env:
+          # Kaynak kanıtıyla yayımlanan sağlayıcının attestation kaydını okumak için (public depo, salt okur).
+          GH_TOKEN: ${{ github.token }}
         run: ci/tofu.sh imza
 
       - name: OpenTofu yapılandırması (güvenlik kuralları, kilit, fmt, validate, tflint)
