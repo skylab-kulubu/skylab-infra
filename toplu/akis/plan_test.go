@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/skylab-kulubu/skylab-infra/agent/plan"
 	"github.com/skylab-kulubu/skylab-infra/agent/politika"
+	"github.com/skylab-kulubu/skylab-infra/toplu/kapi"
 )
 
 type okuma func(Girdi) ([]Kanit, error)
@@ -173,6 +175,33 @@ func TestHamHataYayilmaz(t *testing.T) {
 	o := okuma(func(Girdi) ([]Kanit, error) { return nil, errors.New("gizli") })
 	if _, err := Hazirla(t.Context(), istek(), o); !errors.Is(err, ErrKanit) || strings.Contains(err.Error(), "gizli") {
 		t.Fatalf("dış hata: %v", err)
+	}
+}
+
+func TestDurmaNedeni(t *testing.T) {
+	gizli := errors.New("GET https://ornek.invalid/?token=ghs_sahte Authorization: Bearer ghs_sahte")
+	g := istek()
+	c := hazir(t, g)
+	for ad, v := range map[string]struct {
+		hata, beklenen error
+		metin          string
+	}{
+		"kapı":           {kapi.Imza.Hata(gizli), ErrKanit, ErrKanit.Error() + " (duran kapı: imza)"},
+		"sarılı kapı":    {fmt.Errorf("ghs_sahte: %w", kapi.Goc.Hata(gizli)), ErrKanit, ErrKanit.Error() + " (duran kapı: göç)"},
+		"liste dışı":     {kapi.Kapi(99).Hata(gizli), ErrKanit, ErrKanit.Error()},
+		"kapısız":        {gizli, ErrKanit, ErrKanit.Error()},
+		"değişiklik yok": {fmt.Errorf("ghs_sahte: %w", ErrDegisiklikYok), ErrDegisiklikYok, "Ana dal ile canlı aynı, yayınlanacak değişiklik yok."},
+	} {
+		t.Run(ad, func(t *testing.T) {
+			o := okuma(func(Girdi) ([]Kanit, error) { return nil, v.hata })
+			_, plan := Hazirla(t.Context(), g, o)
+			_, onay := Dogrula(t.Context(), g, o, c.Plan, c.Ozet, c.KanitOzeti)
+			for _, err := range []error{plan, onay} {
+				if !errors.Is(err, v.beklenen) || errors.Is(err, gizli) || err.Error() != v.metin {
+					t.Fatalf("ileti %v, beklenen %q", err, v.metin)
+				}
+			}
+		})
 	}
 }
 

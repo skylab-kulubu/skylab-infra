@@ -13,11 +13,17 @@ import (
 
 	"github.com/skylab-kulubu/skylab-infra/agent/plan"
 	"github.com/skylab-kulubu/skylab-infra/agent/politika"
+	"github.com/skylab-kulubu/skylab-infra/toplu/hazirlik"
+	"github.com/skylab-kulubu/skylab-infra/toplu/kapi"
 )
 
 var (
 	// Okuyucunun ham hatası public iş özetine ya da günlüğüne taşınmaz.
-	ErrKanit   = errors.New("ürünün kapsamı, testleri, imaj kanıtı veya sandbox doğrulanamadı")
+	// Yanına yalnız duran kapının sabit listedeki adı eklenir.
+	ErrKanit = errors.New("ürünün kapsamı, testleri, imaj kanıtı veya sandbox doğrulanamadı")
+	// ErrDegisiklikYok bir arıza değildir, plan işi bu durumda başarıyla biter.
+	ErrDegisiklikYok = hazirlik.ErrDegisiklikYok
+
 	errGirdi   = errors.New("koşu veya gölge pilot girdileri geçersiz")
 	errPlan    = errors.New("işin kimliği, planın özeti veya geçerlilik süresi uyuşmuyor")
 	errDegisti = errors.New("onaylanan plan veya kapsam değişti, yeni plan gerekiyor")
@@ -123,6 +129,12 @@ func hesapla(ctx context.Context, g Girdi, o Okuyucu, ortam string, zaman time.T
 		return Cikti{}, ErrKanit
 	}
 	kanitlar, err := o.Oku(ctx, g)
+	if errors.Is(err, ErrDegisiklikYok) {
+		return Cikti{}, ErrDegisiklikYok
+	}
+	if ad := kapi.Adi(err); ad != "" {
+		return Cikti{}, fmt.Errorf("%w (duran kapı: %s)", ErrKanit, ad)
+	}
 	if err != nil || ctx.Err() != nil || len(kanitlar) != len(g.Urunler) {
 		return Cikti{}, ErrKanit
 	}

@@ -19,6 +19,7 @@ import (
 	"github.com/skylab-kulubu/skylab-infra/toplu/akis"
 	"github.com/skylab-kulubu/skylab-infra/toplu/hazirlik"
 	"github.com/skylab-kulubu/skylab-infra/toplu/imaj"
+	"github.com/skylab-kulubu/skylab-infra/toplu/kapi"
 )
 
 const (
@@ -74,15 +75,15 @@ func (i *Istemci) Oku(ctx context.Context, g akis.Girdi) ([]akis.Kanit, error) {
 	}}
 	main, err := o.dal(ctx, politika.AnaDal)
 	if err != nil {
-		return nil, err
+		return nil, kapi.Kaynak.Hata(err)
 	}
 	prod, err := o.dal(ctx, politika.OrtamProduction)
 	if err != nil {
-		return nil, err
+		return nil, kapi.Kaynak.Hata(err)
 	}
 	gecmis, err := o.gecmis(ctx, main, prod.Agac, istenen)
 	if err != nil {
-		return nil, err
+		return nil, kapi.Kaynak.Hata(err)
 	}
 	h := hazirlik.Girdi{Depo: pilot, MainSHA: main.SHA, ProductionAgac: prod.Agac,
 		Gecmis: gecmis, IstenenSHA: istenen, KaynakSHA: istenen, GeriAl: g.GeriAl, Ekip: g.Ekip, YasakGoc: g.YasakGoc}
@@ -91,7 +92,7 @@ func (i *Istemci) Oku(ctx context.Context, g akis.Girdi) ([]akis.Kanit, error) {
 	}
 	bas, son, err := hazirlik.Aralik(h)
 	if err != nil {
-		return nil, err
+		return nil, kapi.Kaynak.Hata(err)
 	}
 	var kanit imaj.Sonuc
 	for ; bas < son; bas++ {
@@ -110,7 +111,7 @@ func (i *Istemci) Oku(ctx context.Context, g akis.Girdi) ([]akis.Kanit, error) {
 	kaynak := gecmis[bas]
 	for _, agac := range []string{prod.Agac, kaynak.Agac} {
 		if err := o.gocsuzAgac(ctx, agac); err != nil {
-			return nil, err
+			return nil, kapi.Goc.Hata(err)
 		}
 	}
 	for j := bas; j < son; j++ {

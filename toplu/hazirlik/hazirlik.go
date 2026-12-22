@@ -13,6 +13,7 @@ import (
 
 	"github.com/skylab-kulubu/skylab-infra/toplu/etiket"
 	"github.com/skylab-kulubu/skylab-infra/toplu/ghpr"
+	"github.com/skylab-kulubu/skylab-infra/toplu/kapi"
 	"github.com/skylab-kulubu/skylab-infra/toplu/prsatir"
 )
 
@@ -57,6 +58,10 @@ type Goc struct {
 	Yol, SHA256 string
 	Lint        bool
 }
+
+// ErrDegisiklikYok main ucu production ile aynı ağacı taşıdığında döner.
+// Yalnız ileri yönlü yayın içindir. Geri alma isteği bu durumda da hatadır.
+var ErrDegisiklikYok = errors.New("Ana dal ile canlı aynı, yayınlanacak değişiklik yok.")
 
 var (
 	kullanici = regexp.MustCompile(`^[A-Za-z0-9](-?[A-Za-z0-9])*$`)
@@ -146,6 +151,8 @@ func Aralik(g Girdi) (bas, son int, err error) {
 		return 0, 0, errors.New("kaynak main'in son 600 ilk ebeveyn kaydında yok")
 	case taban < 0:
 		return 0, 0, errors.New("production ağacı main'in son 600 ilk ebeveyn kaydında yok")
+	case !g.GeriAl && g.Gecmis[0].Agac == g.ProductionAgac && g.Gecmis[kaynak].Agac == g.ProductionAgac:
+		return 0, 0, ErrDegisiklikYok
 	case g.Gecmis[kaynak].Agac == g.ProductionAgac:
 		return 0, 0, errors.New("kaynak zaten production ağacıyla aynı")
 	case g.GeriAl && kaynak > taban:
@@ -163,10 +170,10 @@ func Aralik(g Girdi) (bas, son int, err error) {
 func Denetle(g Girdi) (Sonuc, error) {
 	bas, son, err := Aralik(g)
 	if err != nil {
-		return Sonuc{}, err
+		return Sonuc{}, kapi.Kaynak.Hata(err)
 	}
 	if !g.GocTaramasi {
-		return Sonuc{}, errors.New("göç yollarının taraması tamamlanmadı")
+		return Sonuc{}, kapi.Goc.Hata(errors.New("göç yollarının taraması tamamlanmadı"))
 	}
 	var s Sonuc
 	onceki := map[int]bool{}
@@ -175,36 +182,36 @@ func Denetle(g Girdi) (Sonuc, error) {
 		p := c.Bilgi.PR
 		if c.No <= 0 || onceki[c.No] || p.No != c.No || p.Depo != g.Depo ||
 			c.BirlesmeSHA != c.SHA || !gecerliSHA(c.Bilgi.BasSHA) {
-			return Sonuc{}, fmt.Errorf("%.12s için tek ve eşleşen bir PR doğrulanamadı", c.SHA)
+			return Sonuc{}, kapi.Kapsam.Hata(fmt.Errorf("%.12s için tek ve eşleşen bir PR doğrulanamadı", c.SHA))
 		}
 		if p.Goc {
-			return Sonuc{}, fmt.Errorf("#%d göç yolu değiştiriyor, pilotta göç motoru yok", c.No)
+			return Sonuc{}, kapi.Goc.Hata(fmt.Errorf("#%d göç yolu değiştiriyor, pilotta göç motoru yok", c.No))
 		}
 		pr := PR{No: p.No, Yazar: p.Yazar, Birlestiren: p.Birlestiren, SHA: c.SHA, BasSHA: c.Bilgi.BasSHA}
 		if !pr.AdlarGecerli() {
-			return Sonuc{}, fmt.Errorf("#%d için yazar veya birleştiren adı geçersiz", c.No)
+			return Sonuc{}, kapi.Kapsam.Hata(fmt.Errorf("#%d için yazar veya birleştiren adı geçersiz", c.No))
 		}
 		karar := etiket.Denetle(p, etiket.Kurallar{Ekip: g.Ekip})
 		if !karar.Gecer {
-			return Sonuc{}, errors.New(strings.Join(karar.Nedenler, ", "))
+			return Sonuc{}, kapi.Etiket.Hata(errors.New(strings.Join(karar.Nedenler, ", ")))
 		}
 		satir := prsatir.Ayristir(c.Bilgi.Govde)
 		if !satir.Gecerli() {
-			return Sonuc{}, fmt.Errorf("#%d yayın satırı geçersiz: %w", p.No, satir.Hatalar[0])
+			return Sonuc{}, kapi.Kapsam.Hata(fmt.Errorf("#%d yayın satırı geçersiz: %w", p.No, satir.Hatalar[0]))
 		}
 		// Tek ürünlü pilotun dış bağımlılıklar için canlı yayın kanıtı yok.
 		// Tek başına production dalı sağlayanın çalıştığını göstermez.
 		for _, b := range satir.Bagimliliklar {
 			if b.Depo != g.Depo || !onceki[b.No] {
-				return Sonuc{}, fmt.Errorf("#%d bağımlılığı %s#%d bu yayında önce gelmiyor ve canlıda olduğu doğrulanamadı", p.No, b.Depo, b.No)
+				return Sonuc{}, kapi.Kapsam.Hata(fmt.Errorf("#%d bağımlılığı %s#%d bu yayında önce gelmiyor ve canlıda olduğu doğrulanamadı", p.No, b.Depo, b.No))
 			}
 		}
 		if len(satir.Ayarlar) > 0 {
-			return Sonuc{}, fmt.Errorf("#%d için istenen ayar pilotta doğrulanamıyor", p.No)
+			return Sonuc{}, kapi.Kapsam.Hata(fmt.Errorf("#%d için istenen ayar pilotta doğrulanamıyor", p.No))
 		}
 		for _, r := range satir.Roller {
 			if !r.Yumusak {
-				return Sonuc{}, fmt.Errorf("#%d için zorunlu Keycloak rolü pilotta doğrulanamıyor", p.No)
+				return Sonuc{}, kapi.Kapsam.Hata(fmt.Errorf("#%d için zorunlu Keycloak rolü pilotta doğrulanamıyor", p.No))
 			}
 			s.UyariSayisi++
 		}

@@ -105,6 +105,11 @@ func calistir(ctx context.Context, kip string, o akis.Okuyucu, gh *github.Istemc
 	}
 	if kip == "plan" {
 		c, err := akis.Hazirla(ctx, g, o)
+		if errors.Is(err, akis.ErrDegisiklikYok) {
+			// Plan ve çıktı yazılmaz. İş yeşil biter, onay işi atlanır.
+			fmt.Println(err)
+			return nil
+		}
 		if err != nil {
 			return err
 		}

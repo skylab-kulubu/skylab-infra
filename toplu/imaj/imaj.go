@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/skylab-kulubu/skylab-infra/toplu/kapi"
 )
 
 const (
@@ -97,6 +99,17 @@ func (k Kosu) GerekliIsler() []string {
 	}
 }
 
+func isKapisi(ad string) kapi.Kapi {
+	switch ad {
+	case "imaj / kanit":
+		return kapi.Imza
+	case "imaj / sandbox":
+		return kapi.Sandbox
+	default:
+		return kapi.Test
+	}
+}
+
 func gecerliSHA(s string) bool {
 	return tamSHA.MatchString(s) && s != "0000000000000000000000000000000000000000"
 }
@@ -110,37 +123,37 @@ func Denetle(ctx context.Context, o Okuyucu, kaynakSHA string) (Sonuc, error) {
 	}
 	kosular, err := o.Kosular(ctx, kaynakSHA)
 	if err != nil {
-		return Sonuc{}, errors.New("main koşuları okunamadı")
+		return Sonuc{}, kapi.Test.Hata(errors.New("main koşuları okunamadı"))
 	}
 	checks, err := sonKosu(kosular, kaynakSHA, "main", "Checks", checksYolu)
 	if err != nil {
-		return Sonuc{}, err
+		return Sonuc{}, kapi.Test.Hata(err)
 	}
 	ghcr, err := sonKosu(kosular, kaynakSHA, "main", "GHCR", ghcrYolu)
 	if err != nil {
-		return Sonuc{}, err
+		return Sonuc{}, kapi.Imaj.Hata(err)
 	}
 	for _, k := range []Kosu{checks, ghcr} {
 		for _, ad := range k.GerekliIsler() {
 			if !basariliIs(k, ad) {
-				return Sonuc{}, fmt.Errorf("main koşusunda %s işi doğrulanamadı", ad)
+				return Sonuc{}, isKapisi(ad).Hata(fmt.Errorf("main koşusunda %s işi doğrulanamadı", ad))
 			}
 		}
 	}
 	hedef, err := ozetOku(ctx, o, "sha-"+kaynakSHA[:7])
 	if err != nil {
-		return Sonuc{}, err
+		return Sonuc{}, kapi.Imaj.Hata(err)
 	}
 	if err := o.Dogrula(ctx, kaynakSHA, hedef); err != nil {
-		return Sonuc{}, errors.New("aday imajın imzası veya kaynağı doğrulanamadı")
+		return Sonuc{}, kapi.Imza.Hata(errors.New("aday imajın imzası veya kaynağı doğrulanamadı"))
 	}
 	kod, err := o.Saglik(ctx, sandbox)
 	if err != nil || kod != http.StatusOK {
-		return Sonuc{}, errors.New("SkyMail sandbox sağlık denetimi geçmedi")
+		return Sonuc{}, kapi.Sandbox.Hata(errors.New("SkyMail sandbox sağlık denetimi geçmedi"))
 	}
 	onceki, err := ozetOku(ctx, o, "production")
 	if err != nil {
-		return Sonuc{}, err
+		return Sonuc{}, kapi.Imaj.Hata(err)
 	}
 	return Sonuc{HedefOzet: hedef, OncekiOzet: onceki}, nil
 }

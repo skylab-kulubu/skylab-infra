@@ -2,6 +2,7 @@ package hazirlik
 
 import (
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
@@ -121,6 +122,32 @@ func TestIleriGeri(t *testing.T) {
 	g.Gecmis[3].Bilgi.PR.Birlesti = false
 	if _, err := Denetle(g); err == nil {
 		t.Fatal("geri alma hedefinin PR'ı doğrulanmadı")
+	}
+}
+
+func TestDegisiklikYok(t *testing.T) {
+	for ad, v := range map[string]struct {
+		degistir func(*Girdi)
+		yok      bool
+	}{
+		"main ucu production ile aynı": {func(g *Girdi) { g.KaynakSHA, g.ProductionAgac = sha(4), sha(104) }, true},
+		"main ileride, seçilen kaynak production": {func(g *Girdi) {
+			g.KaynakSHA, g.IstenenSHA, g.ProductionAgac = sha(3), sha(3), sha(103)
+		}, false},
+		"main ucu aynı, seçilen kaynak eski": {func(g *Girdi) {
+			g.KaynakSHA, g.IstenenSHA, g.ProductionAgac = sha(3), sha(3), sha(104)
+		}, false},
+		"geri alma": {func(g *Girdi) {
+			g.KaynakSHA, g.IstenenSHA, g.ProductionAgac, g.GeriAl = sha(4), sha(4), sha(104), true
+		}, false},
+	} {
+		t.Run(ad, func(t *testing.T) {
+			g := ornek()
+			v.degistir(&g)
+			if _, _, err := Aralik(g); err == nil || errors.Is(err, ErrDegisiklikYok) != v.yok {
+				t.Fatalf("beklenmeyen sonuç: %v", err)
+			}
+		})
 	}
 }
 
