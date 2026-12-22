@@ -46,6 +46,9 @@ Paylaşılan modüller yalnız `tofu/moduller/<ad>` altında olur ve yerel yolda
   (`host = var.dokploy_adresi`; ifade, işlev ya da sabit değer yok). Bu değişkenler `sensitive = true` ve
   `ephemeral = true`: plan ve state dosyasına girmez.
 - Kaynak ve veri kaynağı türleri kök başına ajanın listesinden; Dokploy kökünde bugün hiçbir tür izinli değil.
+- Veritabanı kaynakları (Postgres, Redis, MySQL, MariaDB, Mongo) `lifecycle { prevent_destroy = true }` taşır: silip
+  yeniden kurmayı içeren bir plan verisiyle birlikte veritabanını götürürdü. Kaynağın bloğu bütünüyle silinirse bu
+  koruma da gider; planda bir veritabanının silinmesi görünüyorsa onaylanmaz.
 - Yasak: provisioner ve connection, `external`, `http`, `local`, `null` gibi sağlayıcılar, `terraform_remote_state`,
   `templatefile`, `templatestring`, `fileset` ve `pathexpand`, sağlayıcı tanımlı işlevler; dosya okuyan işlevlerde mutlak
   yol, `..` ve değişkenli yol;

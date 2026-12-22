@@ -57,6 +57,7 @@ const (
 	KuralKilit       = "kilit"       // .terraform.lock.hcl
 	KuralKok         = "kok"         // bilinmeyen kök ya da eksik kök
 	KuralTekrar      = "tekrar"      // aynı blok birden çok kez
+	KuralVeri        = "veri"        // veritabanı kaynağı silinmeye karşı korunmuyor
 )
 
 // izinliUstBloklar bir .tf dosyasının üst düzeyinde olabilecek bloklardır.
@@ -75,6 +76,10 @@ var dosyaIslevleri = []string{"file", "filebase64", "filebase64sha256", "filebas
 // hesaplanamaz.
 var yasakIslevler = []string{"pathexpand", "templatefile", "templatestring", "fileset", "timestamp", "plantimestamp",
 	"uuid", "bcrypt"}
+
+// veriTasiyanTurler silinince verisi de giden kaynaklardır. Sağlayıcı ad, veritabanı adı, ortam ya da sunucu değişince
+// bunları silip yeniden kurmayı planlayabilir; prevent_destroy böyle bir planı OpenTofu'ya reddettirir.
+var veriTasiyanTurler = []string{"dokploy_postgres", "dokploy_redis", "dokploy_mysql", "dokploy_mariadb", "dokploy_mongo"}
 
 // Denetle depo kökündeki (depo) tofu/ dizinini denetler. Bulgular dosya ve satır sırasıyla döner; hata yalnız dosya
 // sistemi okunamadığında döner.
@@ -515,11 +520,30 @@ func (d *denetci) kaynakBlogu(dosya string, b *hclsyntax.Block, k *kokDurumu) {
 			k.kaynakTurleri = append(k.kaynakTurleri, turKullanimi{dosya: dosya, satir: satirOf(b.TypeRange), tur: onek, veri: veri})
 		}
 	}
+	if !veri && slices.Contains(veriTasiyanTurler, tur) && !silinmez(b.Body) {
+		d.ekle(dosya, satirOf(b.TypeRange), KuralVeri, tur+": lifecycle { prevent_destroy = true } zorunlu (silinirse verisi de gider)")
+	}
 	if a, ok := b.Body.Attributes["provider"]; ok {
 		if t, diags := hcl.AbsTraversalForExpr(a.Expr); diags.HasErrors() || !izinliTur(t.RootName()) {
 			d.ekle(dosya, satirOf(a.SrcRange), KuralSaglayici, "provider meta değişkeni izinli bir sağlayıcıyı göstermeli")
 		}
 	}
+}
+
+// silinmez kaynağın tek lifecycle bloğunda sabit prevent_destroy = true olup olmadığını söyler.
+func silinmez(g *hclsyntax.Body) bool {
+	sayi, korunuyor := 0, false
+	for _, b := range g.Blocks {
+		if b.Type != "lifecycle" {
+			continue
+		}
+		sayi++
+		if a, ok := b.Body.Attributes["prevent_destroy"]; ok {
+			v, diags := a.Expr.Value(nil)
+			korunuyor = !diags.HasErrors() && v.Type() == cty.Bool && v.IsKnown() && !v.IsNull() && v.True()
+		}
+	}
+	return sayi == 1 && korunuyor
 }
 
 // importTuru bir import hedefinin kaynak türüdür (module.<ad>.<tür>.<ad> biçiminde modül önekleri atlanır).
