@@ -294,6 +294,39 @@ func TestNormallestirmeKararli(t *testing.T) {
 	}
 }
 
+func TestVeriSilenPlanReddedilir(t *testing.T) {
+	plan := func(tur, ek, eylemler string) string {
+		return `{"format_version": "1.2", "terraform_version": "1.13.11", "resource_changes": [
+  {"address": "` + tur + `.a[\"GIZLI\"]", "mode": "managed", "type": "` + tur + `", "name": "a", "index": "GIZLI"` + ek + `,
+   "change": {"actions": ` + eylemler + `, "before": {"database_password": "GIZLI"}, "after": null}}]}`
+	}
+	if len(sabitler.VeriTasiyanTurler) < 6 {
+		t.Fatalf("veri taşıyan türler eksik: %v", sabitler.VeriTasiyanTurler)
+	}
+	for _, tur := range sabitler.VeriTasiyanTurler {
+		for _, p := range []string{plan(tur, "", `["delete"]`), plan(tur, "", `["delete", "create"]`), plan(tur, "", `["create", "delete"]`),
+			plan(tur, `, "deposed": "1a2b3c4d"`, `["delete"]`)} {
+			_, _, err := normallestir([]byte(p))
+			if err == nil || !strings.Contains(err.Error(), tur+" a silinecekti") || strings.Contains(err.Error(), "GIZLI") {
+				t.Fatalf("silen plan reddedilmedi ya da ileti değer taşıyor: %v\n%s", err, p)
+			}
+		}
+		for _, e := range []string{`["create"]`, `["update"]`, `["no-op"]`, `["forget"]`} {
+			if _, _, err := normallestir([]byte(plan(tur, "", e))); err != nil {
+				t.Fatalf("%s %s: %v", tur, e, err)
+			}
+		}
+	}
+	if _, _, err := normallestir([]byte(plan("dokploy_application", "", `["delete"]`))); err != nil {
+		t.Fatalf("veri taşımayan kaynağın silinmesi reddedildi: %v", err)
+	}
+	s := &sahteTofu{planKodu: 2, gosterim: plan("dokploy_postgres", "", `["delete"]`)}
+	g := motor.Girdi{Commit: strings.Repeat("a", 40), Dizin: iyiIcerik(t)}
+	if p, err := sahteMotor(t, s).Planla(context.Background(), g); err == nil || len(p.Satirlar) != 0 {
+		t.Fatalf("motor silen planı onaya verdi: %+v %v", p, err)
+	}
+}
+
 func TestPlanSatirlariDegerTasimaz(t *testing.T) {
 	d := []degisim{{Adres: `module.m["a"].dokploy_domain.d["api.ornek.org"]`, Tur: "dokploy_domain", Ad: "d",
 		Moduller: []string{"m"}, Eylem: "sil ve yeniden kur", Dizinli: true},

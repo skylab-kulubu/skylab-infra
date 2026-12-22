@@ -57,7 +57,7 @@ const (
 	KuralKilit       = "kilit"       // .terraform.lock.hcl
 	KuralKok         = "kok"         // bilinmeyen kök ya da eksik kök
 	KuralTekrar      = "tekrar"      // aynı blok birden çok kez
-	KuralVeri        = "veri"        // veritabanı kaynağı silinmeye karşı korunmuyor
+	KuralVeri        = "veri"        // veri taşıyan kaynak silinmeye karşı korunmuyor
 )
 
 // izinliUstBloklar bir .tf dosyasının üst düzeyinde olabilecek bloklardır.
@@ -76,10 +76,6 @@ var dosyaIslevleri = []string{"file", "filebase64", "filebase64sha256", "filebas
 // hesaplanamaz.
 var yasakIslevler = []string{"pathexpand", "templatefile", "templatestring", "fileset", "timestamp", "plantimestamp",
 	"uuid", "bcrypt"}
-
-// veriTasiyanTurler silinince verisi de giden kaynaklardır. Sağlayıcı ad, veritabanı adı, ortam ya da sunucu değişince
-// bunları silip yeniden kurmayı planlayabilir; prevent_destroy böyle bir planı OpenTofu'ya reddettirir.
-var veriTasiyanTurler = []string{"dokploy_postgres", "dokploy_redis", "dokploy_mysql", "dokploy_mariadb", "dokploy_mongo"}
 
 // Denetle depo kökündeki (depo) tofu/ dizinini denetler. Bulgular dosya ve satır sırasıyla döner; hata yalnız dosya
 // sistemi okunamadığında döner.
@@ -520,7 +516,9 @@ func (d *denetci) kaynakBlogu(dosya string, b *hclsyntax.Block, k *kokDurumu) {
 			k.kaynakTurleri = append(k.kaynakTurleri, turKullanimi{dosya: dosya, satir: satirOf(b.TypeRange), tur: onek, veri: veri})
 		}
 	}
-	if !veri && slices.Contains(veriTasiyanTurler, tur) && !silinmez(b.Body) {
+	// Sağlayıcı ad, veritabanı adı, ortam ya da sunucu değişince kaynağı silip yeniden kurmayı planlayabilir;
+	// prevent_destroy böyle bir planı OpenTofu'ya reddettirir.
+	if !veri && slices.Contains(sabitler.VeriTasiyanTurler, tur) && !silinmez(b.Body) {
 		d.ekle(dosya, satirOf(b.TypeRange), KuralVeri, tur+": lifecycle { prevent_destroy = true } zorunlu (silinirse verisi de gider)")
 	}
 	if a, ok := b.Body.Attributes["provider"]; ok {

@@ -12,6 +12,7 @@ import (
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 
+	"github.com/skylab-kulubu/skylab-infra/agent/motor/tofu/sabitler"
 	"github.com/skylab-kulubu/skylab-infra/agent/rapor"
 )
 
@@ -71,6 +72,9 @@ func normallestir(gosterim []byte) (ham []byte, degisenler []degisim, err error)
 		ch, _ := rc["change"].(map[string]any)
 		eylemler := eylemListesi(ch["actions"])
 		_, iceAktarma := ch["importing"].(map[string]any)
+		if err := veriSilinmez(rc, eylemler); err != nil {
+			return nil, nil, err
+		}
 		if slices.Equal(eylemler, []string{"no-op"}) && !iceAktarma {
 			kaynaklar = append(kaynaklar, kaynak{adres, map[string]any{"address": adres, "actions": eylemler}})
 			continue
@@ -115,6 +119,18 @@ func normallestir(gosterim []byte) (ham []byte, degisenler []degisim, err error)
 		"output_changes":    cikti,
 	})
 	return ham, degisenler, err
+}
+
+// veriSilinmez veri taşıyan bir kaynağın silinmesini (silip yeniden kurma ve elden çıkarılmış eski nesne dahil) içeren
+// planı reddeder. prevent_destroy kaynağın bloğuyla birlikte gidebildiği için yapılandırma denetimi tek başına yetmez.
+// Kaynağı silmeden OpenTofu yönetiminden çıkarmak ("forget") serbesttir.
+func veriSilinmez(rc map[string]any, eylemler []string) error {
+	tur, _ := rc["type"].(string)
+	if !slices.Contains(eylemler, "delete") || !slices.Contains(sabitler.VeriTasiyanTurler, tur) {
+		return nil
+	}
+	ad, _ := rc["name"].(string)
+	return fmt.Errorf("plan reddedildi: %s %s silinecekti, verisi de giderdi", tur, ad)
 }
 
 // sayiliCoz JSON'u sayıları metin olarak koruyarak çözer: büyük tamsayılar ondalığa yuvarlanıp farklı iki değer aynı

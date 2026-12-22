@@ -324,8 +324,8 @@ func TestYasakYapilar(t *testing.T) {
 	}
 }
 
-func TestVeritabaniSilinmez(t *testing.T) {
-	turlereIzinVer(t, veriTasiyanTurler, []string{"dokploy_postgres"})
+func TestVeriTasiyanKaynakSilinmez(t *testing.T) {
+	turlereIzinVer(t, sabitler.VeriTasiyanTurler, []string{"dokploy_postgres"})
 	durumlar := []struct {
 		ad, icerik string
 		temiz      bool
@@ -337,7 +337,7 @@ func TestVeritabaniSilinmez(t *testing.T) {
 		{"ifadeyle", "lifecycle {\n prevent_destroy = var.x\n}", false},
 		{"iki lifecycle", "lifecycle {\n prevent_destroy = true\n}\nlifecycle {\n prevent_destroy = false\n}", false},
 	}
-	for _, tur := range veriTasiyanTurler {
+	for _, tur := range sabitler.VeriTasiyanTurler {
 		for _, d := range durumlar {
 			t.Run(tur+"/"+d.ad, func(t *testing.T) {
 				b := denetle(t, iyiDepo(map[string]string{
