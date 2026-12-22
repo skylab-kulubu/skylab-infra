@@ -104,6 +104,28 @@ func TestPlanDUR(t *testing.T) {
 	}
 }
 
+func TestDegisiklikYok(t *testing.T) {
+	kosu(t)
+	f, err := os.Create("gunluk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	eski := os.Stdout
+	os.Stdout = f
+	err = calistir(t.Context(), "plan", okuma(func(akis.Girdi) ([]akis.Kanit, error) { return nil, akis.ErrDegisiklikYok }), nil)
+	os.Stdout = eski
+	if err := errors.Join(err, f.Close()); err != nil {
+		t.Fatal(err)
+	}
+	if s := oku(t, "gunluk"); s != "Ana dal ile canlı aynı, yayınlanacak değişiklik yok.\n" {
+		t.Fatalf("ileti: %q", s)
+	}
+	// Özetler boş kalınca iş akışı yapıt yüklemez ve onay işini atlar.
+	if _, err := os.Stat("plan.json"); !errors.Is(err, os.ErrNotExist) || oku(t, "ozet") != "" || oku(t, "cikti") != "" {
+		t.Fatal("yayınlanacak değişiklik yokken plan veya çıktı yazıldı")
+	}
+}
+
 type yanit func(*http.Request) (*http.Response, error)
 
 func (y yanit) RoundTrip(r *http.Request) (*http.Response, error) { return y(r) }

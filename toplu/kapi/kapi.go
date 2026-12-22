@@ -1,0 +1,54 @@
+// Package kapi, planı durduran denetimin sabit bir listedeki adını taşır.
+// Günlüğe yalnız bu ad yazılır. Alttaki hata yanıt, adres veya jeton
+// içerebileceği için dışarı aktarılmaz.
+package kapi
+
+import "errors"
+
+// Kapi bir sayıdır. Böylece dışarıdan gelen bir metin kapı adı olamaz.
+type Kapi uint8
+
+const (
+	Kaynak Kapi = iota + 1
+	Kapsam
+	Etiket
+	Test
+	Imaj
+	Imza
+	Sandbox
+	Goc
+)
+
+var adlar = map[Kapi]string{
+	Kaynak: "kaynak", Kapsam: "kapsam", Etiket: "etiket", Test: "test",
+	Imaj: "imaj", Imza: "imza", Sandbox: "sandbox", Goc: "göç",
+}
+
+type hata struct {
+	kapi  Kapi
+	neden error
+}
+
+func (h *hata) Error() string { return h.neden.Error() }
+func (h *hata) Unwrap() error { return h.neden }
+
+// Hata nedeni bu kapıya bağlar. Hata metni değişmez, nil hata nil kalır.
+func (k Kapi) Hata(neden error) error {
+	if neden == nil {
+		return nil
+	}
+	return &hata{k, neden}
+}
+
+// Bul hatanın bağlandığı kapıyı verir. Kapı yoksa sıfır döner.
+func Bul(err error) Kapi {
+	var h *hata
+	if !errors.As(err, &h) {
+		return 0
+	}
+	return h.kapi
+}
+
+// Adi aynı kapının adını verir. Kapısı olmayan ya da listede bulunmayan
+// hatada boş döner.
+func Adi(err error) string { return adlar[Bul(err)] }

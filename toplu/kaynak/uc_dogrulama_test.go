@@ -24,6 +24,7 @@ type ucProvasi struct {
 	hedef, onceki string
 	imzaHatasi    error
 	oncekiHatasi  error
+	saglikHatasi  error
 	imzaSayisi    int
 }
 
@@ -85,7 +86,7 @@ func (p *ucProvasi) Saglik(_ context.Context, adres string) (int, error) {
 	if adres != "https://sandbox-mail.yildizskylab.com/api/health" {
 		p.t.Error("pilot dışındaki sağlık ucu sorgulandı")
 	}
-	return http.StatusOK, nil
+	return http.StatusOK, p.saglikHatasi
 }
 
 func (p *ucProvasi) okuyucu() akis.Okuyucu {

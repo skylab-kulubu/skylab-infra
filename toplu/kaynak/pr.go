@@ -15,6 +15,7 @@ import (
 	"github.com/skylab-kulubu/skylab-infra/toplu/etiket"
 	"github.com/skylab-kulubu/skylab-infra/toplu/ghpr"
 	"github.com/skylab-kulubu/skylab-infra/toplu/hazirlik"
+	"github.com/skylab-kulubu/skylab-infra/toplu/kapi"
 )
 
 // ghpr.Oku etiketler ve göç yolları için sayfalama yapar fakat birleşme
@@ -25,17 +26,18 @@ type prOkumasi struct {
 	c        *hazirlik.Commit
 	beklenen int
 	dosyalar map[string]bool
+	kapi     kapi.Kapi // Son isteğin ait olduğu denetim.
 }
 
 func (o *okuma) pr(ctx context.Context, c *hazirlik.Commit) error {
 	if c.No < 1 {
-		return errors.New("main commit'inde PR numarası yok")
+		return kapi.Kapsam.Hata(errors.New("main commit'inde PR numarası yok"))
 	}
-	p := &prOkumasi{o: o, c: c, dosyalar: map[string]bool{}}
+	p := &prOkumasi{o: o, c: c, dosyalar: map[string]bool{}, kapi: kapi.Kapsam}
 	i := ghpr.Istemci{HTTP: &http.Client{Transport: p}}
 	b, err := i.Oku(ctx, politika.Sahip, pilot, c.No, hazirlik.GocMu)
 	if err != nil || p.beklenen != len(p.dosyalar) || c.BirlesmeSHA != c.SHA {
-		return fmt.Errorf("#%d için birleşme, etiketler veya göçsüz dosya listesi doğrulanamadı", c.No)
+		return p.kapi.Hata(fmt.Errorf("#%d için birleşme, etiketler veya göçsüz dosya listesi doğrulanamadı", c.No))
 	}
 	c.Bilgi = b
 	return nil
@@ -45,8 +47,13 @@ func (p *prOkumasi) RoundTrip(req *http.Request) (*http.Response, error) {
 	pr := fmt.Sprintf("%s/pulls/%d", depoYolu, p.c.No)
 	olaylar := fmt.Sprintf("%s/issues/%d/events", depoYolu, p.c.No)
 	yol := req.URL.Path
+	p.kapi = kapi.Kapsam
+	if yol == olaylar {
+		p.kapi = kapi.Etiket
+	}
 	if yol != pr && yol != pr+"/files" && yol != olaylar {
 		// ghpr ancak göç bulursa commit ayrıntılarını ister. Pilot göç kabul etmez.
+		p.kapi = kapi.Goc
 		return nil, errors.New("göçsüz pilotta ek PR okuması yapılamaz")
 	}
 	b, err := p.o.getir(req)
