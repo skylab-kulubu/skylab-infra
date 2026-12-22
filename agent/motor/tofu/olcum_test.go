@@ -59,14 +59,32 @@ func TestOlcumYonetilmeyenServisler(t *testing.T) {
 }
 
 func TestDuzSirSay(t *testing.T) {
-	o := &Olcum{}
-	say := map[string]int{}
-	o.duzSirSay("uyg", map[string]any{
-		"env":       "DB_PASSWORD=duz-deger\nAPI_TOKEN=${{vault.kv/x#y}}\n# SECRET=yorum\nNORMAL=1\nJWT_SECRET='baska'\nBOS_TOKEN=\n",
+	r := yeniOlcumRaporu()
+	(&Olcum{}).duzSirSay("uyg", map[string]any{
+		"env": strings.Join([]string{
+			"DB_PASSWORD=duz-deger", "API_TOKEN=${{vault.kv/x#y}}", "# SECRET=yorum", "NORMAL=1", "JWT_SECRET='baska'", "BOS_TOKEN=",
+			// Bilinen ayarlar: adın eki ve değerin biçimi birlikte uyar.
+			"V1_TOKEN_AUDIENCE_MODE=log", "TOKEN_URL=https://kimlik.example.org/token", "CLIENT_SECRET_FILE=/run/secrets/x",
+			// Biri uymazsa bakılır.
+			"SMTP_PASSWORD=log", "SECRET_MODE=gizli-deger", "HOOK_SECRET_URL=https://x.example.org/gizli-deger", "KC_TOKEN_URL=https://x.example.org/?k=gizli-deger", "PASSWORD_FILE=gizli-deger",
+			"DATABASE_URL=postgres://u:gizli-deger@db/x",
+			// Çok satırlı bir değerin parçası ad olarak basılmaz.
+			"gizliTokenparcasi==",
+		}, "\n"),
 		"buildArgs": "NPM_TOKEN=x",
-	}, say)
-	if say["uyg env"] != 2 || say["uyg buildArgs"] != 1 {
-		t.Fatalf("%v", say)
+	}, &r)
+	if r.DuzSir["uyg env"] != 9 || r.DuzSir["uyg buildArgs"] != 1 {
+		t.Fatalf("%v", r.DuzSir)
+	}
+	var adlar []string
+	for _, x := range r.SirAdlari {
+		adlar = append(adlar, x.Alan+" "+x.Ad+" "+x.Durum)
+	}
+	want := []string{"env DB_PASSWORD bak", "env JWT_SECRET bak", "env V1_TOKEN_AUDIENCE_MODE ayar", "env TOKEN_URL ayar",
+		"env CLIENT_SECRET_FILE ayar", "env SMTP_PASSWORD bak", "env SECRET_MODE bak", "env HOOK_SECRET_URL bak", "env KC_TOKEN_URL bak", "env PASSWORD_FILE bak",
+		"env DATABASE_URL bak", "env (ad basılmadı) bak", "buildArgs NPM_TOKEN bak"}
+	if !slices.Equal(adlar, want) {
+		t.Fatalf("adlar %v, beklenen %v", adlar, want)
 	}
 }
 
@@ -196,14 +214,15 @@ func TestOlcumProjeSiniriVeKimlik(t *testing.T) {
 		"s":  {"applicationId": "s", "environmentId": "esb", "appName": "sky-lab-sandbox-skylabsite-abc123", "env": "S_TOKEN=ornek"},
 		"db": {"postgresId": "db", "environmentId": "esb", "appName": "sky-lab-sandbox-postgres-abc123"},
 	}}
+	okuyucu.servisler["epr"] = map[string]any{"environmentId": "epr", "projectId": "pr", "env": "ORTAM_TOKEN=ornek"}
 	o := &Olcum{Okuyucu: okuyucu}
 	r := yeniOlcumRaporu()
 	h, err := o.hedefleriBul(t.Context(), &r)
 	if err != nil || len(h) != 3 || h[0].id != "a" || h[1].id != "application:a:d1" || h[2].id != "db" ||
-		len(r.Haric) != 1 || r.Atlanan != 5 || r.OrtakOlculemedi["ortam"] != 1 || len(r.DuzSir) != 1 || r.DuzSir["proje production env"] != 1 {
+		len(r.Haric) != 1 || r.Atlanan != 5 || len(r.OrtakOlculemedi) != 0 || len(r.DuzSir) != 2 || r.DuzSir["proje production env"] != 1 || r.DuzSir["ortam production env"] != 1 {
 		t.Fatalf("kapsam veya kimlik denetimi: %v %+v", err, r)
 	}
-	if !slices.Equal(okuyucu.cagrilar, []string{"project.all", "application.oneapplicationId=a", "application.oneapplicationId=b",
+	if !slices.Equal(okuyucu.cagrilar, []string{"project.all", "environment.oneenvironmentId=epr", "application.oneapplicationId=a", "application.oneapplicationId=b",
 		"application.oneapplicationId=c", "application.oneapplicationId=d", "application.oneapplicationId=s", "postgres.onepostgresId=db"}) {
 		t.Fatalf("beklenmeyen okuma: %v", okuyucu.cagrilar)
 	}
@@ -214,13 +233,13 @@ func TestOlcumBelirsizKapsam(t *testing.T) {
 	sb := ornekProje("SKY LAB Sandbox", "sb")
 	for _, projeler := range [][]any{{pr}, {pr, pr, sb}, {pr, ornekProje("SKY LAB Sandbox", "pr")}, {pr, ornekProje("SKY LAB Sandbox", "")}} {
 		r := yeniOlcumRaporu()
-		if _, err := (&Olcum{}).servisleriBul(projeler, &r); err == nil {
+		if _, err := (&Olcum{Okuyucu: &sahteOkuyucu{}}).servisleriBul(t.Context(), projeler, &r); err == nil {
 			t.Fatal("tekil olmayan kapsam geçti")
 		}
 	}
 	dizi(sb["environments"])[0]["applications"] = map[string]any{"applicationId": "a"}
 	r := yeniOlcumRaporu()
-	if _, err := (&Olcum{}).servisleriBul([]any{pr, sb}, &r); err == nil {
+	if _, err := (&Olcum{Okuyucu: &sahteOkuyucu{}}).servisleriBul(t.Context(), []any{pr, sb}, &r); err == nil {
 		t.Fatal("bozuk uygulama listesi boş sayıldı")
 	}
 }
@@ -325,9 +344,9 @@ func TestOlcumKarsiliksizAlanButunTurlerde(t *testing.T) {
 		{tur: "dokploy_domain", ad: "k1", id: "application:a:d", tam: map[string]any{"domainId": "d", "createdAt": "2026",
 			"uniqueConfigKey": 1.0, "applicationId": "a", "host": "ornek", "internalPath": "/", "enabled": true, "stripPath": false}},
 		{tur: "dokploy_mount", ad: "k1", id: "m", tam: map[string]any{"mountId": "m", "applicationId": "a", "mountPath": "/veri"}},
-		{tur: "dokploy_postgres", ad: "k1", id: "p", tam: map[string]any{"postgresId": "p", "createdAt": "2026", "name": "db",
+		{tur: "dokploy_postgres", ad: "k1", id: "p", tam: map[string]any{"postgresId": "p", "createdAt": "2026", "name": "db", "assignedTo": "uye",
 			"networkIds": []any{"ag"}, "healthCheckSwarm": map[string]any{"Retries": 3.0}}},
-		{tur: "dokploy_redis", ad: "k1", id: "r", tam: map[string]any{"redisId": "r", "createdAt": "2026", "detachDokployNetwork": true}},
+		{tur: "dokploy_redis", ad: "k1", id: "r", tam: map[string]any{"redisId": "r", "createdAt": "2026", "assignedTo": "uye", "detachDokployNetwork": true}},
 	}
 	alanlar := map[string]map[string]any{
 		"dokploy_domain": {"application_id": true, "host": true}, "dokploy_mount": {"mount_path": true, "service_id": true},

@@ -81,11 +81,22 @@ type OlcumRaporu struct {
 	EksikYapilandirma []string `json:"eksik_yapilandirma"`
 	Hatalar           []string `json:"hatalar"`
 	// KarsiliksizAlan: Dokploy'da dolu olup sağlayıcının o kaynak türünde özniteliği olmayan alanlar (tür → alan → sayı).
-	// Yapılandırma olmayan kimlik ve tarih alanları (olcumYokSayilan) sayılmaz.
-	KarsiliksizAlan  map[string]map[string]int `json:"saglayicida_karsiligi_olmayan_alanlar"`
-	DuzSir           map[string]int            `json:"duz_sir_satirlari"`
-	ReddedilenIstek  int64                     `json:"reddedilen_istek"`
-	KaynakUygulamasi map[string]string         `json:"kaynak_uygulama"`
+	// Yapılandırma olmayan kimlik, tarih ve atama alanları (olcumYokSayilan) sayılmaz.
+	KarsiliksizAlan map[string]map[string]int `json:"saglayicida_karsiligi_olmayan_alanlar"`
+	DuzSir          map[string]int            `json:"duz_sir_satirlari"`
+	// SirAdlari: OpenBao referansı olmayan, adı ya da biçimi sır gibi görünen satırların yeri ve değişken adı (değer yok).
+	SirAdlari        []SirAdi          `json:"sir_adlari"`
+	ReddedilenIstek  int64             `json:"reddedilen_istek"`
+	KaynakUygulamasi map[string]string `json:"kaynak_uygulama"`
+}
+
+// SirAdi sır gibi görünen bir ortam satırıdır. Durum "ayar" ise değer bilinen bir ayar biçimindedir (yanlış alarm,
+// DuzSir'de sayılmaz); "bak" ise düz sır olabilir. Değer rapora girmez.
+type SirAdi struct {
+	Yer   string `json:"yer"`
+	Alan  string `json:"alan"`
+	Ad    string `json:"ad"`
+	Durum string `json:"durum"`
 }
 
 type hedef struct {
@@ -190,7 +201,7 @@ func (o *Olcum) olc(ctx context.Context, r *OlcumRaporu) error {
 
 type olcumServisi struct{ anahtar, id, proje, ortamID string }
 
-func (o *Olcum) servisleriBul(projeler any, r *OlcumRaporu) ([]olcumServisi, error) {
+func (o *Olcum) servisleriBul(ctx context.Context, projeler any, r *OlcumRaporu) ([]olcumServisi, error) {
 	var servisler []olcumServisi
 	projeAdlari, projeIDleri, ortamIDleri := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	gorulen := map[string]bool{}
@@ -219,12 +230,15 @@ func (o *Olcum) servisleriBul(projeler any, r *OlcumRaporu) ([]olcumServisi, err
 			return nil, errors.New("projenin varsayılan ortamı doğrulanamadı")
 		}
 		ortamIDleri[eid] = true
-		for duzey, kayit := range map[string]map[string]any{"proje": p, "ortam": ortam} {
-			if _, ok := kayit["env"].(string); !ok {
-				r.OrtakOlculemedi[duzey]++
+		for _, x := range []struct {
+			duzey string
+			kayit map[string]any
+		}{{"proje", p}, {"ortam", o.ortamKaydi(ctx, ortam, eid, pid)}} {
+			if _, ok := x.kayit["env"].(string); !ok {
+				r.OrtakOlculemedi[x.duzey]++
 				continue
 			}
-			o.duzSirSay(duzey+" "+proje, kayit, r.DuzSir)
+			o.duzSirSay(x.duzey+" "+proje, x.kayit, r)
 		}
 		for _, tur := range kapsamDisiServisler {
 			if n := len(dizi(ortam[tur])); n > 0 {
@@ -258,12 +272,26 @@ func (o *Olcum) servisleriBul(projeler any, r *OlcumRaporu) ([]olcumServisi, err
 	return servisler, nil
 }
 
+// ortamKaydi ortamın ortak ortam metnini taşıyan kaydıdır. project.all ortamın yalnız adını ve kimliğini döndürür;
+// metin environment.one'dadır. Okunamazsa ya da başka bir ortam dönerse eldeki kayıt kalır ("ölçülemedi" sayılır).
+func (o *Olcum) ortamKaydi(ctx context.Context, ortam map[string]any, eid, pid string) map[string]any {
+	if _, ok := ortam["env"].(string); ok {
+		return ortam
+	}
+	var tam map[string]any
+	if o.Okuyucu.Oku(ctx, "environment.one", url.Values{"environmentId": {eid}}, &tam) != nil ||
+		tam["environmentId"] != eid || tam["projectId"] != pid {
+		return ortam
+	}
+	return tam
+}
+
 func (o *Olcum) hedefleriBul(ctx context.Context, r *OlcumRaporu) ([]hedef, error) {
 	var projeler any
 	if err := o.Okuyucu.Oku(ctx, "project.all", nil, &projeler); err != nil {
 		return nil, errors.New("Dokploy proje listesi okunamadı")
 	}
-	servisler, err := o.servisleriBul(projeler, r)
+	servisler, err := o.servisleriBul(ctx, projeler, r)
 	if err != nil {
 		return nil, err
 	}
@@ -295,7 +323,7 @@ func (o *Olcum) hedefleriBul(ctx context.Context, r *OlcumRaporu) ([]hedef, erro
 			}
 			continue
 		}
-		o.duzSirSay(appName, tam, r.DuzSir)
+		o.duzSirSay(appName, tam, r)
 		ekle(tanim.tur, sv.id, appName, tam)
 		if sv.anahtar != "applications" {
 			continue
@@ -706,11 +734,28 @@ func hataBloklari(hata string) []hataBlogu {
 var (
 	reSirAdi      = regexp.MustCompile(`(?i)(PASSWORD|PASSWD|PASS$|_PASS_|SECRET|TOKEN|API_?KEY|PRIVATE_?KEY|CREDENTIAL)`)
 	reKimlikliURL = regexp.MustCompile(`[a-z][a-z0-9+.-]*://[^/\s:@]+:[^/\s@]+@`)
+	// reDegiskenAdi: çok satırlı bir değerin "=" içeren parçası ad sanılıp basılmasın.
+	reDegiskenAdi = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,63}$`)
+	reKipAdi      = regexp.MustCompile(`_(MODE|ENABLED|DISABLED|REQUIRED)$`)
+	reKipDegeri   = regexp.MustCompile(`(?i)^(true|false|on|off|yes|no|0|1|log|enforce)$`)
+	reDosyaAdi    = regexp.MustCompile(`_(FILE|PATH)$`)
+	// Yalnız token ucu: başka adreslerin yolu sır taşıyabilir (ör. web kancası).
+	reAdresAdi = regexp.MustCompile(`(^|_)TOKEN_(URL|URI|ENDPOINT)$`)
+	reDuzAdres = regexp.MustCompile(`^https?://[^\s@?#]+$`)
 )
+
+// sirDegil, adı sır gibi görünen bir satırın bilinen bir ayar olup olmadığını söyler. İkisi birden aranır: adın eki ve
+// değerin o eke uyan biçimi. Yalnız ada ya da yalnız değere bakmak gerçek bir sırrı gözden kaçırabilirdi.
+func sirDegil(ad, deger string) bool {
+	return reKipAdi.MatchString(ad) && reKipDegeri.MatchString(deger) ||
+		reDosyaAdi.MatchString(ad) && strings.HasPrefix(deger, "/") && !strings.ContainsAny(deger, " \t") ||
+		reAdresAdi.MatchString(ad) && reDuzAdres.MatchString(deger)
+}
 
 // duzSirSay ortam metinlerindeki düz sırları sayar (değer basılmaz): adı PASSWORD/SECRET/TOKEN/API_KEY gibi olup
 // değeri OpenBao referansı (${{vault.…}}) olmayan satırlar ve kullanıcı adı/parola taşıyan adresler.
-func (o *Olcum) duzSirSay(uygulama string, tam map[string]any, sayim map[string]int) {
+// Bilinen ayarlar (sirDegil) sayılmaz. Hepsinin yalnız adı SirAdlari'na girer.
+func (o *Olcum) duzSirSay(uygulama string, tam map[string]any, r *OlcumRaporu) {
 	for _, alan := range []string{"env", "buildArgs", "buildSecrets", "previewEnv", "previewBuildArgs", "previewBuildSecrets"} {
 		metin, _ := tam[alan].(string)
 		for _, satir := range strings.Split(metin, "\n") {
@@ -723,9 +768,21 @@ func (o *Olcum) duzSirSay(uygulama string, tam map[string]any, sayim map[string]
 			if !ok || deger == "" || strings.Contains(deger, "${{vault.") {
 				continue
 			}
-			if reSirAdi.MatchString(strings.TrimSpace(ad)) || reKimlikliURL.MatchString(deger) {
-				sayim[uygulama+" "+alan]++
+			ad = strings.TrimSpace(ad)
+			kimlikli := reKimlikliURL.MatchString(deger)
+			if !kimlikli && !reSirAdi.MatchString(ad) {
+				continue
 			}
+			durum := "bak"
+			if !kimlikli && sirDegil(ad, deger) {
+				durum = "ayar"
+			} else {
+				r.DuzSir[uygulama+" "+alan]++
+			}
+			if !reDegiskenAdi.MatchString(ad) {
+				ad = "(ad basılmadı)"
+			}
+			r.SirAdlari = append(r.SirAdlari, SirAdi{Yer: uygulama, Alan: alan, Ad: ad, Durum: durum})
 		}
 	}
 }
@@ -788,6 +845,9 @@ func (o *Olcum) yaz(r OlcumRaporu) error {
 	for _, a := range sirali(r.DuzSir) {
 		duz += r.DuzSir[a]
 		fmt.Fprintf(w, "DÜZ SIR %s: %d satır\n", a, r.DuzSir[a])
+	}
+	for _, x := range r.SirAdlari {
+		fmt.Fprintf(w, "SIR GİBİ AD %s %s: %s (%s)\n", x.Yer, x.Alan, x.Ad, x.Durum)
 	}
 	fmt.Fprintf(w, "DÜZ SIR TOPLAM: %d satır (değer basılmadı)\n", duz)
 	fmt.Fprintf(w, "VEKİL REDDETTİ: %d istek (planda yazma ya da izinsiz okuma)\n", r.ReddedilenIstek)
@@ -860,17 +920,19 @@ var olcumAlanKarsiliklari = map[string]string{
 	"customGitSSHKeyId":          "custom_git_ssh_key_id",
 }
 
-// olcumYokSayilan, sağlayıcıda karşılığı aranmayan Dokploy alanlarıdır: yalnız yapılandırma olmayan kimlikler ve
-// tarihler. Bir ayar buraya eklenmez; sağlayıcıda yoksa "karşılıksız" sayılmalı ki ölçüm eksik bir sağlayıcıyı yeterli
+// olcumYokSayilan, sağlayıcıda karşılığı aranmayan Dokploy alanlarıdır: yalnız yapılandırma olmayan kimlikler,
+// tarihler ve panel içi atama. Bir ayar buraya eklenmez; sağlayıcıda yoksa "karşılıksız" sayılmalı ki ölçüm eksik bir sağlayıcıyı yeterli
 // göstermesin. Uygulamanın createdAt alanı listede yok: sağlayıcının çatalında özniteliği var.
+// assignedTo kaydın panelde hangi üyeye atandığıdır (Dokploy 0.31.12): güncelleme uçları kabul etmez, yalnız kayıt
+// oluşturulurken ve "Users" ekranından (project.reassign) yazılır; dağıtım ve yetki denetimi okumaz.
 var olcumYokSayilan = map[string][]string{
-	"dokploy_application": {"applicationId"},
+	"dokploy_application": {"applicationId", "assignedTo"},
 	// uniqueConfigKey Traefik yapılandırmasındaki sıra numarasıdır, Dokploy üretir.
 	"dokploy_domain": {"domainId", "createdAt", "uniqueConfigKey"},
 	// applicationId service_id'ye okunur (ölçülen bağlamaların hepsi uygulamalarındır).
 	"dokploy_mount":    {"mountId", "applicationId"},
-	"dokploy_postgres": {"postgresId", "createdAt"},
-	"dokploy_redis":    {"redisId", "createdAt"},
+	"dokploy_postgres": {"postgresId", "createdAt", "assignedTo"},
+	"dokploy_redis":    {"redisId", "createdAt", "assignedTo"},
 }
 
 // alanOzniteligi bir Dokploy alanının sağlayıcıdaki özniteliğinin adıdır.
