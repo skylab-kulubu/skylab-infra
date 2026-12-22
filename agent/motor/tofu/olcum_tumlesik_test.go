@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -45,7 +46,7 @@ func TestTumlesikDokployOlcumu(t *testing.T) {
 		"buildPath": "/", "gitlabBuildPath": "/", "giteaBuildPath": "/", "bitbucketBuildPath": "/", "railpackVersion": "0.15.4",
 		"herokuVersion": "24", "previewPort": 3000, "previewPath": "/", "previewLimit": 3, "previewRequireCollaboratorPermissions": true,
 		"createdAt": "2026-03-01T10:00:00.000Z", "networkIds": []any{"ag-1"}, "detachDokployNetwork": true,
-		"hasGitProviderAccess": true, "unauthorizedProvider": nil,
+		"hasGitProviderAccess": true, "assignedTo": "ornek-uye", "unauthorizedProvider": nil,
 		"domains": []any{map[string]any{"domainId": "dom1", "host": "posta.example.org", "https": true, "port": 3000,
 			"path": "/", "certificateType": "letsencrypt", "applicationId": "app1", "domainType": "application",
 			"uniqueConfigKey": 1, "createdAt": "2026-03-01T10:00:00.000Z", "internalPath": "/", "stripPath": false,
@@ -56,7 +57,7 @@ func TestTumlesikDokployOlcumu(t *testing.T) {
 	veritabani := func(tur, kimlik, appName string) map[string]any {
 		return map[string]any{tur + "Id": kimlik, "name": tur, "appName": appName, "databasePassword": "ornek-parola-" + tur,
 			"dockerImage": tur + ":1", "applicationStatus": "done", "replicas": 1, "createdAt": "2026-03-01T10:00:00.000Z",
-			"environmentId": "env1", "networkIds": []any{"ag-1"}, "detachDokployNetwork": true,
+			"environmentId": "env1", "networkIds": []any{"ag-1"}, "detachDokployNetwork": true, "assignedTo": "ornek-uye",
 			"healthCheckSwarm": map[string]any{"Test": []any{"CMD-SHELL", "true"}, "Interval": 10000000000}}
 	}
 	pg := veritabani("postgres", "pg1", "sky-lab-production-ornekdb-abc123")
@@ -94,6 +95,13 @@ func TestTumlesikDokployOlcumu(t *testing.T) {
 				"environmentId": "env2", "name": "production", "isDefault": true,
 				"applications": []any{map[string]any{"applicationId": "app3", "name": "ornek"}},
 			}}}})
+		case "/api/environment.one":
+			// project.all ortamın ortak metnini döndürmez; buradan okunur. İkinci ortam okunamaz: "ölçülemedi" sayılır.
+			if r.URL.Query().Get("environmentId") != "env1" {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			yaz(map[string]any{"environmentId": "env1", "projectId": "p1", "env": "ORTAM_PASSWORD=duz\nV1_TOKEN_AUDIENCE_MODE=log"})
 		case "/api/application.one":
 			id := r.URL.Query().Get("applicationId")
 			ayrinti[id]++
@@ -170,14 +178,18 @@ func TestTumlesikDokployOlcumu(t *testing.T) {
 	if r.KapsamDisi["compose"] != 1 {
 		t.Fatalf("kapsam dışı servis sayılmadı: %v", r.KapsamDisi)
 	}
-	if r.DuzSir["sky-lab-production-skymail-frontend-abc123 env"] != 1 || r.DuzSir["proje production env"] != 1 || r.OrtakOlculemedi["ortam"] != 2 {
+	if r.DuzSir["sky-lab-production-skymail-frontend-abc123 env"] != 1 || r.DuzSir["proje production env"] != 1 || r.DuzSir["ortam production env"] != 1 || r.OrtakOlculemedi["ortam"] != 1 {
 		t.Fatalf("düz sır sayımı: %v", r.DuzSir)
+	}
+	if !slices.Contains(r.SirAdlari, SirAdi{"ortam production", "env", "ORTAM_PASSWORD", "bak"}) ||
+		!slices.Contains(r.SirAdlari, SirAdi{"ortam production", "env", "V1_TOKEN_AUDIENCE_MODE", "ayar"}) {
+		t.Fatalf("sır gibi görünen adlar: %+v", r.SirAdlari)
 	}
 	veri, err := os.ReadFile(rapor)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, yasak := range []string{"gercek-anahtar", "posta.example.org", "268435456", "ornek-yapi-degeri", "ornek-ag", "ornek-parola", "ornek-dosya-icerigi"} {
+	for _, yasak := range []string{"gercek-anahtar", "posta.example.org", "268435456", "ornek-yapi-degeri", "ornek-ag", "ornek-parola", "ornek-uye", "ornek-dosya-icerigi"} {
 		if strings.Contains(cikti.String(), yasak) || bytes.Contains(veri, []byte(yasak)) {
 			t.Fatalf("raporda değer var: %s", yasak)
 		}

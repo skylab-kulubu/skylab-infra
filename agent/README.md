@@ -278,8 +278,12 @@ anlatır. Dokploy'da dolu olup içe aktarılan durumda boş kalan alanlar, sağl
 uygulama alanları ve içeriği doğrulanamayan Swarm ayarları ayrıca sayılır. Okunamayan kaynaklar ile
 okunup geçerli yapılandırma üretilemeyen kaynaklar ayrı gösterilir.
 
-Ortam metinlerinde olası düz sırlar yalnız sayılır. Dokploy proje veya ortam düzeyinde ortak metni
-döndürmezse rapor o düzeyi “ölçülemedi” diye belirtir. Örneğin v0.30.7 proje listesinde ortam metni yoktur.
+Ortam metinlerinde OpenBao referansı olmayan ve sır gibi görünen satırlar sayılır. JSON raporunda `sir_adlari` her birinin
+yerini, alanını ve değişken adını verir. `durum` alanı `bak` ise satır düz sır olabilir. `ayar` ise adın eki ve değerin
+biçimi bilinen bir ayara uyar (`…_MODE=log` gibi bir kip, `/run` ya da `/etc` altında `…_FILE`, `/token` ile biten
+`…_TOKEN_URL`) ve sayıma girmez. `${{environment.X}}` gibi iç başvurular `bak` çıkar: asıl değer ortam satırındadır.
+Değer hiçbir yere yazılmaz. Ortam düzeyindeki ortak metin proje listesinde yoktur, `environment.one` ile okunur. Okunamazsa rapor o düzeyi
+“ölçülemedi” diye belirtir.
 Rapora ve günlüğe ham sağlayıcı hataları yerine hata sınıfları yazılır. `-olcum-raporu` ile seçilen JSON
 dosyası 0600 izniyle yazılır. Komut hata verirse önceki dosyayı güncel saymayın. `tamamlandi` ölçümün
 bittiğini gösterir. Sonucu değerlendirirken atlanan, eksik ve ölçülemeyen alanlara da bakın.
