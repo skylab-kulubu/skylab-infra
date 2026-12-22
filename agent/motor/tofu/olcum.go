@@ -732,23 +732,26 @@ func hataBloklari(hata string) []hataBlogu {
 }
 
 var (
-	reSirAdi      = regexp.MustCompile(`(?i)(PASSWORD|PASSWD|PASS$|_PASS_|SECRET|TOKEN|API_?KEY|PRIVATE_?KEY|CREDENTIAL)`)
-	reKimlikliURL = regexp.MustCompile(`[a-z][a-z0-9+.-]*://[^/\s:@]+:[^/\s@]+@`)
+	reSirAdi = regexp.MustCompile(`(?i)(PASSWORD|PASSWD|PASS$|_PASS_|SECRET|TOKEN|API_?KEY|PRIVATE_?KEY|CREDENTIAL)`)
+	// Kullanıcı adı boş olabilir (redis://:parola@…), parolada "/" bulunabilir.
+	reKimlikliURL = regexp.MustCompile(`(?i)[a-z][a-z0-9+.-]*://[^/\s:@]*:[^\s@]+@`)
 	// reDegiskenAdi: çok satırlı bir değerin "=" içeren parçası ad sanılıp basılmasın.
 	reDegiskenAdi = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,63}$`)
 	reKipAdi      = regexp.MustCompile(`_(MODE|ENABLED|DISABLED|REQUIRED)$`)
 	reKipDegeri   = regexp.MustCompile(`(?i)^(true|false|on|off|yes|no|0|1|log|enforce)$`)
-	reDosyaAdi    = regexp.MustCompile(`_(FILE|PATH)$`)
-	// Yalnız token ucu: başka adreslerin yolu sır taşıyabilir (ör. web kancası).
+	reDosyaAdi    = regexp.MustCompile(`_FILE$`)
+	// Yalnız bilinen kökler: base64 bir değer de "/" ile başlayabilir.
+	reDosyaYolu = regexp.MustCompile(`^/(run|etc)/[A-Za-z0-9._/-]+$`)
+	// Yalnız token ucu, yolu da "/token" ile biter: başka adreslerin yolu sır taşıyabilir (ör. web kancası).
 	reAdresAdi = regexp.MustCompile(`(^|_)TOKEN_(URL|URI|ENDPOINT)$`)
-	reDuzAdres = regexp.MustCompile(`^https?://[^\s@?#]+$`)
+	reDuzAdres = regexp.MustCompile(`^https?://[^\s@?#]+/token$`)
 )
 
 // sirDegil, adı sır gibi görünen bir satırın bilinen bir ayar olup olmadığını söyler. İkisi birden aranır: adın eki ve
 // değerin o eke uyan biçimi. Yalnız ada ya da yalnız değere bakmak gerçek bir sırrı gözden kaçırabilirdi.
 func sirDegil(ad, deger string) bool {
 	return reKipAdi.MatchString(ad) && reKipDegeri.MatchString(deger) ||
-		reDosyaAdi.MatchString(ad) && strings.HasPrefix(deger, "/") && !strings.ContainsAny(deger, " \t") ||
+		reDosyaAdi.MatchString(ad) && reDosyaYolu.MatchString(deger) ||
 		reAdresAdi.MatchString(ad) && reDuzAdres.MatchString(deger)
 }
 

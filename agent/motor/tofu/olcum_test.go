@@ -67,13 +67,15 @@ func TestDuzSirSay(t *testing.T) {
 			"V1_TOKEN_AUDIENCE_MODE=log", "TOKEN_URL=https://kimlik.example.org/token", "CLIENT_SECRET_FILE=/run/secrets/x",
 			// Biri uymazsa bakılır.
 			"SMTP_PASSWORD=log", "SECRET_MODE=gizli-deger", "HOOK_SECRET_URL=https://x.example.org/gizli-deger", "KC_TOKEN_URL=https://x.example.org/?k=gizli-deger", "PASSWORD_FILE=gizli-deger",
-			"DATABASE_URL=postgres://u:gizli-deger@db/x",
+			"DATABASE_URL=postgres://u:gizli-deger@db/x", "CACHE_URL=redis://:gizli-deger@db", "QUEUE_URL=amqp://u:gizli/deger@db",
+			"WEBHOOK_SECRET_PATH=/hooks/gizli-deger", "SLACK_TOKEN_URL=https://x.example.org/services/T0/B0/gizli-deger",
+			"PRIVATE_KEY_FILE=/9j4AAQgizlideger",
 			// Çok satırlı bir değerin parçası ad olarak basılmaz.
 			"gizliTokenparcasi==",
 		}, "\n"),
 		"buildArgs": "NPM_TOKEN=x",
 	}, &r)
-	if r.DuzSir["uyg env"] != 9 || r.DuzSir["uyg buildArgs"] != 1 {
+	if r.DuzSir["uyg env"] != 14 || r.DuzSir["uyg buildArgs"] != 1 {
 		t.Fatalf("%v", r.DuzSir)
 	}
 	var adlar []string
@@ -82,7 +84,8 @@ func TestDuzSirSay(t *testing.T) {
 	}
 	want := []string{"env DB_PASSWORD bak", "env JWT_SECRET bak", "env V1_TOKEN_AUDIENCE_MODE ayar", "env TOKEN_URL ayar",
 		"env CLIENT_SECRET_FILE ayar", "env SMTP_PASSWORD bak", "env SECRET_MODE bak", "env HOOK_SECRET_URL bak", "env KC_TOKEN_URL bak", "env PASSWORD_FILE bak",
-		"env DATABASE_URL bak", "env (ad basılmadı) bak", "buildArgs NPM_TOKEN bak"}
+		"env DATABASE_URL bak", "env CACHE_URL bak", "env QUEUE_URL bak",
+		"env WEBHOOK_SECRET_PATH bak", "env SLACK_TOKEN_URL bak", "env PRIVATE_KEY_FILE bak", "env (ad basılmadı) bak", "buildArgs NPM_TOKEN bak"}
 	if !slices.Equal(adlar, want) {
 		t.Fatalf("adlar %v, beklenen %v", adlar, want)
 	}
