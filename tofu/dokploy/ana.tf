@@ -13,7 +13,7 @@ terraform {
   required_providers {
     dokploy = {
       source  = "skylab-kulubu/dokploy"
-      version = "= 0.8.1-skylab.1"
+      version = "= 0.8.1-skylab.2"
     }
   }
 

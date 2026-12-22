@@ -18,7 +18,7 @@ bir şey açmaz, CI reddeder.
 
 | Kök | Sağlayıcı | State |
 |---|---|---|
-| `tofu/dokploy` | `skylab-kulubu/dokploy` 0.8.1-skylab.1 (topluluk sağlayıcısının çatalı, [skylab dalı](https://github.com/skylab-kulubu/terraform-provider-dokploy/tree/skylab)) | sunucuda, şifreli |
+| `tofu/dokploy` | `skylab-kulubu/dokploy` 0.8.1-skylab.2 (topluluk sağlayıcısının çatalı, [skylab dalı](https://github.com/skylab-kulubu/terraform-provider-dokploy/tree/skylab)) | sunucuda, şifreli |
 
 Paylaşılan modüller yalnız `tofu/moduller/<ad>` altında olur ve yerel yoldan çağrılır.
 
