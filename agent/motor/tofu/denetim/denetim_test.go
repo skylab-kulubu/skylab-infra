@@ -324,6 +324,36 @@ func TestYasakYapilar(t *testing.T) {
 	}
 }
 
+func TestVeritabaniSilinmez(t *testing.T) {
+	turlereIzinVer(t, veriTasiyanTurler, []string{"dokploy_postgres"})
+	durumlar := []struct {
+		ad, icerik string
+		temiz      bool
+	}{
+		{"korunuyor", "lifecycle {\n prevent_destroy = true\n}", true},
+		{"lifecycle yok", "", false},
+		{"başka lifecycle", "lifecycle {\n ignore_changes = [name]\n}", false},
+		{"kapalı", "lifecycle {\n prevent_destroy = false\n}", false},
+		{"ifadeyle", "lifecycle {\n prevent_destroy = var.x\n}", false},
+		{"iki lifecycle", "lifecycle {\n prevent_destroy = true\n}\nlifecycle {\n prevent_destroy = false\n}", false},
+	}
+	for _, tur := range veriTasiyanTurler {
+		for _, d := range durumlar {
+			t.Run(tur+"/"+d.ad, func(t *testing.T) {
+				b := denetle(t, iyiDepo(map[string]string{
+					"tofu/dokploy/x.tf": "resource \"" + tur + "\" \"a\" {\n" + d.icerik + "\n}\n",
+				}))
+				if kuralVar(b, KuralVeri) == d.temiz {
+					t.Fatalf("temiz = %v bekleniyordu: %v", d.temiz, b)
+				}
+			})
+		}
+	}
+	if b := denetle(t, iyiDepo(map[string]string{"tofu/dokploy/x.tf": "data \"dokploy_postgres\" \"a\" {\n id = \"x\"\n}\n"})); len(b) != 0 {
+		t.Fatalf("veri kaynağı korunmak zorunda değil: %v", b)
+	}
+}
+
 func TestTerraformBlogu(t *testing.T) {
 	degistir := func(eski, yeni string) map[string]string {
 		return iyiDepo(map[string]string{"tofu/dokploy/ana.tf": strings.Replace(iyiKok, eski, yeni, 1)})
