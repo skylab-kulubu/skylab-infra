@@ -2,14 +2,14 @@
 # Manual edits may be lost in future updates.
 
 provider "registry.opentofu.org/skylab-kulubu/dokploy" {
-  version     = "0.8.1-skylab.1"
-  constraints = "0.8.1-skylab.1"
+  version     = "0.8.1-skylab.2"
+  constraints = "0.8.1-skylab.2"
   hashes = [
-    "h1:ANLly1Op2d3wFZOGJKa20ZqZ2XJGnIs/B68angD0+/w=",
-    "h1:gXkOWViqd8xttulJ1d4ZoX6/MvtnODjxmpbY+nD/aLg=",
-    "h1:wt+lQiU8HrO6WkNYeJ46WnMiHL+Y1iNyz090j5dKtJs=",
-    "zh:2aa7a0b9c6355194822cabb54bad18afca16738a2775afdc999e657185164352",
-    "zh:404b20ddaf4d7a854ad971df3c78f9f2663e8ece79ca098922b477e03155e8c1",
-    "zh:7e0fd747f5486cc86a08495ab636fa7374676c01f5aacee17820c7a61f61a688",
+    "h1:BUgWWWatIAYImwH0/88GMJ2CCBE4ajKQ89MOCDjPPWw=",
+    "h1:eHhNev6JIr3oGBtwW6Xsp2FzXnHzOnLAsB+w1NtNdis=",
+    "h1:r+I4PwDiGpqywNNSiHY5trs/N2Ad8CQ66RnHaAwM4kk=",
+    "zh:712fa59d650caba1a5e974c8e7677f6dc1ceb1f095f62e2713959ea5f19a1b2d",
+    "zh:7af974b2af1a31ccbe826ba98048ad53feeff42989d265a82ac1cb445a8ec5c5",
+    "zh:82af00b602864d0fdb941a40fdf8c35201994752c7ed88d95edd1fc20a230357",
   ]
 }
