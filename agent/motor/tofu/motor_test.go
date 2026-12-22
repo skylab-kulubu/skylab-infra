@@ -300,7 +300,7 @@ func TestVeriSilenPlanReddedilir(t *testing.T) {
   {"address": "` + tur + `.a[\"GIZLI\"]", "mode": "managed", "type": "` + tur + `", "name": "a", "index": "GIZLI"` + ek + `,
    "change": {"actions": ` + eylemler + `, "before": {"database_password": "GIZLI"}, "after": null}}]}`
 	}
-	if len(sabitler.VeriTasiyanTurler) < 6 {
+	if len(sabitler.VeriTasiyanTurler) < 7 {
 		t.Fatalf("veri taşıyan türler eksik: %v", sabitler.VeriTasiyanTurler)
 	}
 	for _, tur := range sabitler.VeriTasiyanTurler {

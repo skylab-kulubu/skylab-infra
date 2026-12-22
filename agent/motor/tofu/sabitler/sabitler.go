@@ -182,12 +182,12 @@ type Kok struct {
 	PRPlani bool
 }
 
-// VeriTasiyanTurler silinince verisi de giden kaynak türleridir. Proje silinince Dokploy içindeki veritabanlarını da
-// siler (ortamı ise içinde servis varken silmez). Yapılandırma denetimi bunlarda prevent_destroy ister, ajan da bunları
+// VeriTasiyanTurler silinince verisi de giden kaynak türleridir. Proje ya da kuruluş silinince Dokploy içindeki
+// veritabanlarını da siler (ortamı ise içinde servis varken silmez). Yapılandırma denetimi bunlarda prevent_destroy ister, ajan da bunları
 // silen planı reddeder. Listede olmayan iki tür de veri taşıyabilir ama değişmeleri olağan olduğu için burada yoktur:
 // dokploy_compose (kendi birimleri) ve dokploy_mount (dosya içeriği); silinmeleri plan onayında ayrıca okunur.
 var VeriTasiyanTurler = []string{"dokploy_postgres", "dokploy_redis", "dokploy_mysql", "dokploy_mariadb", "dokploy_mongo",
-	"dokploy_project"}
+	"dokploy_project", "dokploy_organization"}
 
 // Motor kökün motor adıdır.
 func (k Kok) Motor() string { return "tofu-" + k.Ad }
