@@ -46,9 +46,13 @@ Paylaşılan modüller yalnız `tofu/moduller/<ad>` altında olur ve yerel yolda
   (`host = var.dokploy_adresi`; ifade, işlev ya da sabit değer yok). Bu değişkenler `sensitive = true` ve
   `ephemeral = true`: plan ve state dosyasına girmez.
 - Kaynak ve veri kaynağı türleri kök başına ajanın listesinden; Dokploy kökünde bugün hiçbir tür izinli değil.
-- Veritabanı kaynakları (Postgres, Redis, MySQL, MariaDB, Mongo) `lifecycle { prevent_destroy = true }` taşır: silip
-  yeniden kurmayı içeren bir plan verisiyle birlikte veritabanını götürürdü. Kaynağın bloğu bütünüyle silinirse bu
-  koruma da gider; planda bir veritabanının silinmesi görünüyorsa onaylanmaz.
+- Veritabanı kaynakları (Postgres, Redis, MySQL, MariaDB, Mongo) ve proje (`dokploy_project`; silinince içindeki
+  veritabanları da gider) `lifecycle { prevent_destroy = true }` taşır: silip yeniden kurmayı içeren bir plan verisini
+  de götürürdü. Kaynağın bloğu bütünüyle silinirse bu koruma da gider; bu yüzden ajan, bu türlerden birini silen (ya
+  da silip yeniden kuran) her planı ayrıca reddeder; hangi kaynak olduğu sunucu günlüğündedir. Böyle bir silme ajanla
+  yapılmaz; kaynak yalnız yönetimden çıkarılacaksa `removed` bloğu `lifecycle { destroy = false }` ile yazılır.
+- `dokploy_compose` ve `dokploy_mount` bu korumanın dışındadır: compose'un kendi birimleri ve bağlanan dosyanın içeriği
+  silinmeyle gidebilir. Planda bunlardan birinin silinmesi görünüyorsa önce veri taşıyıp taşımadığına bakılır.
 - Yasak: provisioner ve connection, `external`, `http`, `local`, `null` gibi sağlayıcılar, `terraform_remote_state`,
   `templatefile`, `templatestring`, `fileset` ve `pathexpand`, sağlayıcı tanımlı işlevler; dosya okuyan işlevlerde mutlak
   yol, `..` ve değişkenli yol;
