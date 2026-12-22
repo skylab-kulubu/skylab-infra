@@ -58,6 +58,7 @@ const (
 	KuralKok         = "kok"         // bilinmeyen kök ya da eksik kök
 	KuralTekrar      = "tekrar"      // aynı blok birden çok kez
 	KuralVeri        = "veri"        // veri taşıyan kaynak silinmeye karşı korunmuyor
+	KuralImaj        = "imaj"        // Docker uygulamasının imajı yazılmamış ya da OpenTofu yönetiminde
 )
 
 // izinliUstBloklar bir .tf dosyasının üst düzeyinde olabilecek bloklardır.
@@ -521,6 +522,9 @@ func (d *denetci) kaynakBlogu(dosya string, b *hclsyntax.Block, k *kokDurumu) {
 	if !veri && slices.Contains(sabitler.VeriTasiyanTurler, tur) && !silinmez(b.Body) {
 		d.ekle(dosya, satirOf(b.TypeRange), KuralVeri, tur+": lifecycle { prevent_destroy = true } zorunlu (silinirse verisi de gider)")
 	}
+	if !veri && tur == "dokploy_application" && !imajYayinin(b.Body) {
+		d.ekle(dosya, satirOf(b.TypeRange), KuralImaj, tur+": docker_image ve lifecycle { ignore_changes = [docker_image] } zorunlu (imajı yayın değiştirir); Docker uygulaması değilse source_type sabit yazılır")
+	}
 	if a, ok := b.Body.Attributes["provider"]; ok {
 		if t, diags := hcl.AbsTraversalForExpr(a.Expr); diags.HasErrors() || !izinliTur(t.RootName()) {
 			d.ekle(dosya, satirOf(a.SrcRange), KuralSaglayici, "provider meta değişkeni izinli bir sağlayıcıyı göstermeli")
@@ -528,20 +532,73 @@ func (d *denetci) kaynakBlogu(dosya string, b *hclsyntax.Block, k *kokDurumu) {
 	}
 }
 
-// silinmez kaynağın tek lifecycle bloğunda sabit prevent_destroy = true olup olmadığını söyler.
-func silinmez(g *hclsyntax.Body) bool {
-	sayi, korunuyor := 0, false
+// yasamDongusu kaynağın tek lifecycle bloğundaki özniteliktir; blok yoksa ya da birden çoksa nil döner.
+func yasamDongusu(g *hclsyntax.Body, ad string) *hclsyntax.Attribute {
+	var l []*hclsyntax.Block
 	for _, b := range g.Blocks {
-		if b.Type != "lifecycle" {
-			continue
-		}
-		sayi++
-		if a, ok := b.Body.Attributes["prevent_destroy"]; ok {
-			v, diags := a.Expr.Value(nil)
-			korunuyor = !diags.HasErrors() && v.Type() == cty.Bool && v.IsKnown() && !v.IsNull() && v.True()
+		if b.Type == "lifecycle" {
+			l = append(l, b)
 		}
 	}
-	return sayi == 1 && korunuyor
+	if len(l) != 1 {
+		return nil
+	}
+	return l[0].Body.Attributes[ad]
+}
+
+// silinmez kaynağın tek lifecycle bloğunda sabit prevent_destroy = true olup olmadığını söyler.
+func silinmez(g *hclsyntax.Body) bool {
+	a := yasamDongusu(g, "prevent_destroy")
+	if a == nil {
+		return false
+	}
+	v, diags := a.Expr.Value(nil)
+	return !diags.HasErrors() && v.Type() == cty.Bool && v.IsKnown() && !v.IsNull() && v.True()
+}
+
+// imajYayinin uygulamanın imajının yayına bırakıldığını söyler: docker_image yazılı ve ignore_changes'te. Yazılmazsa
+// plan imajı boşaltır, ignore_changes'te değilse yayının koyduğu imajı geri alır. source_type sabit olarak başka bir
+// kaynaksa (ör. "github") kural uygulanmaz; yazılmamışsa ya da ifadeyse Docker sayılır.
+func imajYayinin(g *hclsyntax.Body) bool {
+	if a, ok := g.Attributes["source_type"]; ok {
+		if s, sabit := sabitMetin(a.Expr); sabit && s != "" && s != "docker" {
+			return true
+		}
+	}
+	imaj, ok := g.Attributes["docker_image"]
+	if !ok {
+		return false
+	}
+	if s, sabit := sabitMetin(imaj.Expr); sabit && s == "" {
+		return false
+	}
+	a := yasamDongusu(g, "ignore_changes")
+	if a == nil {
+		return false
+	}
+	l, diags := hcl.ExprList(a.Expr)
+	if diags.HasErrors() {
+		return false
+	}
+	return slices.ContainsFunc(l, func(e hcl.Expression) bool {
+		t, diags := hcl.AbsTraversalForExpr(e)
+		return !diags.HasErrors() && len(t) == 1 && t.RootName() == "docker_image"
+	})
+}
+
+// sabitMetin değişken ve işlev içermeyen bir ifadenin metnidir; null boş metin sayılır.
+func sabitMetin(e hclsyntax.Expression) (string, bool) {
+	v, diags := e.Value(nil)
+	if diags.HasErrors() || !v.IsKnown() {
+		return "", false
+	}
+	if v.IsNull() {
+		return "", true
+	}
+	if v.Type() != cty.String {
+		return "", false
+	}
+	return v.AsString(), true
 }
 
 // importTuru bir import hedefinin kaynak türüdür (module.<ad>.<tür>.<ad> biçiminde modül önekleri atlanır).

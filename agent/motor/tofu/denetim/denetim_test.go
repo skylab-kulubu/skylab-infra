@@ -354,6 +354,40 @@ func TestVeriTasiyanKaynakSilinmez(t *testing.T) {
 	}
 }
 
+func TestDockerImajiYayinin(t *testing.T) {
+	turlereIzinVer(t, []string{"dokploy_application"}, []string{"dokploy_application"})
+	const imaj, yoksay = "docker_image = \"ghcr.io/ornek/web:1\"\n", "lifecycle {\n ignore_changes = [docker_image]\n}\n"
+	durumlar := []struct {
+		ad, icerik string
+		temiz      bool
+	}{
+		{"tam", "source_type = \"docker\"\n" + imaj + yoksay, true},
+		{"başka alanla birlikte", "source_type = \"docker\"\n" + imaj + "lifecycle {\n ignore_changes = [env, docker_image]\n}\n", true},
+		{"imaj değişkenden", "source_type = \"docker\"\ndocker_image = var.imaj\n" + yoksay, true},
+		{"github", "source_type = \"github\"\n", true},
+		{"imaj yok", "source_type = \"docker\"\n" + yoksay, false},
+		{"imaj boş", "source_type = \"docker\"\ndocker_image = \"\"\n" + yoksay, false},
+		{"imaj null", "source_type = \"docker\"\ndocker_image = null\n" + yoksay, false},
+		{"lifecycle yok", "source_type = \"docker\"\n" + imaj, false},
+		{"başka alan yok sayılıyor", "source_type = \"docker\"\n" + imaj + "lifecycle {\n ignore_changes = [env]\n}\n", false},
+		{"iki lifecycle", "source_type = \"docker\"\n" + imaj + yoksay + yoksay, false},
+		{"kaynak türü yazılmamış", "name = \"web\"\n", false},
+		{"kaynak türü yazılmamış, imaj tam", imaj + yoksay, true},
+		{"kaynak türü ifade", "source_type = var.tur\n", false},
+	}
+	for _, d := range durumlar {
+		t.Run(d.ad, func(t *testing.T) {
+			b := denetle(t, iyiDepo(map[string]string{"tofu/dokploy/x.tf": "resource \"dokploy_application\" \"a\" {\n" + d.icerik + "}\n"}))
+			if kuralVar(b, KuralImaj) == d.temiz {
+				t.Fatalf("temiz = %v bekleniyordu: %v", d.temiz, b)
+			}
+		})
+	}
+	if b := denetle(t, iyiDepo(map[string]string{"tofu/dokploy/x.tf": "data \"dokploy_application\" \"a\" {\n application_id = \"x\"\n}\n"})); len(b) != 0 {
+		t.Fatalf("veri kaynağına uygulandı: %v", b)
+	}
+}
+
 func TestTerraformBlogu(t *testing.T) {
 	degistir := func(eski, yeni string) map[string]string {
 		return iyiDepo(map[string]string{"tofu/dokploy/ana.tf": strings.Replace(iyiKok, eski, yeni, 1)})
