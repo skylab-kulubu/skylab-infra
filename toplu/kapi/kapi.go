@@ -40,12 +40,15 @@ func (k Kapi) Hata(neden error) error {
 	return &hata{k, neden}
 }
 
-// Adi hatanın bağlandığı kapının adını verir. Kapısı olmayan ya da listede
-// bulunmayan hatada boş döner.
-func Adi(err error) string {
+// Bul hatanın bağlandığı kapıyı verir. Kapı yoksa sıfır döner.
+func Bul(err error) Kapi {
 	var h *hata
 	if !errors.As(err, &h) {
-		return ""
+		return 0
 	}
-	return adlar[h.kapi]
+	return h.kapi
 }
+
+// Adi aynı kapının adını verir. Kapısı olmayan ya da listede bulunmayan
+// hatada boş döner.
+func Adi(err error) string { return adlar[Bul(err)] }

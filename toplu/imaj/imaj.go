@@ -123,7 +123,11 @@ func Denetle(ctx context.Context, o Okuyucu, kaynakSHA string) (Sonuc, error) {
 	}
 	kosular, err := o.Kosular(ctx, kaynakSHA)
 	if err != nil {
-		return Sonuc{}, kapi.Test.Hata(errors.New("main koşuları okunamadı"))
+		k := kapi.Bul(err)
+		if k == 0 {
+			k = kapi.Test
+		}
+		return Sonuc{}, k.Hata(errors.New("main koşuları okunamadı"))
 	}
 	checks, err := sonKosu(kosular, kaynakSHA, "main", "Checks", checksYolu)
 	if err != nil {

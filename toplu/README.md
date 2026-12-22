@@ -25,9 +25,12 @@ kişi GitHub arayüzünden verir.
 | `yasak_goc` | Boş bırakılır. Göçsüz üründe bir göç ya da dolu bir yasak listesi denemeyi durdurur. |
 | `geri_al` | Varsayılan kapalıdır. Açıkken daha eski bir kaynak için tam SHA zorunludur. Yalnız geri alma planı doğrulanır. |
 
-Main ile production aynı ağacı taşıyorsa `plan` işi "Ana dal ile canlı aynı,
-yayınlanacak değişiklik yok." yazıp başarıyla biter. Plan yüklenmez ve onay
-istenmez. Geri alma isteği ise bu durumda hatayla durur.
+Main ile production dallarının uçları aynı ağacı taşıyorsa ve seçilen kaynak
+da bu ağaçtaysa `plan` işi "Ana dal ile canlı aynı, yayınlanacak değişiklik
+yok." yazıp başarıyla biter. Plan yüklenmez ve onay istenmez. Burada iki dalın
+Git ağaçları karşılaştırılır, sunucuda çalışan imaja bakılmaz.
+Geri almada ağacı farklı, daha eski bir kaynak için plan yine hazırlanır.
+Seçilen kaynak production ile aynı ağacı taşıyorsa geri alma hatayla durur.
 
 İlk yayın ve production ile aynı ağacı hedefleyen plan desteklenmez. Kaynak
 commit'i ile production ağacı, main dalının son 600 ilk ebeveyn kaydında

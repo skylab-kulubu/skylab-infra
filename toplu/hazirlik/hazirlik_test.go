@@ -125,6 +125,14 @@ func TestIleriGeri(t *testing.T) {
 	}
 }
 
+func TestMainAyniykenEskiKaynagaGeriAlma(t *testing.T) {
+	g := ornek()
+	g.KaynakSHA, g.IstenenSHA, g.ProductionAgac, g.GeriAl = sha(3), sha(3), sha(104), true
+	if bas, son, err := Aralik(g); err != nil || bas != 1 || son != 2 {
+		t.Fatalf("geri alma: %d %d %v", bas, son, err)
+	}
+}
+
 func TestDegisiklikYok(t *testing.T) {
 	for ad, v := range map[string]struct {
 		degistir func(*Girdi)

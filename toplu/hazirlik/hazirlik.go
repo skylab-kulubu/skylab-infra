@@ -59,8 +59,9 @@ type Goc struct {
 	Lint        bool
 }
 
-// ErrDegisiklikYok main ucu production ile aynı ağacı taşıdığında döner.
-// Yalnız ileri yönlü yayın içindir. Geri alma isteği bu durumda da hatadır.
+// ErrDegisiklikYok ileri yönlü yayında hem main ucu hem seçilen kaynak
+// production ile aynı ağacı taşıdığında döner. Geri almada kullanılmaz. Orada
+// yalnız seçilen kaynağın ağacı production ile aynıysa başka bir hata döner.
 var ErrDegisiklikYok = errors.New("Ana dal ile canlı aynı, yayınlanacak değişiklik yok.")
 
 var (
@@ -183,6 +184,9 @@ func Denetle(g Girdi) (Sonuc, error) {
 		if c.No <= 0 || onceki[c.No] || p.No != c.No || p.Depo != g.Depo ||
 			c.BirlesmeSHA != c.SHA || !gecerliSHA(c.Bilgi.BasSHA) {
 			return Sonuc{}, kapi.Kapsam.Hata(fmt.Errorf("%.12s için tek ve eşleşen bir PR doğrulanamadı", c.SHA))
+		}
+		if !p.Birlesti || p.Taban != etiket.AnaDal {
+			return Sonuc{}, kapi.Kapsam.Hata(fmt.Errorf("#%d main dalına birleşmemiş", c.No))
 		}
 		if p.Goc {
 			return Sonuc{}, kapi.Goc.Hata(fmt.Errorf("#%d göç yolu değiştiriyor, pilotta göç motoru yok", c.No))

@@ -12,6 +12,7 @@ import (
 	"github.com/skylab-kulubu/skylab-infra/agent/github"
 	"github.com/skylab-kulubu/skylab-infra/agent/politika"
 	"github.com/skylab-kulubu/skylab-infra/toplu/imaj"
+	"github.com/skylab-kulubu/skylab-infra/toplu/kapi"
 )
 
 type kosu struct {
@@ -51,6 +52,9 @@ func (o *okuma) Kosular(ctx context.Context, sha string) ([]imaj.Kosu, error) {
 		if k.Sonuc == "success" && len(k.GerekliIsler()) > 0 {
 			k.Isler, err = o.isler(ctx, k.Kosu)
 			if err != nil {
+				if k.Ad == "GHCR" {
+					err = kapi.Imaj.Hata(err)
+				}
 				return nil, err
 			}
 		}
