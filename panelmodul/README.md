@@ -39,9 +39,7 @@ Kurallar servislerin etiketlerindedir. Servis kalkınca kural da kalkar; Traefik
 
 Terfinin etkili olması için o modülün core kataloğunda da (`config/shell-apps.json`) `module` satırı olmalı ve o core yayında olmalı. Yoksa core kaydı günlüğe bir uyarı yazarak atar, panelde hiçbir şey değişmez. Günlük denetim core'un `main`'indeki kataloğa bakar ve bu durumda kırmızı olur; `main`'deki core'un sandbox'a dağıtılmış olduğuna ayrıca bakılır.
 
-Panel bugün sandbox'ta içerik güvenliği politikasını (CSP) yalnız raporluyor, uygulamıyor. Modülün sandbox'ta çalışması, politikanın uygulandığı bir panelde de çalışacağını göstermez.
-
-`surumler.json`'daki her imajın kaynak kanıtını ve satırının imajla aynı olduğunu PR denetler; elle yazılmış bir özet geçmez.
+`surumler.json`'daki her imajın kaynak kanıtını ve satırının imajla aynı olduğunu PR'daki `kanit` işi denetler. Uymayan satırda iş kırmızı olur; birleştirmeden önce bakılır.
 
 ## Kayıt sunucuda
 
