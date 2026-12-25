@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Panel modül kaydı",
+  "description": "Panelin çalışma anında hangi modülün hangi sürümünü yükleyeceği. core bu dosyayı MODULES_FILE yolundan okur ve tanımadığı alanı kabul etmez. Aynı modül iki kez yazılamaz.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["modules"],
+  "properties": {
+    "modules": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/satir" }
+    }
+  },
+  "$defs": {
+    "satir": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "version", "entry", "integrity"],
+      "properties": {
+        "id": {
+          "description": "Modülün adı",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,31}$"
+        },
+        "version": {
+          "description": "Modülü derleyen commit; imajın etiketi ve dosya yolu da budur",
+          "type": "string",
+          "pattern": "^sha-[0-9a-f]{7}$"
+        },
+        "entry": {
+          "description": "Giriş dosyası; tam olarak /_mf/<id>/<version>/remoteEntry.js",
+          "type": "string",
+          "pattern": "^/_mf/[a-z][a-z0-9-]{0,31}/sha-[0-9a-f]{7}/remoteEntry\\.js$"
+        },
+        "integrity": {
+          "description": "Giriş dosyasının SHA-384 özeti; yalnız yayımlanmış imajdan alınır",
+          "type": "string",
+          "pattern": "^sha384-[A-Za-z0-9+/]{64}$"
+        }
+      }
+    }
+  }
+}

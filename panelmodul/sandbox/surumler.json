@@ -1,0 +1,16 @@
+[
+  {
+    "id": "notify",
+    "version": "sha-bbce115",
+    "entry": "/_mf/notify/sha-bbce115/remoteEntry.js",
+    "integrity": "sha384-8b5uQ6a9oyzH8Q18Nt00DKmxAeFYm2oaRo3m+R2ic95ubUPu1bvRLcULSuTrtLYb",
+    "digest": "sha256:7dd1a0c51211a163c8f91538f07a06b9a4a5e6a0cb13f76eeaa7f645ecf1c02a"
+  },
+  {
+    "id": "notify",
+    "version": "sha-428c916",
+    "entry": "/_mf/notify/sha-428c916/remoteEntry.js",
+    "integrity": "sha384-WciujFyUp3Kg9KMPoY2BN+B7+ti27GK5lctt3Go6ggcAbzbtaLQFAO6FMkIM+9JN",
+    "digest": "sha256:76bcf80532161c30c31a5266b6ff835f32ea7817c8f2cbd9a2f720c960ff116d"
+  }
+]

@@ -1,0 +1,99 @@
+{{- $o := .Ortam -}}
+# ÜRETİLİR (go run ./panelmodul/cmd/panel-modul uret); elle düzenlenmez. Anlatım: panelmodul/README.md
+#
+# {{$o.Alan}}/_mf/ altındaki panel modülleri ve panelin modül kaydı. Kenar kuralları servis etiketlerindedir:
+# servis yoksa kural da yoktur, Traefik'in dosya ayarına dokunulmaz.
+services:
+{{- range .Surumler}}
+  # {{.ID}} {{.Version}}. İmaj yalnız kendi sürümünün dosyalarını taşır.
+  panel-modul-{{$o.Ad}}-{{.ID}}-{{.Version}}:
+    image: {{.Imaj}}
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 64m
+    pids_limit: 64
+    networks: [dokploy-network]
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: dokploy-network
+      traefik.http.routers.panel-modul-{{$o.Ad}}-{{.ID}}-{{.Version}}.rule: Host(`{{$o.Alan}}`) && PathPrefix(`/_mf/{{.ID}}/{{.Version}}/`)
+      traefik.http.routers.panel-modul-{{$o.Ad}}-{{.ID}}-{{.Version}}.priority: "1100"
+      traefik.http.routers.panel-modul-{{$o.Ad}}-{{.ID}}-{{.Version}}.entrypoints: websecure
+      traefik.http.routers.panel-modul-{{$o.Ad}}-{{.ID}}-{{.Version}}.tls.certresolver: letsencrypt
+      traefik.http.routers.panel-modul-{{$o.Ad}}-{{.ID}}-{{.Version}}.service: panel-modul-{{$o.Ad}}-{{.ID}}-{{.Version}}
+      traefik.http.routers.panel-modul-{{$o.Ad}}-{{.ID}}-{{.Version}}.middlewares: panel-modul-{{$o.Ad}}-{{.ID}}-{{.Version}}-yok
+      traefik.http.services.panel-modul-{{$o.Ad}}-{{.ID}}-{{.Version}}.loadbalancer.server.port: "8080"
+      # İmaj, sürüm klasöründe olmayan dosyanın 404'ünü de bir yıllık önbellekle yollar. O yanıtın yerine imajın sürüm
+      # klasörü dışındaki 404'ü (no-cache) geçer.
+      traefik.http.middlewares.panel-modul-{{$o.Ad}}-{{.ID}}-{{.Version}}-yok.errors.status: "404"
+      traefik.http.middlewares.panel-modul-{{$o.Ad}}-{{.ID}}-{{.Version}}-yok.errors.service: panel-modul-{{$o.Ad}}-{{.ID}}-{{.Version}}
+      traefik.http.middlewares.panel-modul-{{$o.Ad}}-{{.ID}}-{{.Version}}-yok.errors.query: /yok
+{{- end}}
+
+  # Kaydı core'a bağlanan dizine yazar ve çıkar. Modüller ayağa kalktıktan sonra koşar; dosya yanına yazılıp adı
+  # değiştirilir, core yarım dosya okumaz. Her dağıtım kaydı yeniden yazar.
+  panel-modul-{{$o.Ad}}-kayit-yaz:
+    image: busybox:1.37.0-musl@sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d
+    restart: "no"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    network_mode: none
+{{- if .Surumler}}
+    depends_on:
+{{- range .Surumler}}
+      - panel-modul-{{$o.Ad}}-{{.ID}}-{{.Version}}
+{{- end}}
+{{- end}}
+    environment:
+      KAYIT: '{{.KayitJSON}}'
+    command:
+      - sh
+      - -ec
+      - chmod 0755 /kayit; printf '%s\n' "$$KAYIT" >/kayit/.modules.yeni; chmod 0644 /kayit/.modules.yeni; mv /kayit/.modules.yeni /kayit/modules.json
+    volumes:
+      - type: bind
+        source: /etc/skylab/modules/{{$o.Ad}}
+        target: /kayit
+        bind:
+          create_host_path: true
+
+  # /_mf/ altında kalan her yol: barındırılmayan sürüm panele düşmez, önbelleğe girmeyen 404 alır. Sunucudaki kaydı da
+  # /_mf/modules.json olarak gösterir; günlük denetim onu depodakiyle karşılaştırır.
+  panel-modul-{{$o.Ad}}-kayit:
+    image: busybox:1.37.0-musl@sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d
+    restart: unless-stopped
+    user: "65534:65534"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 32m
+    pids_limit: 64
+    init: true
+    networks: [dokploy-network]
+    depends_on:
+      panel-modul-{{$o.Ad}}-kayit-yaz:
+        condition: service_completed_successfully
+    command: [httpd, -f, -p, "8080", -h, /www]
+    volumes:
+      - type: bind
+        source: /etc/skylab/modules/{{$o.Ad}}
+        target: /www/_mf
+        read_only: true
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: dokploy-network
+      traefik.http.routers.panel-modul-{{$o.Ad}}-kayit.rule: Host(`{{$o.Alan}}`) && PathPrefix(`/_mf/`)
+      traefik.http.routers.panel-modul-{{$o.Ad}}-kayit.priority: "1000"
+      traefik.http.routers.panel-modul-{{$o.Ad}}-kayit.entrypoints: websecure
+      traefik.http.routers.panel-modul-{{$o.Ad}}-kayit.tls.certresolver: letsencrypt
+      traefik.http.routers.panel-modul-{{$o.Ad}}-kayit.service: panel-modul-{{$o.Ad}}-kayit
+      traefik.http.routers.panel-modul-{{$o.Ad}}-kayit.middlewares: panel-modul-{{$o.Ad}}-kayit-saklanmaz
+      traefik.http.services.panel-modul-{{$o.Ad}}-kayit.loadbalancer.server.port: "8080"
+      traefik.http.middlewares.panel-modul-{{$o.Ad}}-kayit-saklanmaz.headers.customresponseheaders.Cache-Control: no-store
+
+networks:
+  dokploy-network:
+    external: true

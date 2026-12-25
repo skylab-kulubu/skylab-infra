@@ -1,0 +1,81 @@
+name: Panel modül kaydı
+
+# Kayıt değişikliğini hazırlar ve bir dala iter; PR'ı bir kişi iş özetindeki bağlantıdan açar (böylece PR denetimleri
+# koşar). Sunucuya dokunmaz.
+#   terfi  SkyNotify'ın Release'indeki modül: sürüm ve özet, kaynak kanıtı doğrulanan imajdan alınır.
+#   geri   kaydı barındırılan önceki sürüme çevirir.
+#   kapat  modülü kayıttan çıkarır.
+on:
+  workflow_dispatch:
+    inputs:
+      islem:
+        description: Ne yapılacak
+        type: choice
+        options: [terfi, geri, kapat]
+        default: terfi
+      kaynak:
+        description: "Terfi için Release etiketi (vX.Y.Z); Release'ten önce denemek için main'deki commit'in tam SHA'sı"
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: panel-modul-kayit
+  cancel-in-progress: false
+
+jobs:
+  hazirla:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Dosyaları değiştir
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISLEM: ${{ inputs.islem }}
+          KAYNAK: ${{ inputs.kaynak }}
+        run: |
+          set -euo pipefail
+          case $ISLEM in
+            terfi) ci/panel-modul-terfi.sh "$KAYNAK" ;;
+            geri|kapat) go run ./panelmodul/cmd/panel-modul "$ISLEM" -modul notify ;;
+          esac
+          go run ./panelmodul/cmd/panel-modul denetle
+
+      - name: Dalı it, PR bağlantısını yaz
+        env:
+          GH_TOKEN: ${{ github.token }}
+          R: ${{ github.repository }}
+          ISLEM: ${{ inputs.islem }}
+        run: |
+          set -euo pipefail
+          surum=$(jq -r '[.modules[] | select(.id == "notify") | .version] | first // "yok"' panelmodul/sandbox/modules.sandbox.json)
+          case $ISLEM in
+            terfi) baslik="feat(panel): sandbox notify modülü $surum" ;;
+            geri) baslik="revert(panel): sandbox notify modülü $surum sürümüne döner" ;;
+            kapat) baslik="revert(panel): sandbox notify modülü kapanır" ;;
+          esac
+          dal="panel-modul/$ISLEM-$surum-$GITHUB_RUN_ID"
+          git switch -c "$dal"
+          git add panelmodul/sandbox
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "$baslik"
+          git -c credential.helper= -c credential.helper='!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f' \
+            push "https://github.com/$R.git" "HEAD:refs/heads/$dal"
+          {
+            echo "### $baslik"
+            echo
+            echo "[PR'ı aç](https://github.com/$R/compare/main...$dal?expand=1&title=$(jq -rn --arg b "$baslik" '$b | @uri'))"
+            echo
+            echo 'PR birleşince sandbox Dokploy'"'"'da "panel-modul" Compose'"'"'u dağıtılır; kayıt o dağıtımla sunucuya yazılır.'
+          } >>"$GITHUB_STEP_SUMMARY"

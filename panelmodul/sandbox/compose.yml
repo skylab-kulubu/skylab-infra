@@ -1,0 +1,118 @@
+# ÜRETİLİR (go run ./panelmodul/cmd/panel-modul uret); elle düzenlenmez. Anlatım: panelmodul/README.md
+#
+# sandbox-admin.yildizskylab.com/_mf/ altındaki panel modülleri ve panelin modül kaydı. Kenar kuralları servis etiketlerindedir:
+# servis yoksa kural da yoktur, Traefik'in dosya ayarına dokunulmaz.
+services:
+  # notify sha-bbce115. İmaj yalnız kendi sürümünün dosyalarını taşır.
+  panel-modul-sandbox-notify-sha-bbce115:
+    image: ghcr.io/skylab-kulubu/skynotify-panel-modul@sha256:7dd1a0c51211a163c8f91538f07a06b9a4a5e6a0cb13f76eeaa7f645ecf1c02a
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 64m
+    pids_limit: 64
+    networks: [dokploy-network]
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: dokploy-network
+      traefik.http.routers.panel-modul-sandbox-notify-sha-bbce115.rule: Host(`sandbox-admin.yildizskylab.com`) && PathPrefix(`/_mf/notify/sha-bbce115/`)
+      traefik.http.routers.panel-modul-sandbox-notify-sha-bbce115.priority: "1100"
+      traefik.http.routers.panel-modul-sandbox-notify-sha-bbce115.entrypoints: websecure
+      traefik.http.routers.panel-modul-sandbox-notify-sha-bbce115.tls.certresolver: letsencrypt
+      traefik.http.routers.panel-modul-sandbox-notify-sha-bbce115.service: panel-modul-sandbox-notify-sha-bbce115
+      traefik.http.routers.panel-modul-sandbox-notify-sha-bbce115.middlewares: panel-modul-sandbox-notify-sha-bbce115-yok
+      traefik.http.services.panel-modul-sandbox-notify-sha-bbce115.loadbalancer.server.port: "8080"
+      # İmaj, sürüm klasöründe olmayan dosyanın 404'ünü de bir yıllık önbellekle yollar. O yanıtın yerine imajın sürüm
+      # klasörü dışındaki 404'ü (no-cache) geçer.
+      traefik.http.middlewares.panel-modul-sandbox-notify-sha-bbce115-yok.errors.status: "404"
+      traefik.http.middlewares.panel-modul-sandbox-notify-sha-bbce115-yok.errors.service: panel-modul-sandbox-notify-sha-bbce115
+      traefik.http.middlewares.panel-modul-sandbox-notify-sha-bbce115-yok.errors.query: /yok
+  # notify sha-428c916. İmaj yalnız kendi sürümünün dosyalarını taşır.
+  panel-modul-sandbox-notify-sha-428c916:
+    image: ghcr.io/skylab-kulubu/skynotify-panel-modul@sha256:76bcf80532161c30c31a5266b6ff835f32ea7817c8f2cbd9a2f720c960ff116d
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 64m
+    pids_limit: 64
+    networks: [dokploy-network]
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: dokploy-network
+      traefik.http.routers.panel-modul-sandbox-notify-sha-428c916.rule: Host(`sandbox-admin.yildizskylab.com`) && PathPrefix(`/_mf/notify/sha-428c916/`)
+      traefik.http.routers.panel-modul-sandbox-notify-sha-428c916.priority: "1100"
+      traefik.http.routers.panel-modul-sandbox-notify-sha-428c916.entrypoints: websecure
+      traefik.http.routers.panel-modul-sandbox-notify-sha-428c916.tls.certresolver: letsencrypt
+      traefik.http.routers.panel-modul-sandbox-notify-sha-428c916.service: panel-modul-sandbox-notify-sha-428c916
+      traefik.http.routers.panel-modul-sandbox-notify-sha-428c916.middlewares: panel-modul-sandbox-notify-sha-428c916-yok
+      traefik.http.services.panel-modul-sandbox-notify-sha-428c916.loadbalancer.server.port: "8080"
+      # İmaj, sürüm klasöründe olmayan dosyanın 404'ünü de bir yıllık önbellekle yollar. O yanıtın yerine imajın sürüm
+      # klasörü dışındaki 404'ü (no-cache) geçer.
+      traefik.http.middlewares.panel-modul-sandbox-notify-sha-428c916-yok.errors.status: "404"
+      traefik.http.middlewares.panel-modul-sandbox-notify-sha-428c916-yok.errors.service: panel-modul-sandbox-notify-sha-428c916
+      traefik.http.middlewares.panel-modul-sandbox-notify-sha-428c916-yok.errors.query: /yok
+
+  # Kaydı core'a bağlanan dizine yazar ve çıkar. Modüller ayağa kalktıktan sonra koşar; dosya yanına yazılıp adı
+  # değiştirilir, core yarım dosya okumaz. Her dağıtım kaydı yeniden yazar.
+  panel-modul-sandbox-kayit-yaz:
+    image: busybox:1.37.0-musl@sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d
+    restart: "no"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    network_mode: none
+    depends_on:
+      - panel-modul-sandbox-notify-sha-bbce115
+      - panel-modul-sandbox-notify-sha-428c916
+    environment:
+      KAYIT: '{"modules":[]}'
+    command:
+      - sh
+      - -ec
+      - chmod 0755 /kayit; printf '%s\n' "$$KAYIT" >/kayit/.modules.yeni; chmod 0644 /kayit/.modules.yeni; mv /kayit/.modules.yeni /kayit/modules.json
+    volumes:
+      - type: bind
+        source: /etc/skylab/modules/sandbox
+        target: /kayit
+        bind:
+          create_host_path: true
+
+  # /_mf/ altında kalan her yol: barındırılmayan sürüm panele düşmez, önbelleğe girmeyen 404 alır. Sunucudaki kaydı da
+  # /_mf/modules.json olarak gösterir; günlük denetim onu depodakiyle karşılaştırır.
+  panel-modul-sandbox-kayit:
+    image: busybox:1.37.0-musl@sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d
+    restart: unless-stopped
+    user: "65534:65534"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 32m
+    pids_limit: 64
+    init: true
+    networks: [dokploy-network]
+    depends_on:
+      panel-modul-sandbox-kayit-yaz:
+        condition: service_completed_successfully
+    command: [httpd, -f, -p, "8080", -h, /www]
+    volumes:
+      - type: bind
+        source: /etc/skylab/modules/sandbox
+        target: /www/_mf
+        read_only: true
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: dokploy-network
+      traefik.http.routers.panel-modul-sandbox-kayit.rule: Host(`sandbox-admin.yildizskylab.com`) && PathPrefix(`/_mf/`)
+      traefik.http.routers.panel-modul-sandbox-kayit.priority: "1000"
+      traefik.http.routers.panel-modul-sandbox-kayit.entrypoints: websecure
+      traefik.http.routers.panel-modul-sandbox-kayit.tls.certresolver: letsencrypt
+      traefik.http.routers.panel-modul-sandbox-kayit.service: panel-modul-sandbox-kayit
+      traefik.http.routers.panel-modul-sandbox-kayit.middlewares: panel-modul-sandbox-kayit-saklanmaz
+      traefik.http.services.panel-modul-sandbox-kayit.loadbalancer.server.port: "8080"
+      traefik.http.middlewares.panel-modul-sandbox-kayit-saklanmaz.headers.customresponseheaders.Cache-Control: no-store
+
+networks:
+  dokploy-network:
+    external: true
