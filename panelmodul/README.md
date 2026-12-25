@@ -13,7 +13,7 @@ Bugün yalnız sandbox ve SkyNotify'ın modülü (`notify`) tanımlıdır.
 
 ## Sürüm başına bir imaj
 
-Her imaj yalnız kendi sürümünün dosyalarını taşır. Kayıttaki sürüm ve bir önceki sürüm yan yana iki servis olarak durur; kenar kuralı istenen sürümün yolunu o sürümün servisine yollar.
+Her imaj yalnız kendi sürümünün dosyalarını taşır. Kayıttaki sürüm ve ondan önce kayıtta olan sürüm yan yana iki servis olarak durur; kenar kuralı istenen sürümün yolunu o sürümün servisine yollar.
 
 Önceki sürümü yeni imajın içine kopyalamak da olurdu. Seçilmedi: önceki sürüm her ortamda ve geri almadan sonra başkadır, imaj ona göre yeniden derlenirdi ve yayımlanmış imajın kaynak kanıtı artık bütün dosyalarını anlatmazdı. Bu yolla geri alma hiçbir şey derlemez ve indirmez.
 
@@ -34,8 +34,14 @@ Kurallar servislerin etiketlerindedir. Servis kalkınca kural da kalkar; Traefik
 1. `terfi` ve SkyNotify'ın Release etiketi. İş akışı o Release'in modül derlemesini bulur, imajın kaynak kanıtını doğrular, sürümü ve özetleri imajdan alır. Özet elle yazılmaz. Release'ten önce denemek için etiketin yerine `main`'deki commit'in tam SHA'sı verilir.
 2. PR birleşince Dokploy'da sandbox'ın `panel-modul` Compose'u dağıtılır. Önce sürümler ayağa kalkar, sonra kayıt yazılır. core dosyayı birkaç saniye içinde yeniden okur.
 
-- `geri`: kayıt önceki sürüme döner; o sürüm zaten ayakta. Önceki sürüm, terfi anında kayıtta olan sürümdür.
+- `geri`: kayıt önceki sürüme döner; o sürüm zaten ayakta. Önceki sürüm, terfi anında kayıtta olan sürümdür. İlk terfiden (ya da `kapat`tan sonraki terfiden) sonra önceki sürüm yoktur, `geri` hatayla durur.
 - `kapat`: modül kayıttan çıkar, panel onu yüklemez.
+
+Terfinin etkili olması için o modülün core kataloğunda da (`config/shell-apps.json`) `module` satırı olmalı ve o core yayında olmalı. Yoksa core kaydı günlüğe bir uyarı yazarak atar, panelde hiçbir şey değişmez. Günlük denetim core'un `main`'indeki kataloğa bakar ve bu durumda kırmızı olur; `main`'deki core'un sandbox'a dağıtılmış olduğuna ayrıca bakılır.
+
+Panel bugün sandbox'ta içerik güvenliği politikasını (CSP) yalnız raporluyor, uygulamıyor. Modülün sandbox'ta çalışması, politikanın uygulandığı bir panelde de çalışacağını göstermez.
+
+`surumler.json`'daki her imajın kaynak kanıtını ve satırının imajla aynı olduğunu PR denetler; elle yazılmış bir özet geçmez.
 
 ## Kayıt sunucuda
 
@@ -51,4 +57,4 @@ Sunucudaki kayıt `/_mf/modules.json` olarak da görünür. Günlük denetim (`c
 2. `ci/panel-modul-denetimi.sh sandbox` temiz olmalı.
 3. Sandbox core'una bind ekle: `/etc/skylab/modules/sandbox` → `/etc/skylab/modules`. Ortama `MODULES_FILE=/etc/skylab/modules/modules.json` ekle, dağıt. Dizin 1. adımda oluşur; önce o koşmalı.
 4. Depo değişkeni `PANEL_MODUL_SANDBOX` değerini `true` yap; günlük denetim başlar.
-5. İlk `terfi`. Kayıt o zamana kadar boştur, panelde hiçbir şey değişmez.
+5. core kataloğundaki modül satırı sandbox'ta yayında olunca ilk `terfi`. Kayıt o zamana kadar boştur, panelde hiçbir şey değişmez.

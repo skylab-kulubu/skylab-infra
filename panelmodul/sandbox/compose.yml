@@ -28,31 +28,6 @@ services:
       traefik.http.middlewares.panel-modul-sandbox-notify-sha-bbce115-yok.errors.status: "404"
       traefik.http.middlewares.panel-modul-sandbox-notify-sha-bbce115-yok.errors.service: panel-modul-sandbox-notify-sha-bbce115
       traefik.http.middlewares.panel-modul-sandbox-notify-sha-bbce115-yok.errors.query: /yok
-  # notify sha-428c916. İmaj yalnız kendi sürümünün dosyalarını taşır.
-  panel-modul-sandbox-notify-sha-428c916:
-    image: ghcr.io/skylab-kulubu/skynotify-panel-modul@sha256:76bcf80532161c30c31a5266b6ff835f32ea7817c8f2cbd9a2f720c960ff116d
-    restart: unless-stopped
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
-    mem_limit: 64m
-    pids_limit: 64
-    networks: [dokploy-network]
-    labels:
-      traefik.enable: "true"
-      traefik.docker.network: dokploy-network
-      traefik.http.routers.panel-modul-sandbox-notify-sha-428c916.rule: Host(`sandbox-admin.yildizskylab.com`) && PathPrefix(`/_mf/notify/sha-428c916/`)
-      traefik.http.routers.panel-modul-sandbox-notify-sha-428c916.priority: "1100"
-      traefik.http.routers.panel-modul-sandbox-notify-sha-428c916.entrypoints: websecure
-      traefik.http.routers.panel-modul-sandbox-notify-sha-428c916.tls.certresolver: letsencrypt
-      traefik.http.routers.panel-modul-sandbox-notify-sha-428c916.service: panel-modul-sandbox-notify-sha-428c916
-      traefik.http.routers.panel-modul-sandbox-notify-sha-428c916.middlewares: panel-modul-sandbox-notify-sha-428c916-yok
-      traefik.http.services.panel-modul-sandbox-notify-sha-428c916.loadbalancer.server.port: "8080"
-      # İmaj, sürüm klasöründe olmayan dosyanın 404'ünü de bir yıllık önbellekle yollar. O yanıtın yerine imajın sürüm
-      # klasörü dışındaki 404'ü (no-cache) geçer.
-      traefik.http.middlewares.panel-modul-sandbox-notify-sha-428c916-yok.errors.status: "404"
-      traefik.http.middlewares.panel-modul-sandbox-notify-sha-428c916-yok.errors.service: panel-modul-sandbox-notify-sha-428c916
-      traefik.http.middlewares.panel-modul-sandbox-notify-sha-428c916-yok.errors.query: /yok
 
   # Kaydı core'a bağlanan dizine yazar ve çıkar. Modüller ayağa kalktıktan sonra koşar; dosya yanına yazılıp adı
   # değiştirilir, core yarım dosya okumaz. Her dağıtım kaydı yeniden yazar.
@@ -65,7 +40,6 @@ services:
     network_mode: none
     depends_on:
       - panel-modul-sandbox-notify-sha-bbce115
-      - panel-modul-sandbox-notify-sha-428c916
     environment:
       KAYIT: '{"modules":[]}'
     command:

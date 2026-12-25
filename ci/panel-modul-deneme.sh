@@ -64,15 +64,35 @@ okur() { docker run --rm --user 10001:10001 --cap-drop ALL -v "$CANLI:/etc/skyla
 okur 'cat /etc/skylab/modules/modules.json'
 if okur 'touch /etc/skylab/modules/x' 2>/dev/null; then echo 'kayıt dizinine yazılabiliyor' >&2; exit 1; fi
 
-echo '== terfi: satır ve özet imajdan'
-imaj=$(jq -r '.[0].digest' "$KOK/sandbox/surumler.json")
-yeni=$(jq -r '.[0].version' "$KOK/sandbox/surumler.json")
-eski=$(jq -r '.[1].version' "$KOK/sandbox/surumler.json")
-ci/panel-modul-satiri.sh "ghcr.io/skylab-kulubu/skynotify-panel-modul@$imaj" "$KOK/modul.json"
-arac kapat -modul notify 2>/dev/null || true
-arac terfi -satir "$KOK/modul.json" -ozet "$imaj"
-kur
-denetle
+echo '== kodlanmış yol: ne modül dosyası ne önbelleğe giren yanıt'
+surum=$(jq -r '.[0].version' "$KOK/sandbox/surumler.json")
+for yol in "/_mf/notify/$surum/%2e%2e/sha-0000000/remoteEntry.js" "/_mf/notify/$surum/..%2f..%2f..%2fmodul.json"; do
+  kod=$(curl -skS --path-as-is --resolve "$ALAN:443:127.0.0.1" -D "$KOK/baslik" -o "$KOK/govde" -w '%{http_code}' "https://$ALAN$yol")
+  echo "$yol: $kod $(grep -i '^cache-control:' "$KOK/baslik" | tr -d '\r' || true)"
+  if [[ $kod != 400 && $kod != 404 ]] || grep -qi '^cache-control:.*max-age' "$KOK/baslik" || grep -q sha384- "$KOK/govde"; then
+    echo "kodlanmış yol beklenmeyen yanıt aldı: $yol" >&2; exit 1
+  fi
+done
+
+# Terfi ve geri alma, depodaki durumdan bağımsız iki yayımlanmış sürümle ve boş kayıttan başlar.
+eski=sha-428c916 eski_ozet=sha256:76bcf80532161c30c31a5266b6ff835f32ea7817c8f2cbd9a2f720c960ff116d
+yeni=sha-bbce115 yeni_ozet=sha256:7dd1a0c51211a163c8f91538f07a06b9a4a5e6a0cb13f76eeaa7f645ecf1c02a
+echo '{"modules":[]}' >"$KOK/sandbox/modules.sandbox.json"
+echo '[]' >"$KOK/sandbox/surumler.json"
+terfi() {
+  ci/panel-modul-satiri.sh "ghcr.io/skylab-kulubu/skynotify-panel-modul@$1" "$KOK/modul.json"
+  arac terfi -satir "$KOK/modul.json" -ozet "$1"
+  kur
+  denetle
+}
+
+echo '== ilk terfi: önceki kayıt yok, geri alma durur'
+terfi "$eski_ozet"
+bekle_kayit "$eski"
+if arac geri -modul notify; then echo 'önceki kayıt yokken geri alındı' >&2; exit 1; fi
+
+echo '== ikinci terfi'
+terfi "$yeni_ozet"
 bekle_kayit "$yeni"
 
 echo '== geri alma: önceki sürüm, yeni imaj yok'

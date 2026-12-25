@@ -61,8 +61,13 @@ func TestDepodakiDurum(t *testing.T) {
 }
 
 func TestTerfiVeGeri(t *testing.T) {
-	d := bosDurum()
+	// Barındırılan ama hiç kaydedilmemiş sürüm, ilk terfiden sonra geri alma hedefi olmaz.
+	d := bosDurum(surum("9"))
 	olmali(t, d.Terfi(surum("1")))
+	bekle(t, d, "1/1")
+	if err := d.Geri("notify"); err == nil || !strings.Contains(err.Error(), "önceki kaydı yok") {
+		t.Fatalf("ilk kayıttan geri alındı: %v", err)
+	}
 	bekle(t, d, "1/1")
 	olmali(t, d.Terfi(surum("2")))
 	bekle(t, d, "21/2")
@@ -81,15 +86,15 @@ func TestTerfiVeGeri(t *testing.T) {
 	if d.Kapat("notify") == nil || d.Geri("notify") == nil {
 		t.Fatal("kayıtta olmayan modül değiştirildi")
 	}
-	olmali(t, d.Terfi(surum("4")))
-	bekle(t, d, "42/4")
-	if d.Terfi(surum("4")) == nil {
-		t.Fatal("kayıttaki sürüm yeniden terfi etti")
-	}
-	farkli := surum("2")
+	farkli := surum("4")
 	farkli.Ozet = surum("5").Ozet
 	if d.Terfi(farkli) == nil {
 		t.Fatal("aynı sürüm başka özetle kabul edildi")
+	}
+	olmali(t, d.Terfi(surum("4")))
+	bekle(t, d, "4/4")
+	if d.Terfi(surum("4")) == nil {
+		t.Fatal("kayıttaki sürüm yeniden terfi etti")
 	}
 }
 
@@ -141,7 +146,8 @@ func TestKayitAlanlariSemayla(t *testing.T) {
 }
 
 func TestCompose(t *testing.T) {
-	d := bosDurum(surum("2"), surum("1"))
+	d := bosDurum()
+	olmali(t, d.Terfi(surum("1")))
 	olmali(t, d.Terfi(surum("2")))
 	b, err := d.Compose()
 	olmali(t, err)

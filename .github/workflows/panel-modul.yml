@@ -3,6 +3,8 @@ name: Panel modülleri
 # Yönetim panelinin çalışma anında yüklediği modüllerin barındırması ve kaydı (panelmodul/README.md).
 #   deneme   PR'da ve main'de: üretilen servisler gerçek imajlarla, sunucudaki Traefik sürümü ve geri dönüş sürümüyle
 #            kurulur; sunma, 404'ler, terfi, geri alma ve elle değişikliğin görünmesi denenir.
+#   kanit    PR'da ve main'de: surumler.json'daki her imaj SkyNotify'ın main'inde, adındaki commit'ten derlenmiş ve satırı
+#            imajın içindekiyle aynı olmalı. Elle yazılmış bir özet burada kalır.
 #   terfi    Yayımlanmış bir Release'ten sürümün, kaynak kanıtının ve özetin bulunması denenir; bir şey yazılmaz.
 #   canli    Her gün ve elle: canlı adresteki modüller ve sunucudaki kayıt depodakiyle aynı mı? Sandbox kurulunca depo
 #            değişkeni PANEL_MODUL_SANDBOX "true" yapılır; o zamana kadar atlanır.
@@ -54,6 +56,22 @@ jobs:
         env:
           IMAJ: ${{ matrix.imaj }}
         run: ci/panel-modul-deneme.sh "$IMAJ"
+
+  kanit:
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Barındırılan imajların kaynak kanıtı
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ci/panel-modul-kanit.sh hepsi
 
   terfi:
     if: github.event_name == 'pull_request' || github.event_name == 'push'

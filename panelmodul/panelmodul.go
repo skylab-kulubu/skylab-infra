@@ -171,15 +171,14 @@ func (d *Durum) kaydet(s Satir) {
 	d.Kayit.Modules = append(m, s)
 }
 
-// Terfi yeni sürümü barındırır ve kaydeder. Önceki sürüm olarak o an kayıttaki sürüm kalır (kayıt boşsa barındırılan en
-// yeni sürüm); modülün öbür sürümleri çıkar.
+// Terfi yeni sürümü barındırır ve kaydeder. Önceki sürüm olarak yalnız o an kayıttaki sürüm kalır, öbürleri çıkar:
+// geri alma hiç yüklenmemiş bir sürüme dönemez. Kayıt boşsa önceki sürüm yoktur.
 func (d *Durum) Terfi(yeni Surum) error {
 	onceki, var_ := d.kayittaki(yeni.ID)
 	if var_ && onceki.Version == yeni.Version {
 		return errors.New("bu sürüm zaten kayıtta: " + yeni.Version)
 	}
 	kalan := []Surum{yeni}
-	tutuldu := false
 	for _, s := range d.Surumler {
 		if s.ID != yeni.ID {
 			kalan = append(kalan, s)
@@ -191,9 +190,8 @@ func (d *Durum) Terfi(yeni Surum) error {
 			}
 			continue
 		}
-		if !tutuldu && (!var_ || s.Version == onceki.Version) {
+		if var_ && s.Version == onceki.Version {
 			kalan = append(kalan, s)
-			tutuldu = true
 		}
 	}
 	d.Surumler = kalan
@@ -214,7 +212,7 @@ func (d *Durum) Geri(id string) error {
 			return d.Denetle()
 		}
 	}
-	return errors.New("barındırılan daha eski sürüm yok: " + id)
+	return fmt.Errorf("%s modülünün geri dönülecek önceki kaydı yok; modülü kaldırmak için kapat", id)
 }
 
 // Kapat modülü kayıttan çıkarır; panel onu artık yüklemez.
