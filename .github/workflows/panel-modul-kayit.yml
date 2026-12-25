@@ -70,7 +70,7 @@ jobs:
           git switch -c "$dal"
           git add panelmodul/sandbox
           git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "$baslik"
-          git -c credential.helper= -c credential.helper='!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f' \
+          git -c credential.helper= -c credential.helper='!gh auth git-credential' \
             push "https://github.com/$R.git" "HEAD:refs/heads/$dal"
           {
             echo "### $baslik"

@@ -4,7 +4,8 @@
 #
 #   kayıt     /_mf/modules.json, depodaki modules.<ortam>.json ile aynı içerik; farkı elle değişiklik ya da
 #             uygulanmamış dağıtımdır.
-#   sürümler  Barındırılan her sürümün giriş dosyası 200, immutable, SHA-384 özeti surumler.json'daki gibi.
+#   sürümler  Barındırılan her sürümün giriş dosyası 200, immutable, SHA-384 özeti surumler.json'daki gibi. Yolda
+#             X-Frame-Options yok: modül kendi önizleme sayfalarını çerçevede açar.
 #   404       Olmayan sürüm ve olmayan dosya 404 döner ve önbelleğe girmez.
 #
 # Kullanım: ci/panel-modul-denetimi.sh [ortam]   Çıkış 0 temiz, 1 fark ya da hata.
@@ -65,6 +66,8 @@ while IFS=$'\t' read -r giris ozet; do
     hata "$giris: immutable değil (Cache-Control: ${ONBELLEK:-yok})"
   elif [[ "sha384-$(openssl dgst -sha384 -binary "$IS/govde" | openssl base64 -A)" != "$ozet" ]]; then
     hata "$giris: SHA-384 özeti surumler.json'dakinden farklı"
+  elif grep -qi '^x-frame-options:' "$IS/baslik"; then
+    hata "$giris: X-Frame-Options başlığı var, modülün önizlemesi açılmaz"
   else
     printf 'tamam: %s\n' "$giris"
   fi

@@ -45,7 +45,12 @@ docker run -d --name traefik --network dokploy-network -p 127.0.0.1:443:443 \
   --certificatesresolvers.letsencrypt.acme.storage=/acme.json \
   --certificatesresolvers.letsencrypt.acme.caserver=https://127.0.0.1:14000/dir \
   --certificatesresolvers.letsencrypt.acme.httpchallenge.entrypoint=web >/dev/null
-trap 'rc=$?; if ((rc)); then docker logs --tail 60 traefik || true; docker ps -a; fi; exit "$rc"' EXIT
+bitir() {
+  local rc=$?
+  if ((rc)); then docker logs --tail 60 traefik || true; docker ps -a; fi
+  exit "$rc"
+}
+trap bitir EXIT
 
 echo '== depodaki durum'
 kur
