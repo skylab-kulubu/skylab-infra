@@ -205,8 +205,9 @@ func (i *is) kos(ctx context.Context) (Sonuc, error) {
 		return i.son(Yarim, "yeni özet koşuyor, geri dönülmedi: "+u.Error())
 	}
 	i.yaz(rapor.Kaldi, "yeni özet yayına alınamadı: "+err.Error())
-	otomatik, satir := sunucu.GeriAlma(i.u, i.p)
-	i.satir(satir)
+	// Göç kaydının okuması henüz bağlı değil: nil "okunmadı" demektir, veritabanı olan üründe ajan dönmez.
+	otomatik, satirlar := sunucu.GeriAlma(i.u, i.p, nil)
+	i.satir(satirlar...)
 	if !otomatik {
 		return i.son(Yarim, "geri dönüş elle: "+err.Error())
 	}
@@ -272,7 +273,8 @@ func (i *is) iptal(ctx context.Context, y gunluk.Yarim, neden string) (Sonuc, er
 		return Sonuc{}, ctx.Err()
 	}
 	if err != nil {
-		if otomatik, _ := sunucu.GeriAlma(i.u, i.p); !otomatik {
+		if otomatik, satirlar := sunucu.GeriAlma(i.u, i.p, nil); !otomatik {
+			i.satir(satirlar...)
 			return i.son(Yarim, "başlamayan dağıtım iptal edilemedi: "+err.Error())
 		}
 		i.yaz(rapor.Kaldi, "başlamayan dağıtım iptal edilemedi: "+err.Error())

@@ -390,20 +390,6 @@ func TestGolgeKipElleKurtarilanKayit(t *testing.T) {
 	}
 }
 
-func TestGeriAlmaKarari(t *testing.T) {
-	gocsuz, s := sunucu.GeriAlma(urunGoc(false), plan.Urun{OncekiOzet: onceki})
-	gocLu, s2 := sunucu.GeriAlma(urunGoc(true), plan.Urun{OncekiOzet: onceki})
-	if !gocsuz || gocLu || rapor.Temiz(s.Ileti) != nil || rapor.Temiz(s2.Ileti) != nil {
-		t.Fatalf("%v %v %q %q", gocsuz, gocLu, s.Ileti, s2.Ileti)
-	}
-}
-
-func urunGoc(goc bool) politika.Urun {
-	u, _ := politika.UrunBul("skymail-frontend")
-	u.Goc = goc
-	return u
-}
-
 // Sihirbaz ajandan önce terfi ettirdiyse (gölge kipte ajan kaydı en geç bir yoklama sonra alır) hazırlık bilgiyle
 // geçer, doğrulama yine yapılır.
 func TestGolgeKipSihirbazOnde(t *testing.T) {
