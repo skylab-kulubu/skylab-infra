@@ -56,6 +56,13 @@ type okuma struct {
 	kalan int
 }
 
+func (i *Istemci) okuma() *okuma {
+	return &okuma{DisKaynak: i.dis, jeton: i.jeton, kalan: enCokIstek, http: &http.Client{
+		Transport: i.tasiyici, Timeout: 30 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}}
+}
+
 // Oku tek bir pilot ürünü doğrular. Kaynak belirtilmişse hiçbir hatada başka
 // commit'e geçmez. Yalnız kendiliğinden seçimde henüz yeşil olmayanlar atlanır.
 func (i *Istemci) Oku(ctx context.Context, g akis.Girdi) ([]akis.Kanit, error) {
@@ -69,10 +76,7 @@ func (i *Istemci) Oku(ctx context.Context, g akis.Girdi) ([]akis.Kanit, error) {
 	if i == nil || i.dis == nil || strings.TrimSpace(i.jeton) == "" {
 		return nil, errors.New("GitHub okuyucusu yapılandırılmadı")
 	}
-	o := &okuma{DisKaynak: i.dis, jeton: i.jeton, kalan: enCokIstek, http: &http.Client{
-		Transport: i.tasiyici, Timeout: 30 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}}
+	o := i.okuma()
 	main, err := o.dal(ctx, politika.AnaDal)
 	if err != nil {
 		return nil, kapi.Kaynak.Hata(err)
