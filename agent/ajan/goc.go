@@ -11,6 +11,7 @@ import (
 	"github.com/skylab-kulubu/skylab-infra/agent/plan"
 	"github.com/skylab-kulubu/skylab-infra/agent/politika"
 	"github.com/skylab-kulubu/skylab-infra/agent/rapor"
+	"github.com/skylab-kulubu/skylab-infra/agent/uygula"
 	"github.com/skylab-kulubu/skylab-infra/agent/veritabani"
 )
 
@@ -100,17 +101,17 @@ func (a *Ajan) dokumTemizle() {
 
 // geriAlmaYaz yarım kalan yayının geri alma adımlarını günlüğe geçirir: check run ve posta oradan yazılır. Veritabanı olan
 // üründe tam komutlar (tam özetler, onarım, dökümün yeri) ayrıca kaydın klasörüne yazılır. Ortak kilit altında çağrılır.
-func (a *Ajan) geriAlmaYaz(ctx context.Context, k *gunluk.Kayit, u politika.Urun, pu plan.Urun, satirlar []rapor.Satir) {
+func (a *Ajan) geriAlmaYaz(ctx context.Context, k *gunluk.Kayit, u politika.Urun, pu plan.Urun, s uygula.Sonuc, satirlar []rapor.Satir) {
 	var l []string
-	for _, s := range satirlar {
-		l = append(l, s.Ileti)
+	for _, x := range satirlar {
+		l = append(l, x.Ileti)
 	}
 	if u.Goc {
 		x, _, err := sonDokum(k, u.Ad)
 		if err != nil {
 			a.tam("[%d] günlük okunamadı: %v", k.ID, err)
 		}
-		yol, err := k.GeriAlmaYaz(a.Denetci.GeriAlmaKomutlari(ctx, u, pu, x, k.KurtarmaYolu()))
+		yol, err := k.GeriAlmaYaz(a.Denetci.GeriAlmaKomutlari(ctx, u, pu, s.Neden, s.Donus, x, k.KurtarmaYolu()))
 		if err != nil {
 			a.tam("[%d] geri alma adımları yazılamadı: %v", k.ID, err)
 		} else {

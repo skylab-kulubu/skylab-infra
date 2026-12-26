@@ -232,6 +232,22 @@ func TestGocluYarimKalir(t *testing.T) {
 	}
 }
 
+// Göçü uygulanmış ve sağlıklı koşan yeni imaja yalnız dışarıdan bağlanılamıyorsa metin de ajan gibi eski imaja döndürmez.
+func TestGocluDisKesinti(t *testing.T) {
+	g := yeniGoclu(t, yeniGoc)
+	acilinca := g.acilinca
+	g.acilinca = func() { acilinca(); g.disKesik = g.simdi.Add(24 * time.Hour) }
+	g.tur()
+	g.terfi()
+	g.tur()
+	g.bek(gunluk.DurumKaldi, gocluImaj+"@"+hedef, hedef, terfiDurumu+" | "+g.yarimKaldi("yeni özet koşuyor, geri dönülmedi: görevler sağlıklı ama siteye dışarıdan bağlanılamıyor"))
+	k, _ := g.kayit()
+	metin, err := os.ReadFile(filepath.Join(filepath.Dir(k.KurtarmaYolu()), "geri-alma.txt"))
+	if err != nil || strings.Contains(string(metin), "     "+gocluImaj+"@"+onceki) || !strings.Contains(string(metin), "echo tamamlandi > ") {
+		t.Fatalf("%v\n%s", err, metin)
+	}
+}
+
 // Göç taşımayan yayın tutmazsa ve kayıt yerindeyse ajan veritabanı olan üründe de önceki özete döner.
 func TestGocsuzYayinGeriDoner(t *testing.T) {
 	g := yeniGoclu(t)
