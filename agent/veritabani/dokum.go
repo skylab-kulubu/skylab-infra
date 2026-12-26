@@ -183,9 +183,30 @@ func (d *Dokumcu) akit(ctx context.Context, kap, veritabani string, sifreli io.W
 	err = d.Istemci.komut()(ctx, []string{"docker", "exec", kap, "sh", "-c", pgDump, "sh", veritabani}, nil,
 		io.MultiWriter(age.yaz, &birakan{liste.yaz}), hata)
 	if err != nil {
-		err = fmt.Errorf("döküm: pg_dump düştü (%v)", postgresHatasi(ctx, err, hata.metin()))
+		err = fmt.Errorf("döküm: pg_dump düştü (%w)", dumpHatasi(ctx, err, hata.metin()))
 	}
 	return errors.Join(err, age.yaz.Close(), liste.yaz.Close(), <-age.err, <-liste.err)
+}
+
+// dumpHatasi pg_dump'ın hatasını günlüğe girebilir hale getirir. pg_dump psql gibi hata kodu yazmaz, metni de ad taşır:
+// bilinen nedenler tanınır, gerisinde yalnız çıkış kodu kalır.
+func dumpHatasi(ctx context.Context, err error, metin string) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	for _, n := range []struct{ iz, neden string }{
+		// --lock-wait-timeout Postgres'te süre sınırı olarak uygulanır.
+		{"due to statement timeout", "tablo kilidi beklenirken süre doldu"},
+		{"due to lock timeout", "tablo kilidi beklenirken süre doldu"},
+		{"connection to server", "bağlanılamadı"},
+		{"server version mismatch", "pg_dump sunucudan eski"},
+		{"permission denied", "izin yok"},
+	} {
+		if strings.Contains(metin, n.iz) {
+			return errors.New(n.neden)
+		}
+	}
+	return err
 }
 
 // birakan okuyucusu gidince yazmayı bırakır; akışın öbür okuyucusu sürer. Okuyucunun başarısı kendi çıkış kodundadır.

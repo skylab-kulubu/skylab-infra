@@ -14,6 +14,7 @@ import (
 	"io"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -84,6 +85,21 @@ func kos(ctx context.Context, argv []string, girdi io.Reader, cikti, hata io.Wri
 
 var reHata = regexp.MustCompile(`(?:ERROR|FATAL|PANIC):\s+([0-9A-Z]{5}): ([^\n]*)`)
 
+// ErrSorgu: sorgunun kendisi bozuk (olmayan tablo, tür hatası, yazma denemesi, 0 ya da 1 dışında bir yanıt). Bağlantı,
+// kilit, süre ve kaynak hatalarından farkı, beklemekle geçmemesidir.
+var ErrSorgu = errors.New("doğrulama sorgusu bozuk")
+
+// pgHatasi Postgres'in hata kodunu taşır.
+type pgHatasi struct{ kod, metin string }
+
+func (h pgHatasi) Error() string { return strings.TrimSpace(h.kod + " " + h.metin) }
+
+// sorgununHatasi kodun sorgunun kendisini gösterdiğini söyler.
+func sorgununHatasi(err error) bool {
+	var h pgHatasi
+	return errors.As(err, &h) && !slices.Contains([]string{"08", "40", "53", "55", "57", "58", "XX"}, h.kod[:2])
+}
+
 // postgresHatasi psql'in hatasını günlüğe girebilir hale getirir: kod ve ilk cümle. Cümle yalnız tür, ad ya da zaman aşımı
 // söyleyen sınıflarda alınır; ötekiler satırdaki veriyi taşıyabilir.
 func postgresHatasi(ctx context.Context, err error, metin string) error {
@@ -97,10 +113,10 @@ func postgresHatasi(ctx context.Context, err error, metin string) error {
 	switch m[1][:2] {
 	case "25", "42", "53", "55", "57":
 		if m[1] != "42601" { // sözdizimi hatası sorgunun parçasını taşır
-			return fmt.Errorf("%s %.160s", m[1], strings.ToValidUTF8(m[2], "?"))
+			return pgHatasi{m[1], fmt.Sprintf("%.160s", strings.ToValidUTF8(m[2], "?"))}
 		}
 	}
-	return errors.New(m[1])
+	return pgHatasi{kod: m[1]}
 }
 
 // sinirli yazılanın yalnız ilk kalan baytını tutar, gerisini yutar.

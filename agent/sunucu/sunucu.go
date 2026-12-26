@@ -657,7 +657,7 @@ func GeriAlma(u politika.Urun, p plan.Urun, kayit *veritabani.GocKaydi) (otomati
 	satir := func(ileti string, a ...any) {
 		satirlar = append(satirlar, rapor.Yeni("geri-alma", u.Ad, rapor.Bilgi, fmt.Sprintf(ileti, a...)))
 	}
-	semaAyni := !u.Goc || p.Gocler != nil && !p.Gocler.Var() && kayit != nil && kayit.Temiz(p.Gocler.ProductionSon)
+	semaAyni := !u.Goc || p.Gocler != nil && !p.Gocler.Var() && kayit != nil && kayit.Temiz() && p.Gocler.Tamam(kayit.Surum)
 	donulur := false
 	switch {
 	case p.OncekiOzet == p.HedefOzet:
@@ -671,7 +671,7 @@ func GeriAlma(u politika.Urun, p plan.Urun, kayit *veritabani.GocKaydi) (otomati
 		satir("elle: yayın veritabanı göçü taşıyor, ajan kendiliğinden geri dönmez; adımlar sırayla:")
 		donulur = true
 	default:
-		satir("elle: yayın göç taşımıyor ama göç kaydı okunamadı ya da yayın öncesindeki sürümde ve temiz değil; adımlar sırayla:")
+		satir("elle: yayın göç taşımıyor ama göç kaydı okunamadı ya da beklenen sürümde ve temiz değil; adımlar sırayla:")
 		donulur = true
 	}
 	if !semaAyni {
@@ -682,7 +682,12 @@ func GeriAlma(u politika.Urun, p plan.Urun, kayit *veritabani.GocKaydi) (otomati
 	if donulur {
 		satir("sonra Dokploy'da %s imaj alanı yayın öncesi özete (%s) yazılır, kaydedilir ve dağıtılır", u.Ad, rapor.KisaOzet(p.OncekiOzet))
 		satir("imaj alanına production etiketi yazılmaz: o etiket artık yeni imajı gösterir")
-		satir("göçler geri alınmaz, down koşulmaz, yedekten dönülmez; önceki imaj yeni şemayla açılır")
+		satir("göçler geri alınmaz, down koşulmaz, yedekten dönülmez")
+		if p.Gocler != nil && p.Gocler.OncekiAcilir {
+			satir("önceki imaj yeni şemayla açılır (yayından önce kaynağından doğrulandı)")
+		} else {
+			satir("önceki imajın yeni şemayla açılıp açılmadığı doğrulanmadı: dönmeden önce ürün deposundaki göç belgesine bakılır")
+		}
 		satir("ürün düzelince production dalı için toplu yayın geri_al ile çalıştırılır")
 	}
 	return false, satirlar

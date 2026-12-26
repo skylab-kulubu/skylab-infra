@@ -107,11 +107,24 @@ yazılır: ağ hatası metni sunucunun yerel adresini taşıyabilir.
     "production_son": "<production dalındaki son göç, 14 hane>",
     "yeni": [{"surum": "<14 hane>", "sha256": "<göç dosyası, 64>", "kilit": ["mail_queue"], "agir": true,
               "dogrulama": "SELECT CASE WHEN … THEN 1 ELSE 0 END;"}],
+    "onceki_acilir": true,
+    "taban": "<14 hane>",
+    "arada": [{"surum": "<14 hane>", "sha256": "…", "dogrulama": "…", "kaynakta_yok": true}],
     "yasak": [{"surum": "<14 hane>", "dogrulama": "…"}]
   }
   ```
 
-  `yeni` boşsa yayın göç taşımaz. `kilit` dosyanın kilit başlığındaki tablolardır; yoksa ajan veritabanının tamamına
+  `yeni`, kaynakta olup production dalında olmayan göçlerdir. `onceki_acilir`: production'daki imajın kendisinden yeni
+  şemayla açıldığı kaynağından doğrulandı; yazılmamışsa geri alma metni bunu güvence olarak yazmaz.
+
+  `arada` ve `taban` yalnız yarım kalmış bir yayından sonra gerekir. Production dalı ilerlemiş ama sunucuya yazılmamış,
+  yarım kalan göçün kaydı bir öncekine onarılmış ya da dal geri alınmış olabilir; göçler geri alınmadığı için veritabanı o
+  sırada production dalının gerisinde ya da ilerisindedir. `arada`, son doğrulanmış yayından bu yana araya giren ve `yeni`de
+  olmayan göçleri, `taban` onlardan önceki son göçü taşır. Göç kaydı `taban`da (yoksa `production_son`da) ya da `arada` ve
+  `yeni`deki göçlerden birinde olmalıdır; yayın, kayıttan sonraki ve kaynakta olan göçleri uygular. Kayıt `kaynakta_yok`
+  işaretli bir göçteyken ondan yeni bir göç yayınlanamaz: göç aracı kaldığı yeri kaynakta bulamaz.
+
+  Öbür alanlar her listede aynıdır. `kilit` dosyanın kilit başlığındaki tablolardır; yoksa ajan veritabanının tamamına
   bakar. `agir` göç, kilit kurallarından gerekçeyle muaf tutulmuş ya da o denetimden geçmemiştir. `yasak` bu yayında
   gitmemesi gereken göçlerdir. `dogrulama` göçün `<sürüm>.verify.sql` dosyasının metnidir ve zorunludur; blok yorum,
   ters bölü ve satır sonu ile sekme dışında denetim karakteri taşıyamaz.
@@ -179,6 +192,8 @@ Göç taşıyan yayından önce ajan ürünün veritabanının dökümünü alı
 `age`'e akar, alıcı gece yedeğininkidir (`/etc/skylab-db-backup/age-recipient.txt`) ve özel anahtar sunucuda yoktur. Aynı
 akış `pg_restore -l`'ye de verilir; ürünün tablolarının verisi listede yoksa ya da üç programdan biri düşerse dosya silinir
 ve yayın başlamaz. Dosyalar `/var/lib/skylab-deployer/dokum` altındadır (0600, özeti kayıtta), 14 gün sonra ajan siler.
+Ajan döküm sırasında ölürse kaptaki `pg_dump` boruya yazamayınca durur; o ana dek tuttuğu okuma kilidini göç öncesi kilit
+denetimi görür ve bekler.
 
 Döküm bir geri alma yolu değildir: göçler geri alınmaz ve önceki imaj yeni şemayla açılır. Son çaredir ve yayından sonra
 yazılmış veriyi içermez.
