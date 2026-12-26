@@ -206,6 +206,54 @@ func TestEskiYesilYeniSonucuOrtemez(t *testing.T) {
 	}
 }
 
+// Production koşusunun bütün işleri okunur, her işin son sonucu geçerlidir.
+func TestUretimKosulari(t *testing.T) {
+	type n = map[string]any
+	kosu := func(id int, ad string) n {
+		return n{"id": id, "run_number": 5, "run_attempt": 2, "name": ad, "path": ".github/workflows/" + strings.ToLower(ad) + ".yml",
+			"head_sha": uretimSHA, "head_branch": "production", "event": "push", "status": "completed", "conclusion": "success",
+			"repository": n{"full_name": ornekDepo}, "head_repository": n{"full_name": ornekDepo}}
+	}
+	is := func(id, deneme int, ad, sonuc string) n {
+		return n{"id": id, "run_id": 31, "run_attempt": deneme, "head_sha": uretimSHA, "name": ad, "status": "completed", "conclusion": sonuc}
+	}
+	m := n{
+		"/actions/runs": n{"total_count": 2, "workflow_runs": []any{kosu(31, "GHCR"), kosu(32, "Checks")}},
+		"/actions/runs/31/attempts/1/jobs": n{"total_count": 3, "jobs": []any{
+			is(1, 1, "imaj / derle", "skipped"), is(2, 1, "imaj / hazirlik", "success"), is(3, 1, "imaj / terfi", "failure")}},
+		"/actions/runs/31/attempts/2/jobs": n{"total_count": 1, "jobs": []any{is(4, 2, "imaj / terfi", "success")}},
+	}
+	i := Yeni("ornek")
+	i.tasiyici = tasiyiciIslev(func(r *http.Request) (*http.Response, error) {
+		yol := strings.TrimPrefix(r.URL.Path, "/repos/"+ornekDepo)
+		if q := r.URL.Query(); yol == "/actions/runs" && (q.Get("branch") != "production" || q.Get("head_sha") != uretimSHA || q.Get("event") != "push") {
+			t.Fatal("yanlış koşu süzgeci")
+		}
+		if m[yol] == nil {
+			t.Fatalf("beklenmeyen yol %s", yol)
+		}
+		return yanit(m[yol])
+	})
+	kosular, err := i.UretimKosulari(t.Context(), uretimSHA)
+	if err != nil || len(kosular) != 2 || len(kosular[1].Isler) != 0 {
+		t.Fatalf("koşular %v, hata %v", kosular, err)
+	}
+	var isler []string
+	for _, x := range kosular[0].Isler {
+		isler = append(isler, x.Ad+" "+x.Sonuc)
+	}
+	if want := []string{"imaj / terfi success", "imaj / derle skipped", "imaj / hazirlik success"}; !slices.Equal(isler, want) {
+		t.Fatalf("işler %q", isler)
+	}
+	m["/actions/runs"].(n)["workflow_runs"].([]any)[1].(n)["head_branch"] = "main"
+	if _, err := i.UretimKosulari(t.Context(), uretimSHA); err == nil {
+		t.Fatal("başka dalın koşusu kabul edildi")
+	}
+	if _, err := Yeni("").UretimKosulari(t.Context(), uretimSHA); err == nil {
+		t.Fatal("kimliksiz okuma")
+	}
+}
+
 func TestSayfalarTamVeSabit(t *testing.T) {
 	type n = map[string]any
 	const kosuYolu = "/actions/runs"

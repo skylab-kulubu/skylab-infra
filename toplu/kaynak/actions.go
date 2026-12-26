@@ -31,12 +31,25 @@ type is struct {
 }
 
 // Kosular yalnız sabitlenen main commit'inin push kayıtlarını okur.
-// Başarı süzgeci bazı başarılı koşuları da gizlediğinden kullanılmaz.
 func (o *okuma) Kosular(ctx context.Context, sha string) ([]imaj.Kosu, error) {
+	return o.kosular(ctx, sha, politika.AnaDal)
+}
+
+// UretimKosulari production commit'inin push koşularını, başarılı GHCR koşusunun bütün işleriyle okur. İstek sınırı her
+// çağrıda baştan başlar, çünkü çağıran imaj terfisi bitene dek yeniden sorar.
+func (i *Istemci) UretimKosulari(ctx context.Context, sha string) ([]imaj.Kosu, error) {
+	if i == nil || i.jeton == "" {
+		return nil, errors.New("GitHub okuyucusu yapılandırılmadı")
+	}
+	return i.okuma().kosular(ctx, sha, politika.OrtamProduction)
+}
+
+// Başarı süzgeci bazı başarılı koşuları da gizlediğinden kullanılmaz.
+func (o *okuma) kosular(ctx context.Context, sha, dal string) ([]imaj.Kosu, error) {
 	if !gecerliSHA(sha) {
 		return nil, errors.New("koşular için tam SHA gerekli")
 	}
-	q := url.Values{"head_sha": {sha}, "event": {"push"}, "branch": {politika.AnaDal}}
+	q := url.Values{"head_sha": {sha}, "event": {"push"}, "branch": {dal}}
 	kayitlar, err := sayfalar[kosu](ctx, o, "/actions/runs", "workflow_runs", q)
 	if err != nil {
 		return nil, err
@@ -45,11 +58,11 @@ func (o *okuma) Kosular(ctx context.Context, sha string) ([]imaj.Kosu, error) {
 	goruldu := map[int64]bool{}
 	for _, k := range kayitlar {
 		if k.ID <= 0 || goruldu[k.ID] || k.Deneme < 1 || k.Numara < 1 || k.Depo.TamAd != depo || k.BasDepo.TamAd != depo ||
-			k.SHA != sha || k.Dal != politika.AnaDal || k.Olay != "push" || k.Ad == "" || k.Yol == "" || !k.GecerliDurum() {
+			k.SHA != sha || k.Dal != dal || k.Olay != "push" || k.Ad == "" || k.Yol == "" || !k.GecerliDurum() {
 			return nil, errors.New("koşu ve kaynak eşleşmedi")
 		}
 		goruldu[k.ID] = true
-		if k.Sonuc == "success" && len(k.GerekliIsler()) > 0 {
+		if k.Sonuc == "success" && (len(k.GerekliIsler()) > 0 || dal == politika.OrtamProduction && k.Ad == "GHCR") {
 			k.Isler, err = o.isler(ctx, k.Kosu)
 			if err != nil {
 				if k.Ad == "GHCR" {
@@ -66,12 +79,13 @@ func (o *okuma) Kosular(ctx context.Context, sha string) ([]imaj.Kosu, error) {
 // Yalnız kanıt işi yeniden koştuysa sandbox önceki denemede kalır.
 // Her zorunlu işin aynı koşudaki son sonucunu alırız. Kırmızı ya da
 // atlanmış bir işin yerine eski bir denemedeki yeşil sonuç geçemez.
+// Zorunlu iş listesi olmayan production koşusunda bütün işler alınır.
 func (o *okuma) isler(ctx context.Context, k imaj.Kosu) ([]imaj.Is, error) {
 	aranan := k.GerekliIsler()
 	sonDeneme := map[string]int64{}
 	goruldu := map[int64]bool{}
 	var sonuc []imaj.Is
-	for d := k.Deneme; d >= 1 && len(sonDeneme) < len(aranan); d-- {
+	for d := k.Deneme; d >= 1 && (len(aranan) == 0 || len(sonDeneme) < len(aranan)); d-- {
 		yol := fmt.Sprintf("/actions/runs/%d/attempts/%d/jobs", k.ID, d)
 		isler, err := sayfalar[is](ctx, o, yol, "jobs", url.Values{})
 		if err != nil {
@@ -85,11 +99,11 @@ func (o *okuma) isler(ctx context.Context, k imaj.Kosu) ([]imaj.Is, error) {
 				return nil, errors.New("işin kaynağı veya denemesi eşleşmedi")
 			}
 			goruldu[j.ID] = true
-			if !slices.Contains(aranan, j.Ad) || sonDeneme[j.Ad] > d {
+			if len(aranan) > 0 && !slices.Contains(aranan, j.Ad) || sonDeneme[j.Ad] > d {
 				continue
 			}
 			if sonDeneme[j.Ad] == d {
-				return nil, errors.New("zorunlu iş aynı denemede yineleniyor")
+				return nil, errors.New("iş aynı denemede yineleniyor")
 			}
 			sonDeneme[j.Ad] = d
 			sonuc = append(sonuc, j.Is)
