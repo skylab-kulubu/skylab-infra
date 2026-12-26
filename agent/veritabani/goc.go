@@ -3,6 +3,7 @@ package veritabani
 import (
 	"context"
 	"errors"
+	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
@@ -41,7 +42,8 @@ FROM schema_migrations s`))
 	return GocKaydi{Surum: m[1], Kirli: m[2] == "true", KilitTutan: n}, nil
 }
 
-// Dogrula bir göçün doğrulama sorgusunu koşar: 1 ise göçün nesneleri yerinde, 0 ise yok. Başka her yanıt hatadır.
+// Dogrula bir göçün doğrulama sorgusunu koşar: 1 ise göçün nesneleri yerinde, 0 ise yok. Başka her yanıt hatadır
+// (ErrSorgu).
 //
 // Sorgu ürün deposundan gelen metindir; psql'e SQL olarak değil, bir dize değeri olarak verilir. Postgres onu bir imleç
 // olarak açar ve imleç tek bir okuma deyimidir: metnin içine saklanmış ikinci bir deyim (COMMIT, DROP) koşmadan reddedilir.
@@ -68,11 +70,13 @@ BEGIN
 END
 $$;
 SELECT current_setting('ajan.sonuc')`))
-	if err != nil {
+	switch {
+	case sorgununHatasi(err):
+		return false, fmt.Errorf("%w: %w", ErrSorgu, err)
+	case err != nil:
 		return false, err
-	}
-	if s != "0" && s != "1" {
-		return false, errors.New("Postgres: doğrulama sorgusu 0 ya da 1 vermedi")
+	case s != "0" && s != "1":
+		return false, fmt.Errorf("%w: 0 ya da 1 vermedi", ErrSorgu)
 	}
 	return s == "1", nil
 }
