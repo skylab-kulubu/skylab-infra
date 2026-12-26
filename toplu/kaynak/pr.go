@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/skylab-kulubu/skylab-infra/agent/github"
@@ -37,7 +38,7 @@ func (o *okuma) pr(ctx context.Context, c *hazirlik.Commit) error {
 	i := ghpr.Istemci{HTTP: &http.Client{Transport: p}}
 	b, err := i.Oku(ctx, politika.Sahip, o.urun.Ad, c.No, hazirlik.GocMu)
 	if err != nil || p.beklenen != len(p.dosyalar) || c.BirlesmeSHA != c.SHA {
-		return p.kapi.Hata(fmt.Errorf("#%d için birleşme, etiketler veya göçsüz dosya listesi doğrulanamadı", c.No))
+		return p.kapi.Hata(fmt.Errorf("#%d için birleşme, etiketler veya dosya listesi doğrulanamadı", c.No))
 	}
 	c.Bilgi = b
 	return nil
@@ -52,9 +53,12 @@ func (p *prOkumasi) RoundTrip(req *http.Request) (*http.Response, error) {
 		p.kapi = kapi.Etiket
 	}
 	if yol != pr && yol != pr+"/files" && yol != olaylar {
-		// ghpr ancak göç bulursa commit ayrıntılarını ister. Göçsüz ürün göç kabul etmez.
+		// ghpr ancak göç bulursa PR'ın commit'lerini ve onların dosyalarını ister. Göçsüz ürün göç kabul etmez.
 		p.kapi = kapi.Goc
-		return nil, errors.New("göçsüz üründe ek PR okuması yapılamaz")
+		commit, var_ := strings.CutPrefix(yol, p.o.depoYolu()+"/commits/")
+		if p.o.urun.Goc == nil || yol != pr+"/commits" && !(var_ && gecerliSHA(commit)) {
+			return nil, errors.New("göçsüz üründe ek PR okuması yapılamaz")
+		}
 	}
 	b, err := p.o.getir(req)
 	if err != nil {

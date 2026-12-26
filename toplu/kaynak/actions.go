@@ -57,6 +57,9 @@ func (o *okuma) kosular(ctx context.Context, sha, dal string) ([]imaj.Kosu, erro
 	beklenen := []string{"GHCR"}
 	if dal == politika.AnaDal {
 		beklenen = append(beklenen, "Checks")
+		if o.urun.Goc != nil && !o.geriAl { // Göç denetiminden önceki bir kaynağa da dönülebilir.
+			beklenen = append(beklenen, "Migrations")
+		}
 	}
 	eksik := func() int {
 		return len(slices.DeleteFunc(slices.Clone(beklenen), func(ad string) bool {
@@ -68,7 +71,7 @@ func (o *okuma) kosular(ctx context.Context, sha, dal string) ([]imaj.Kosu, erro
 			return nil, err
 		}
 	}
-	// Main'e push iki akışı birlikte başlatır. Biri hâlâ görünmüyorsa liste eksiktir, commit kırmızı sayılıp atlanmaz.
+	// Main'e push bu akışları birlikte başlatır. Biri hâlâ görünmüyorsa liste eksiktir, commit kırmızı sayılıp atlanmaz.
 	if n := eksik(); n > 0 && n < len(beklenen) {
 		return nil, errors.New("commit'in koşularından biri listede yok")
 	}

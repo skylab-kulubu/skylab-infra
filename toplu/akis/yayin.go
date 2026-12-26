@@ -302,10 +302,20 @@ func (v *yayin) metin(taban string) (baslik, govde string) {
 	if baslik = bas + nolar.String() + " " + v.iz; utf8.RuneCountInString(baslik) > enUzunBaslik {
 		baslik = fmt.Sprintf("%s %d PR %s", bas, strings.Count(nolar.String(), "#"), v.iz)
 	}
+	goc := "Göç yok."
+	if v.u.Gocler.Var() {
+		var l []string
+		for _, x := range v.c.Kanitlar[0].Gocler {
+			if !x.KaynaktaYok {
+				l = append(l, kod(x.Dosya))
+			}
+		}
+		goc = "Göçler: " + strings.Join(l, ", ") + "."
+	}
 	govde = fmt.Sprintf("Kaynak %s (main), ağaç %s; önceki production %s. Kaynağın ağacının tek squash commit'i (ağaç eşit).\n\n%s\n"+
-		"Yeniden derleme yok: main'de test edilen imaj (sha-%.7s, `%s`) production etiketine terfi eder.\nGöç yok.\n"+
+		"Yeniden derleme yok: main'de test edilen imaj (sha-%.7s, `%s`) production etiketine terfi eder.\n%s\n"+
 		"Koşu: https://github.com/%s/actions/runs/%d\n",
-		v.u.KaynakSHA, v.u.Agac, taban, liste.String(), v.u.KaynakSHA, v.u.HedefOzet, politika.TamDepo, v.g.Kosu)
+		v.u.KaynakSHA, v.u.Agac, taban, liste.String(), v.u.KaynakSHA, v.u.HedefOzet, goc, politika.TamDepo, v.g.Kosu)
 	return baslik, govde
 }
 

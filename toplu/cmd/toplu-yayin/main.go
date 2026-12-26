@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -50,6 +51,8 @@ func main() {
 var (
 	sha  = regexp.MustCompile("^[0-9a-f]{40}$")
 	ozet = regexp.MustCompile("^[0-9a-f]{64}$")
+
+	gocSurumu = regexp.MustCompile("^[0-9]{14}$")
 )
 
 const (
@@ -84,8 +87,12 @@ func girdi(kip string) (akis.Girdi, error) {
 		return g, errors.New("deneme numarası geçersiz")
 	}
 	u, ok := urun.Bul(os.Getenv("URUNLER"))
-	if !ok || os.Getenv("YASAK_GOC") != "" {
-		return g, errors.New("ürün toplu yayının tablosunda olmalı, yasak_goc boş olmalı")
+	if !ok {
+		return g, errors.New("ürün toplu yayının tablosunda olmalı")
+	}
+	g.YasakGoc = strings.Fields(os.Getenv("YASAK_GOC"))
+	if len(g.YasakGoc) > 0 && u.Goc == nil || slices.ContainsFunc(g.YasakGoc, func(s string) bool { return !gocSurumu.MatchString(s) }) {
+		return g, errors.New("yasak_goc göçsüz üründe boş olmalı, göçlü üründe boşlukla ayrılmış 14 haneli göç sürümleri taşır")
 	}
 	// CD_YAZ yazması açık ürünlerin boşlukla ayrılmış adlarıdır.
 	for _, ad := range strings.Fields(os.Getenv("CD_YAZ")) {

@@ -6,9 +6,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -98,8 +100,71 @@ func TestGirdi(t *testing.T) {
 	if g, err = girdi("plan"); err != nil || !g.GeriAl || !g.Urunler[0].Duzeltme {
 		t.Fatal("düzeltme işareti taşınmadı")
 	}
+	t.Setenv("YASAK_GOC", "20261228100000")
+	if _, err := girdi("plan"); err == nil {
+		t.Fatal("göçsüz üründe yasak göç kabul edildi")
+	}
+	t.Setenv("URUNLER", "skynotify-backend")
+	t.Setenv("YASAK_GOC", " 20261228100000  20261228110000")
+	if g, err = girdi("plan"); err != nil || !slices.Equal(g.YasakGoc, []string{"20261228100000", "20261228110000"}) {
+		t.Fatalf("yasak göçler taşınmadı: %+v %v", g, err)
+	}
+	t.Setenv("YASAK_GOC", "20261228100000,20261228110000")
+	if _, err := girdi("plan"); err == nil {
+		t.Fatal("bozuk yasak listesi kabul edildi")
+	}
 	if _, err := girdi("yayinla"); err == nil {
 		t.Fatal("bilinmeyen kip kabul edildi")
+	}
+}
+
+// CD_YAZ'ın saydığı ürün yayınlanır, saymadığı gölge kalır. Bir ürünü açmak ötekini açmaz.
+func TestAcikUrunYalnizKendisiniAcar(t *testing.T) {
+	kosu(t)
+	for _, d := range []struct {
+		yaz, urun string
+		gercek    bool
+	}{
+		{"skymail-frontend", "skynotify-backend", false},
+		{"skynotify-backend", "skymail-frontend", false},
+		{"skymail-frontend", "skymail-frontend", true},
+		{"skymail-frontend skynotify-backend", "skynotify-backend", true},
+	} {
+		t.Setenv("CD_YAZ", d.yaz)
+		t.Setenv("URUNLER", d.urun)
+		if g, err := girdi("plan"); err != nil || g.Gercek != d.gercek {
+			t.Errorf("CD_YAZ %q, seçilen %s: gerçek %v, %v", d.yaz, d.urun, g.Gercek, err)
+		}
+	}
+}
+
+// CD_YAZ yalnız öteki ürünü sayarken onaylanan koşu yazarı kurmaz, yani yayın anahtarını okumaz.
+func TestKapaliUrunOnaydanSonraDaYazmaz(t *testing.T) {
+	p := onayBekleyen(t, "skynotify-backend")
+	p.yazar = func() (akis.Yazar, error) {
+		t.Error("kapalı ürün için yazar kuruldu")
+		return nil, errors.New("yazar yok")
+	}
+	if err := p.dogrula(t, okuma(kanit)); err != nil || !strings.HasPrefix(oku(t, "sonuc"), "### Gölge denetimi") {
+		t.Fatalf("%v\n%s", err, oku(t, "sonuc"))
+	}
+}
+
+// İş akışı yalnız tablodaki ürünleri sunar ve anahtarı işe yalnız seçilen ürün CD_YAZ'da sayılıysa verir.
+func TestIsAkisi(t *testing.T) {
+	metin := oku(t, "../../../"+isAkisi)
+	_, secenekler, _ := strings.Cut(metin, "        options:\n")
+	secenekler, _, _ = strings.Cut(secenekler, "        required:")
+	var beklenen strings.Builder
+	for _, ad := range urun.Adlar() {
+		fmt.Fprintf(&beklenen, "          - %s\n", ad)
+	}
+	if secenekler != beklenen.String() {
+		t.Errorf("urunler seçenekleri ürün tablosuyla aynı değil:\n%s", secenekler)
+	}
+	const anahtar = "          YAYIN_ANAHTARI: ${{ contains(format(' {0} ', vars.CD_YAZ), format(' {0} ', inputs.urunler)) && secrets.SKYLAB_RELEASE_APP_PRIVATE_KEY || '' }}\n"
+	if strings.Count(metin, "SKYLAB_RELEASE_APP_PRIVATE_KEY") != 1 || !strings.Contains(metin, anahtar) {
+		t.Error("yayın anahtarı seçilen ürün CD_YAZ'da sayılmadan da işe veriliyor")
 	}
 }
 

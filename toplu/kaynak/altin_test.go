@@ -36,17 +36,31 @@ func TestAltinSkymailFrontend(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			cikti := fmt.Appendf(nil, "%s\n%s\n%s\n\n%s", c.Plan, c.Ozet, c.KanitOzeti, c.OnayMetni)
-			yol := "testdata/skymail-frontend-" + ad + ".txt"
-			if *altinYaz {
-				if err := os.WriteFile(yol, cikti, 0o644); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if beklenen, err := os.ReadFile(yol); err != nil || !bytes.Equal(cikti, beklenen) {
-				t.Fatalf("çıktı %s ile aynı değil (%v):\n%s", yol, err, cikti)
-			}
+			altin(t, "skymail-frontend-"+ad, c)
 		})
+	}
+}
+
+// TestAltinSkynotifyBackend göçlü ürünün gerçek yayın planını ve onay metnini sabitler.
+func TestAltinSkynotifyBackend(t *testing.T) {
+	c, _, err := yeniGoclu(t).hazirla(gocluIstek("m3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	altin(t, "skynotify-backend-gercek", c)
+}
+
+func altin(t *testing.T, ad string, c akis.Cikti) {
+	t.Helper()
+	cikti := fmt.Appendf(nil, "%s\n%s\n%s\n\n%s", c.Plan, c.Ozet, c.KanitOzeti, c.OnayMetni)
+	yol := "testdata/" + ad + ".txt"
+	if *altinYaz {
+		if err := os.WriteFile(yol, cikti, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if beklenen, err := os.ReadFile(yol); err != nil || !bytes.Equal(cikti, beklenen) {
+		t.Fatalf("çıktı %s ile aynı değil (%v):\n%s", yol, err, cikti)
 	}
 }
 

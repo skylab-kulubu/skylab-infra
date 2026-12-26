@@ -17,6 +17,7 @@ import (
 const (
 	checksYolu = ".github/workflows/checks.yml"
 	ghcrYolu   = ".github/workflows/ghcr.yml"
+	gocYolu    = ".github/workflows/goc.yml"
 )
 
 var (
@@ -77,6 +78,7 @@ type Adim struct {
 type Sonuc struct {
 	HedefOzet, OncekiOzet string
 	SandboxSorunu         string // Yalnız geri almada dolabilir.
+	GocKosusu             int64  // Göçlü ürünün kaynağının göç denetimi koşusu, geri almada 0.
 }
 
 // GecerliDurum bilinmeyen bir sonucu bekleyen ya da başarısız koşudan
@@ -96,6 +98,8 @@ func (k Kosu) GerekliIsler(u urun.Urun) []string {
 		return []string{u.Gate}
 	case k.Dal == "main" && k.Ad == "GHCR" && k.Yol == ghcrYolu:
 		return []string{"imaj / kanit", "imaj / sandbox"}
+	case u.Goc != nil && k.Dal == "main" && k.Ad == "Migrations" && k.Yol == gocYolu:
+		return []string{u.Goc.Is}
 	default:
 		return nil
 	}
@@ -152,6 +156,12 @@ func Denetle(ctx context.Context, o Okuyucu, u urun.Urun, kaynakSHA string, geri
 			}
 		}
 	}
+	var gocKosusu int64
+	if u.Goc != nil && !geriAl { // Geri alma göç uygulamaz. Eski kaynağın raporu silinmiş olabilir.
+		if gocKosusu, err = GocKosusu(kosular, u, kaynakSHA); err != nil {
+			return Sonuc{}, kapi.Goc.Hata(err)
+		}
+	}
 	hedef, err := ozetOku(ctx, o, u, "sha-"+kaynakSHA[:7])
 	if err != nil {
 		return Sonuc{}, kapi.Imaj.Hata(err)
@@ -167,12 +177,27 @@ func Denetle(ctx context.Context, o Okuyucu, u urun.Urun, kaynakSHA string, geri
 	if err != nil {
 		return Sonuc{}, kapi.Imaj.Hata(err)
 	}
-	return Sonuc{HedefOzet: hedef, OncekiOzet: onceki, SandboxSorunu: sorun}, nil
+	return Sonuc{HedefOzet: hedef, OncekiOzet: onceki, SandboxSorunu: sorun, GocKosusu: gocKosusu}, nil
+}
+
+// GocKosusu main commit'inin başarılı göç denetimi koşusunu bulur.
+func GocKosusu(kosular []Kosu, u urun.Urun, sha string) (int64, error) {
+	k, err := sonKosu(kosular, sha, "main", "Migrations", gocYolu)
+	if err != nil {
+		return 0, err
+	}
+	if u.Goc == nil || !basariliIs(k, u.Goc.Is) {
+		return 0, errors.New("main koşusunda göç denetimi doğrulanamadı")
+	}
+	return k.ID, nil
 }
 
 func sandboxSorunu(ctx context.Context, o Okuyucu, u urun.Urun, kaynakSHA string, ileri []string) string {
 	if kod, err := o.Saglik(ctx, u.SandboxSaglik); err != nil || kod != u.SandboxKod {
 		return "sağlık denetimi geçmedi"
+	}
+	if u.SandboxSayfa == "" {
+		return ""
 	}
 	if kosan, err := o.Derleme(ctx, u.SandboxSayfa); err != nil || kosan != kaynakSHA && !slices.Contains(ileri, kosan) {
 		return "kaynağı ya da main'de ondan sonrasını çalıştırmıyor"

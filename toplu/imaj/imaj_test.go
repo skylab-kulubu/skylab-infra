@@ -111,7 +111,7 @@ func TestGeriAlmadaSandboxBilgi(t *testing.T) {
 	} {
 		s := ornek()
 		d.boz(s)
-		if got, err := Denetle(t.Context(), s, urunu, kaynak, true); err != nil || got != (Sonuc{hedef, onceki, d.sorun}) {
+		if got, err := Denetle(t.Context(), s, urunu, kaynak, true); err != nil || got != (Sonuc{HedefOzet: hedef, OncekiOzet: onceki, SandboxSorunu: d.sorun}) {
 			t.Errorf("%s: %v %v", ad, got, err)
 		}
 	}
@@ -147,6 +147,37 @@ func TestKaynakVeTerfiOncesi(t *testing.T) {
 	s.ozetler["sha-aaaaaaa"] = onceki
 	if err := TerfiOncesi(t.Context(), s, urunu, kaynak, hedef); err == nil {
 		t.Fatal("etiket değişti")
+	}
+}
+
+// Göçlü üründe kaynağın göç denetimi koşusu da yeşil olmalı. Geri alma göç uygulamaz, o koşuyu aramaz.
+func TestGocDenetimiKosusu(t *testing.T) {
+	u := urunu
+	u.Goc, u.SandboxSayfa = &urun.Goc{Is: "goc / denetim"}, ""
+	goc := Kosu{ID: 15, Numara: 3, Deneme: 1, Ad: "Migrations", Yol: ".github/workflows/goc.yml", Olay: "push", Dal: "main",
+		SHA: kaynak, Durum: "completed", Sonuc: "success", Isler: []Is{{Ad: "goc / denetim", Sonuc: "success"}, {Ad: "sira", Sonuc: "skipped"}}}
+	s := ornek()
+	s.kosan = "hata" // Derleme sayfası olmayan üründe okunmaz.
+	s.kosular = append(s.kosular, goc)
+	if got, err := Denetle(t.Context(), s, u, kaynak, false); err != nil || got.GocKosusu != 15 || got.SandboxSorunu != "" {
+		t.Fatalf("%+v %v", got, err)
+	}
+	for ad, boz := range map[string]func(*Kosu){
+		"yok":             func(k *Kosu) { k.Ad = "Başka" },
+		"başka akış":      func(k *Kosu) { k.Yol = ".github/workflows/baska.yml" },
+		"sürüyor":         func(k *Kosu) { k.Durum, k.Sonuc = "in_progress", "" },
+		"kırmızı":         func(k *Kosu) { k.Sonuc = "failure" },
+		"denetim atlandı": func(k *Kosu) { k.Isler = []Is{{Ad: "goc / denetim", Sonuc: "skipped"}} },
+	} {
+		k := goc
+		boz(&k)
+		s.kosular[2] = k
+		if _, err := Denetle(t.Context(), s, u, kaynak, false); kapi.Bul(err) != kapi.Goc {
+			t.Errorf("%s: kapı %q, %v", ad, kapi.Adi(err), err)
+		}
+		if got, err := Denetle(t.Context(), s, u, kaynak, true); err != nil || got.GocKosusu != 0 {
+			t.Errorf("%s: geri alma %+v %v", ad, got, err)
+		}
 	}
 }
 

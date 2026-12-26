@@ -12,13 +12,14 @@ on:
         type: choice
         options:
           - skymail-frontend
+          - skynotify-backend
         required: true
       kaynak_sha:
         description: "Tam kaynak SHA (boşsa uygun son main commit'i)"
         type: string
         required: false
       yasak_goc:
-        description: "Göçsüz üründe boş bırakın. Doluysa plan durur."
+        description: "Bu yayında gitmemesi gereken göçlerin sürümleri, boşlukla ayrılmış (göçsüz üründe boş)"
         type: string
         required: false
       geri_al:
@@ -56,6 +57,7 @@ jobs:
       pull-requests: read
       issues: read
       attestations: read
+      deployments: read
     outputs:
       deneme: ${{ steps.plan.outputs.deneme }}
       plan_sha256: ${{ steps.plan.outputs.plan_sha256 }}

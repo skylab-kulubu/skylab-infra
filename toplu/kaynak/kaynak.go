@@ -55,6 +55,9 @@ type okuma struct {
 	jeton string
 	http  *http.Client
 	kalan int
+	// geriAl ise kaynağın göç denetimi koşusu aranmaz.
+	geriAl   bool
+	kayitlar []github.Dagitim // Bir kez okunur.
 }
 
 func (i *Istemci) okuma() *okuma {
@@ -67,8 +70,8 @@ func (i *Istemci) okuma() *okuma {
 // Oku tek bir ürünü doğrular. Kaynak belirtilmişse hiçbir hatada başka
 // commit'e geçmez. Yalnız kendiliğinden seçimde henüz yeşil olmayanlar atlanır.
 func (i *Istemci) Oku(ctx context.Context, g akis.Girdi) ([]akis.Kanit, error) {
-	if i == nil || i.urun.Ad == "" || len(g.Urunler) != 1 || g.Urunler[0].Ad != i.urun.Ad || len(g.YasakGoc) > 0 || len(g.Ekip) == 0 {
-		return nil, errors.New("tek bir ürün ve dolu ekip listesi gerekli, yasak_goc desteklenmiyor")
+	if i == nil || i.urun.Ad == "" || len(g.Urunler) != 1 || g.Urunler[0].Ad != i.urun.Ad || len(g.Ekip) == 0 {
+		return nil, errors.New("tek bir ürün ve dolu ekip listesi gerekli")
 	}
 	istenen := g.Urunler[0].KaynakSHA
 	if (istenen != "" || g.GeriAl) && !gecerliSHA(istenen) {
@@ -78,6 +81,7 @@ func (i *Istemci) Oku(ctx context.Context, g akis.Girdi) ([]akis.Kanit, error) {
 		return nil, errors.New("GitHub okuyucusu yapılandırılmadı")
 	}
 	o := i.okuma()
+	o.geriAl = g.GeriAl
 	main, err := o.dal(ctx, politika.AnaDal)
 	if err != nil {
 		return nil, kapi.Kaynak.Hata(err)
@@ -119,9 +123,17 @@ func (i *Istemci) Oku(ctx context.Context, g akis.Girdi) ([]akis.Kanit, error) {
 		return nil, err
 	}
 	kaynak := gecmis[bas]
-	for _, agac := range []string{prod.Agac, kaynak.Agac} {
-		if err := o.gocsuzAgac(ctx, agac); err != nil {
+	var gocler *plan.Gocler
+	var gocListesi []akis.Goc
+	if o.urun.Goc != nil {
+		if gocler, gocListesi, err = o.gocler(ctx, g, main, prod, kaynak, kanit.GocKosusu); err != nil {
 			return nil, kapi.Goc.Hata(err)
+		}
+	} else {
+		for _, agac := range []string{prod.Agac, kaynak.Agac} {
+			if err := o.gocsuzAgac(ctx, agac); err != nil {
+				return nil, kapi.Goc.Hata(err)
+			}
 		}
 	}
 	for j := bas; j < son; j++ {
@@ -136,8 +148,8 @@ func (i *Istemci) Oku(ctx context.Context, g akis.Girdi) ([]akis.Kanit, error) {
 	}
 	k := akis.Kanit{
 		Urun: plan.Urun{Ad: o.urun.Ad, KaynakSHA: kaynak.SHA, Agac: kaynak.Agac, OncekiProduction: prod.SHA,
-			HedefOzet: kanit.HedefOzet, OncekiOzet: kanit.OncekiOzet},
-		Kapsam: kapsam.PRlar, Girmeyen: kapsam.Girmeyen, Gocler: kapsam.Gocler, UyariSayisi: kapsam.UyariSayisi,
+			HedefOzet: kanit.HedefOzet, OncekiOzet: kanit.OncekiOzet, Gocler: gocler},
+		Kapsam: kapsam.PRlar, Girmeyen: kapsam.Girmeyen, Gocler: gocListesi, UyariSayisi: kapsam.UyariSayisi,
 		SandboxSorunu: kanit.SandboxSorunu,
 	}
 	if !g.GeriAl {
