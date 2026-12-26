@@ -33,8 +33,12 @@ func (d *Denetci) GeriAlmaKomutlari(ctx context.Context, u politika.Urun, p plan
 	}
 	yaz("")
 	kapan := func(isaret string) { yaz("     (umask 077; echo %s > '%s')", isaret, kapat) }
-	saglik := func(ad string) {
-		yaz("   %s (beklenen yanıt: %d):", ad, u.SaglikKod)
+	// Site yanıtı hangi imajın koştuğunu söylemez, servis tanımı da: güncelleme yarıda kaldıysa tanım yeni özettedir,
+	// görevler eskisini koşar.
+	denetim := func(ozet string) {
+		yaz("   Koşan görevler (beklenen: her satırda %s ve Running):", ozet)
+		yaz("     docker service ps --no-trunc --filter desired-state=running --format '{{.Image}}  {{.CurrentState}}' '%s'", u.Uygulama)
+		yaz("   Site (beklenen yanıt: %d):", u.SaglikKod)
 		yaz("     curl -sS -o /dev/null -w '%%{http_code}\\n' '%s'", u.Saglik)
 	}
 	const kapanma = "3) KAYDIN KAPANMASI (kapanmadan yeni bir yayın başlamaz)"
@@ -49,29 +53,26 @@ func (d *Denetci) GeriAlmaKomutlari(ctx context.Context, u politika.Urun, p plan
 		} else {
 			yaz("   Önceki imajın yeni şemayla açılıp açılmadığı doğrulanmadı: önce ürün deposundaki göç belgesine bakılır.")
 		}
-		saglik("Denetim")
+		denetim(p.OncekiOzet)
 		yaz("")
 		yaz(kapanma)
 		kapan("geri-donuldu")
-		yaz("   Onarımdan sonra yeni imaj kendiliğinden sağlıklı açıldıysa 2. adım atlanır, geri-donuldu yerine tamamlandi yazılır.")
+		yaz("   Onarımdan sonra yeni imaj kendiliğinden açıldıysa (koşan görevlerin hepsi %s, site beklenen yanıtta) 2. adım atlanır,", rapor.KisaOzet(p.HedefOzet))
+		yaz("   geri-donuldu yerine tamamlandi yazılır.")
 		yaz("   Geri dönüldüyse production dalı için toplu yayın geri_al ile çalıştırılır.")
 	} else {
 		yaz("2) İMAJ ALANINA DOKUNULMAZ")
 		yaz("   Neden: %s.", donus)
-		if donus == DonusBelirsiz {
-			yaz("   Önce koşan imaj ölçülür, ne yapılacağına ondan sonra karar verilir:")
-			yaz("     docker service inspect --format '{{.Spec.TaskTemplate.ContainerSpec.Image}}' '%s'", u.Uygulama)
-		}
-		saglik("Site denetimi")
+		denetim(p.HedefOzet)
 		yaz("")
 		yaz(kapanma)
-		yaz("   Site beklenen yanıtı veriyorsa:")
+		yaz("   Koşan görevlerin hepsi yeni özette ve site beklenen yanıttaysa:")
 		kapan("tamamlandi")
 		if donus == DonusUlasilmaz {
-			yaz("   Bağlantı hâlâ kurulamıyorsa kayıt açık kalır, kesintinin bitmesi beklenir. Başka bir kod gelirse yeni imaj sağlıksızdır:")
-			yaz("   ajanın kararı bu durum için verilmedi, önceki imaja dönmek ayrı bir karardır.")
+			yaz("   Bağlantı hâlâ kurulamıyorsa kayıt açık kalır, kesintinin bitmesi beklenir. Başka bir kod gelirse ya da görevler yeni")
+			yaz("   özette değilse ajanın kararı bu durum için verilmedi: önceki imaja dönmek ayrı bir karardır.")
 		} else {
-			yaz("   Vermiyorsa kayıt başarısız kapanır; düzeltme main'e girer ve toplu yayınla, düzeltme işaretiyle çıkar:")
+			yaz("   Biri tutmuyorsa kayıt başarısız kapanır; düzeltme main'e girer ve toplu yayınla, düzeltme işaretiyle çıkar:")
 			kapan("geri-donuldu")
 		}
 	}

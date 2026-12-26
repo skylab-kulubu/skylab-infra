@@ -99,7 +99,7 @@ func TestGeriAlmaKomutlari(t *testing.T) {
 			p.HedefOzet, p.OncekiOzet = yeni, eski
 			tc.boz(s, p.Gocler)
 			m := (&Denetci{Goc: s.kaynaklar()}).GeriAlmaKomutlari(t.Context(), u, p, "geri dönüş elle: görevler sağlıksız", DonusVar, dokum, "/gunluk/9001/elle-kurtarildi")
-			for _, x := range append(tc.var_, "Neden: geri dönüş elle: görevler sağlıksız\n", "     "+u.Imaj+"@"+eski+"\n", "beklenen yanıt: 204", "echo geri-donuldu > '/gunluk/9001/elle-kurtarildi'", dokum.Yol, dokum.SHA256) {
+			for _, x := range append(tc.var_, "Neden: geri dönüş elle: görevler sağlıksız\n", "     "+u.Imaj+"@"+eski+"\n", "beklenen yanıt: 204", "her satırda "+eski+" ve Running", "koşan görevlerin hepsi dddddddddddd", "echo geri-donuldu > '/gunluk/9001/elle-kurtarildi'", dokum.Yol, dokum.SHA256) {
 				if !strings.Contains(m, x) {
 					t.Errorf("%q yok", x)
 				}
@@ -156,7 +156,7 @@ func TestGeriAlmaKomutlariDonusYok(t *testing.T) {
 				d.donus = DonusKarari(p)
 			}
 			m := (&Denetci{Goc: s.kaynaklar()}).GeriAlmaKomutlari(t.Context(), u, p, "neden", d.donus, nil, "/x")
-			for _, x := range append(d.var_, "Onarım gerekmez", "İMAJ ALANINA DOKUNULMAZ", "beklenen yanıt: 204") {
+			for _, x := range append(d.var_, "Onarım gerekmez", "İMAJ ALANINA DOKUNULMAZ", "beklenen yanıt: 204", "her satırda "+p.HedefOzet+" ve Running", "Koşan görevlerin hepsi yeni özette ve site") {
 				if !strings.Contains(m, x) {
 					t.Errorf("%q yok", x)
 				}
@@ -174,7 +174,7 @@ func TestGeriAlmaKomutlariDonusYok(t *testing.T) {
 	}
 	// Ajan işaretini okuyamadıysa karar da yoktur: önce ölçülür.
 	m := (&Denetci{}).GeriAlmaKomutlari(t.Context(), u, gocPlani(), "neden", DonusBelirsiz, nil, "/x")
-	if strings.Contains(m, "ÖNCEKİ İMAJ") || !strings.Contains(m, "docker service inspect") || !strings.Contains(m, u.Uygulama) {
+	if strings.Contains(m, "ÖNCEKİ İMAJ") || strings.Contains(m, "service inspect") || !strings.Contains(m, "docker service ps --no-trunc") || !strings.Contains(m, u.Uygulama) {
 		t.Fatal(m)
 	}
 	kabukAyristirir(t, m)
