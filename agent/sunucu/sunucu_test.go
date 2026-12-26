@@ -567,7 +567,7 @@ func TestDuzeltmeYenidenBaslayanGorev(t *testing.T) {
 // Bağlantı kurulup yanıt gelmemesi sitenin arızasıdır, bağlanamamak değildir.
 func TestYanitYok(t *testing.T) {
 	bekle := make(chan struct{})
-	var asili atomic.Bool
+	var asili, kopuk atomic.Bool
 	site := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/yarim" { // Başlık gelir, gövde gelmez.
 			w.WriteHeader(200)
@@ -583,7 +583,14 @@ func TestYanitYok(t *testing.T) {
 	t.Cleanup(site.Close)
 	t.Cleanup(func() { close(bekle) })
 	tasiyici := site.Client().Transport.(*http.Transport)
-	h := HTTPSaglik{HTTP: &http.Client{Transport: tasiyici, Timeout: 300 * time.Millisecond}}
+	tasiyici.DialContext = func(ctx context.Context, ag, adres string) (net.Conn, error) {
+		if kopuk.Load() {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		return new(net.Dialer).DialContext(ctx, ag, adres)
+	}
+	h := HTTPSaglik{HTTP: &http.Client{Transport: tasiyici, Timeout: 500 * time.Millisecond}}
 	yanitYok := func(ad string, want bool, err error) {
 		t.Helper()
 		if err == nil || errors.Is(err, ErrYanitYok) != want {
@@ -612,10 +619,10 @@ func TestYanitYok(t *testing.T) {
 		t.Fatal(err)
 	}
 	asili.Store(true)
-	tasiyici.DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) { <-ctx.Done(); return nil, ctx.Err() }
+	kopuk.Store(true)
 	_, err = h.Kod(t.Context(), site.URL)
 	yanitYok("bağlantı zaman aşımı", false, err)
-	tasiyici.DialContext = nil
+	kopuk.Store(false)
 	_, err = h.Kod(t.Context(), "https://127.0.0.1:1")
 	yanitYok("bağlantı reddedildi", false, err)
 }
