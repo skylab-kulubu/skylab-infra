@@ -2,10 +2,10 @@
 // işi adım adım koşturur; ajan yeniden başlarsa yarım kalan işleri günlükten sürer; zamanı gelen sonra denetimlerini
 // koşar.
 //
-// Bu sürüm yalnız gölge kipte çalışır: ajan sunucuya, Dokploy'a ya da GitHub'a hiçbir şey yazmaz. Sihirbaz yayını
-// yaparken ajan aynı yayını izler; hazırlık ve doğrulama denetimlerini koşar ve sonucunu sunucuda basar, böylece
-// sihirbazın çıktısıyla karşılaştırılabilir (pilot, bilet 12). Yazan adımlar ("uygula") günlüğe "gölge kip:
-// yazılmadı" diye geçer. Canlı kip bilet 13'te açılır.
+// Varsayılan gölge kiptir: ajan sunucuya, Dokploy'a ya da GitHub'a hiçbir şey yazmaz. Sihirbaz yayını yaparken ajan aynı
+// yayını izler; hazırlık ve doğrulama denetimlerini koşar ve sonucunu sunucuda basar, böylece sihirbazın çıktısıyla
+// karşılaştırılabilir. Yazan adımlar ("uygula") günlüğe "gölge kip: yazılmadı" diye geçer. Canlı kip (canli.go) iki
+// anahtarla açılır ve yalnız toplu yayını uygular; ayar, plan ve görev kayıtları her durumda gölgededir.
 package ajan
 
 import (
@@ -55,7 +55,9 @@ type Ajan struct {
 	ProcLocks  string
 	Dokploy    Ulasim
 	Denetci    *sunucu.Denetci
-	Motorlar   []motor.Motor
+	// Canli nil ise ajan gölge kiptedir.
+	Canli    *Canli
+	Motorlar []motor.Motor
 	// Icerik ayar motorlarına onaylı commit'in içeriğini verir.
 	Icerik Icerik
 	Tam    *rapor.TamGunluk
@@ -65,7 +67,7 @@ type Ajan struct {
 	// YenidenDenetle geçmiş salt okur adımları yeniden koşturur (açık istek).
 	YenidenDenetle bool
 
-	bizimDegil map[int64]bool
+	bizimDegil, susturulan map[int64]bool
 }
 
 func (a *Ajan) simdi() time.Time {
@@ -125,6 +127,9 @@ func (a *Ajan) al(ctx context.Context, d github.Dagitim) bool {
 	v, err := a.Dogrulayici.Dogrula(ctx, d)
 	b := gunluk.Bilgi{ID: d.ID, Tur: v.Kural.Tur, Ortam: d.Ortam, Kosu: v.Yuk.Kosu, Deneme: v.Yuk.Deneme, SHA: d.SHA,
 		PlanSHA256: v.Yuk.PlanSHA256, Kip: gunluk.KipGolge}
+	if err == nil && v.Kural.Tur == politika.Toplu && a.Canli.acik(v.Plan) {
+		b.Kip = gunluk.KipCanli
+	}
 	switch n, red := kayit.RetNedeni(err); {
 	case errors.Is(err, kayit.ErrBizimDegil):
 		a.bizimDegil[d.ID] = true
@@ -146,6 +151,9 @@ func (a *Ajan) al(ctx context.Context, d github.Dagitim) bool {
 		return false
 	}
 	a.yaz(d.ID, rapor.Yeni("dogrula", "", rapor.Gecti, fmt.Sprintf("%s kaydı onaylı (koşu %d, deneme %d)", v.Kural.Tur, v.Yuk.Kosu, v.Yuk.Deneme)))
+	if b.Kip == gunluk.KipCanli {
+		a.yaz(d.ID, rapor.Yeni("dogrula", "", rapor.Bilgi, "canlı kip: bu yayını ajan uygular"))
+	}
 	_ = k.AdimYaz("dogrula", gunluk.SonucGecti, "kayıt onaylı")
 	a.Sur(ctx, k)
 	return true
@@ -178,6 +186,10 @@ func (a *Ajan) Sur(ctx context.Context, k *gunluk.Kayit) {
 		a.tam("[%d] kayıt bilgisi okunamadı: %v", k.ID, err)
 		return
 	}
+	if b.Kip == gunluk.KipCanli {
+		a.surCanli(ctx, k, b)
+		return
+	}
 	adimlar, err := a.adimlar(k, b)
 	if err != nil {
 		_ = k.DurumYaz(gunluk.DurumKaldi, "plan")
@@ -189,6 +201,8 @@ func (a *Ajan) Sur(ctx context.Context, k *gunluk.Kayit) {
 	var bekle *adim.Bekle
 	var elle *adim.ElleKurtarildi
 	switch {
+	case ctx.Err() != nil:
+		a.tam("[%d] ajan duruyor; iş kaldığı yerden sürecek", k.ID)
 	case err == nil:
 		_ = k.DurumYaz(gunluk.DurumBitti, "")
 		a.yaz(k.ID, rapor.Yeni("sonuc", "", rapor.Gecti, "gölge kip: bütün denetimler geçti, hiçbir şey yazılmadı"))
@@ -265,6 +279,7 @@ func (a *Ajan) kapiAdimi(id int64, sonAn time.Time) adim.Adim {
 	}}
 }
 
+// topluAdimlari gölge kipte alınmış bir toplu yayının adımlarıdır (canlı kipte canliAdimlari).
 func (a *Ajan) topluAdimlari(k *gunluk.Kayit, p *plan.Plan) []adim.Adim {
 	adimlar := []adim.Adim{a.kapiAdimi(k.ID, p.SonGecerlilik)}
 	for _, pu := range p.Urunler {
@@ -280,7 +295,7 @@ func (a *Ajan) topluAdimlari(k *gunluk.Kayit, p *plan.Plan) []adim.Adim {
 			}},
 			adim.Adim{Ad: "uygula-" + u.Ad, Yazar: true,
 				Kos: func(context.Context) (string, error) {
-					return "", errors.New("canlı yazım bu sürümde yok (bilet 13)")
+					return "", errors.New("gölge kayıt uygulanmaz")
 				},
 				Kanit: func(ctx context.Context) (bool, error) { return a.Denetci.HedefteMi(ctx, u, pu) }},
 			adim.Adim{Ad: "dogrulama-" + u.Ad, Kos: func(ctx context.Context) (string, error) {
@@ -409,7 +424,7 @@ func (a *Ajan) yenidenPlanAdimi(id int64, b gunluk.Bilgi) adim.Adim {
 func (a *Ajan) ayarUygulaAdimi(b gunluk.Bilgi) adim.Adim {
 	return adim.Adim{Ad: "uygula", Yazar: true,
 		Kos: func(context.Context) (string, error) {
-			return "", errors.New("canlı yazım bu sürümde yok (bilet 13)")
+			return "", errors.New("ayar uygulaması bu sürümde yok")
 		},
 		Kanit: func(ctx context.Context) (bool, error) {
 			g, err := a.girdi(ctx, b.ID, b, "uygula")

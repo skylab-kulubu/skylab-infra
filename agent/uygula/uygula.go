@@ -238,7 +238,9 @@ func (i *is) getir(ctx context.Context, yon string) error {
 			return err
 		}
 		// Görünmediyse istek Dokploy'a hiç ulaşmamıştır; aşağıda koşan özete bakılıp gerekirse yeniden istenir.
-		dagitimBitti = gorundu
+		if dagitimBitti = gorundu; gorundu {
+			i.yaz(rapor.Bilgi, "önceden istenmiş Dokploy dağıtımı bitmiş; ikinci kez istenmedi")
+		}
 	}
 	if a, err = i.kapilar(ctx, yon, suren); err != nil {
 		return i.okumaHatasi(yarim, suren, err)

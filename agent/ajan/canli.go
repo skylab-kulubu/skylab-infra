@@ -1,0 +1,562 @@
+package ajan
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/skylab-kulubu/skylab-infra/agent/adim"
+	"github.com/skylab-kulubu/skylab-infra/agent/github"
+	"github.com/skylab-kulubu/skylab-infra/agent/gunluk"
+	"github.com/skylab-kulubu/skylab-infra/agent/kilit"
+	"github.com/skylab-kulubu/skylab-infra/agent/plan"
+	"github.com/skylab-kulubu/skylab-infra/agent/politika"
+	"github.com/skylab-kulubu/skylab-infra/agent/rapor"
+	"github.com/skylab-kulubu/skylab-infra/agent/uygula"
+)
+
+// Canli, canlı kipin yazan parçalarıdır. Ajan'da nil ise ajan gölge kiptedir ve hiçbir şey yazmaz. İki anahtar vardır ve
+// ikisi de varsayılan kapalıdır: genel anahtar (Canli'nin kurulması, -kip canli) ve ürün anahtarı (Urunler).
+type Canli struct {
+	// Urunler production'a yazılmasına izin verilen ürünlerdir. Planında başka bir ürün olan yayın bütünüyle gölgede
+	// izlenir.
+	Urunler []string
+	GitHub  Bildirim
+	Dokploy uygula.Dokploy
+	Sureler uygula.Sureler
+	Uyari   rapor.Uyari
+	// SahipDosyasi ve Bekleme ortak yayın kilidinin sahip satırı ve bekleme sınırlarıdır.
+	SahipDosyasi string
+	Bekleme      kilit.Bekleme
+	// Uyu testte değişir.
+	Uyu func(ctx context.Context, d time.Duration) error
+}
+
+// Bildirim ajanın GitHub'a yazdıklarıdır: dağıtım durumu ve check run.
+type Bildirim interface {
+	DagitimDurumlari(ctx context.Context, id int64) ([]github.DagitimDurumu, error)
+	HazirlikTamamYaz(ctx context.Context, id int64) error
+	DurumYaz(ctx context.Context, id int64, durum string, s rapor.Satir) error
+	KontrolYaz(ctx context.Context, sha, ad string, basarili bool, baslik rapor.Satir, satirlar []rapor.Satir) error
+}
+
+const (
+	// hazirlikOmru: sunucudaki hazırlık denetimi bundan eskiyse üstüne yazılmaz.
+	hazirlikOmru = 3 * time.Hour
+	// Sonucun GitHub'a, check run'a ve postaya ulaştırılması için en uzun denemeler.
+	durumDenemesi   = 24 * time.Hour
+	bildirimDenemes = time.Hour
+)
+
+// Günlükteki adım adları.
+const (
+	adimHazirlik  = "hazirlik"
+	adimHazir     = "hazir-bildir"
+	adimTerfi     = "terfi"
+	adimUygula    = "uygula-"
+	adimUrunSonuc = "sonuc-"
+	adimSonuc     = "sonuc"
+)
+
+const (
+	urunYayinda    = "yayında ve doğrulandı"
+	urunGeriAlindi = "geri alındı"
+)
+
+// durma: iş kesin olarak durdu; nedeni rapora girer.
+type durma struct{ neden string }
+
+func (d *durma) Error() string { return d.neden }
+
+// acik plandaki her ürünün ürün anahtarının açık olduğunu söyler.
+func (c *Canli) acik(p *plan.Plan) bool {
+	return c != nil && p != nil && len(p.Urunler) > 0 &&
+		!slices.ContainsFunc(p.Urunler, func(u plan.Urun) bool { return !slices.Contains(c.Urunler, u.Ad) })
+}
+
+// surCanli canlı kipte alınmış bir toplu yayını kaldığı yerden sürer.
+func (a *Ajan) surCanli(ctx context.Context, k *gunluk.Kayit, b gunluk.Bilgi) {
+	ham, err := k.Plan()
+	var p *plan.Plan
+	if err == nil {
+		p, err = plan.Ayristir(ham)
+	}
+	if a.Canli == nil || err == nil && !a.Canli.acik(p) {
+		// Anahtar yayın sürerken kapatıldı: ajan bu kayda dokunmaz. Kayıt "sürüyor" kalır; kurtarma sihirbazı onu görür,
+		// anahtar yeniden açılırsa ajan aynı yerden sürer.
+		if !a.susturulan[k.ID] {
+			if a.susturulan == nil {
+				a.susturulan = map[int64]bool{}
+			}
+			a.susturulan[k.ID] = true
+			a.yaz(k.ID, rapor.Yeni("sur", "", rapor.Bekle, "canlı kayıt; canlı kip kapalı olduğu için dokunulmadı"))
+		}
+		return
+	}
+	_, bitti, serr := k.SonAdim(adimSonuc)
+	if serr != nil {
+		a.tam("[%d] günlük okunamadı: %v", k.ID, serr)
+		return
+	}
+	if !bitti {
+		var bekle *adim.Bekle
+		var elle *adim.ElleKurtarildi
+		sonuc, neden := gunluk.SonucKaldi, ""
+		if err != nil {
+			a.tam("[%d] plan: %v", k.ID, err)
+			neden = yarimMi(k, "günlükteki plan okunamadı")
+		} else {
+			err = (&adim.Yurutucu{Kayit: k}).Yurut(ctx, a.canliAdimlari(k, b, p))
+			switch {
+			case ctx.Err() != nil:
+				a.tam("[%d] ajan duruyor; iş kaldığı yerden sürecek", k.ID)
+				return
+			case errors.As(err, &bekle):
+				if bekle.Yeni {
+					a.yaz(k.ID, rapor.Yeni("sonuc", "", rapor.Bekle, bekle.Neden))
+				}
+				return
+			case errors.As(err, &elle):
+				neden = elleMetni(elle.Sonuc)
+				if elle.Sonuc == gunluk.KurtarmaTamamlandi {
+					sonuc = gunluk.SonucGecti
+				}
+			case err != nil:
+				a.tam("[%d] durdu: %v", k.ID, err)
+				neden = a.durmaNedeni(k, p, err)
+			default:
+				sonuc, neden = urunlerinSonucu(k, p)
+			}
+		}
+		if err := k.AdimYaz(adimSonuc, sonuc, neden); err != nil {
+			a.tam("[%d] sonuç günlüğe yazılamadı: %v", k.ID, err)
+			return
+		}
+	}
+	a.kapat(ctx, k, b)
+}
+
+func elleMetni(sonuc string) string { return "elle kurtarıldı (" + sonuc + ")" }
+
+// durmaNedeni duran işin nedenine production'ın ne durumda kaldığını ekler.
+func (a *Ajan) durmaNedeni(k *gunluk.Kayit, p *plan.Plan, err error) string {
+	neden := "beklenmeyen hata; ayrıntı sunucu günlüğünde"
+	var d *durma
+	switch {
+	case errors.As(err, &d):
+		neden = d.neden
+	case errors.Is(err, adim.ErrKanitTutmuyor):
+		neden = "geçmiş bir yazımın sonucu artık yerinde değil"
+	}
+	if ek := yarimMi(k, neden); ek != neden {
+		return ek
+	}
+	if !slices.ContainsFunc(p.Urunler, func(u plan.Urun) bool { return urunSonucu(k, u.Ad) != "" }) {
+		return neden + "; production'a yazılmadı"
+	}
+	return neden
+}
+
+// yarimMi yarım yayın işareti yerindeyse nedene bunu ekler.
+func yarimMi(k *gunluk.Kayit, neden string) string {
+	if _, yarim, err := k.YarimOku(); yarim || err != nil {
+		return neden + "; yayın yarım kaldı, kurtarma gerekir"
+	}
+	return neden
+}
+
+func urunSonucu(k *gunluk.Kayit, urun string) string {
+	s, var_, err := k.SonAdim(adimUrunSonuc + urun)
+	if err != nil || !var_ {
+		return ""
+	}
+	return s.Kanit
+}
+
+func urunlerinSonucu(k *gunluk.Kayit, p *plan.Plan) (sonuc, neden string) {
+	var geri []string
+	for _, u := range p.Urunler {
+		if urunSonucu(k, u.Ad) != urunYayinda {
+			geri = append(geri, u.Ad)
+		}
+	}
+	if len(geri) == 0 {
+		return gunluk.SonucGecti, fmt.Sprintf("%d ürün %s", len(p.Urunler), urunYayinda)
+	}
+	if s, var_, err := k.SonAdim(adimUygula + geri[0]); len(p.Urunler) == 1 && err == nil && var_ {
+		return gunluk.SonucKaldi, s.Kanit
+	}
+	return gunluk.SonucKaldi, urunGeriAlindi + ": " + strings.Join(geri, ", ")
+}
+
+// sonAn hazırlığın ve planın geçerliliğinin bittiği andır; ondan sonra yeni bir yazım başlamaz.
+func (a *Ajan) sonAn(k *gunluk.Kayit, p *plan.Plan) time.Time {
+	son := p.SonGecerlilik
+	if h, var_, err := k.SonAdim(adimHazirlik); err == nil && var_ && h.Zaman.Add(hazirlikOmru).Before(son) {
+		son = h.Zaman.Add(hazirlikOmru)
+	}
+	return son
+}
+
+// canliAdimlari: hazırlık (kilit altında) → "hazırlık tamam" → toplu yayının "terfi tamam"ı (kilit tutulmadan) → ürün
+// ürün uygulama (her biri kilit altında; doğrulama ve gerekirse geri dönüş dahil) → sonra denetimleri.
+func (a *Ajan) canliAdimlari(k *gunluk.Kayit, b gunluk.Bilgi, p *plan.Plan) []adim.Adim {
+	adimlar := []adim.Adim{
+		{Ad: adimHazirlik, Kos: func(ctx context.Context) (kanit string, err error) {
+			err = a.evre(ctx, k, b, adimHazirlik, true, func(ctx context.Context) error { return a.canliHazirlik(ctx, k, b, p) })
+			return "hazırlık geçti", err
+		}},
+		{Ad: adimHazir, Yazar: true,
+			Kos: func(ctx context.Context) (string, error) { return github.HazirlikTamam, a.hazirBildir(ctx, k, p) },
+			// Yazılmış bir dağıtım durumu GitHub'da geri alınamaz; yeniden okumak gerekmez.
+			Kanit: func(context.Context) (bool, error) { return a.gecti(k, adimHazir) }},
+		{Ad: adimTerfi, Kos: func(ctx context.Context) (string, error) { return github.TerfiTamam, a.terfiBekle(ctx, k, p) }},
+	}
+	for _, pu := range p.Urunler {
+		u, _ := politika.UrunBul(pu.Ad) // plan ayrıştırılırken katalogdan geçti
+		adimlar = append(adimlar, adim.Adim{Ad: adimUygula + u.Ad, Yazar: true,
+			Kos: func(ctx context.Context) (string, error) { return a.urunuUygula(ctx, k, b, p, u, pu) },
+			Kanit: func(ctx context.Context) (bool, error) {
+				// Yarıda kalan uygulama, koşan özet hedefte olsa bile doğrulanmamıştır: adım yeniden koşar ve eksiği tamamlar.
+				if g, err := a.gecti(k, adimUygula+u.Ad); err != nil || !g {
+					return false, err
+				}
+				beklenen := pu
+				if urunSonucu(k, u.Ad) == urunGeriAlindi {
+					beklenen.HedefOzet = pu.OncekiOzet
+				}
+				yerinde, err := a.Denetci.HedefteMi(ctx, u, beklenen)
+				if err != nil {
+					a.tam("[%d] koşan özet: %v", k.ID, err)
+					return false, &adim.Bekle{Neden: "koşan özet okunamadı; yeniden denenecek"}
+				}
+				return yerinde, nil
+			}})
+	}
+	return append(adimlar, adim.Adim{Ad: "sonra", Kos: func(context.Context) (string, error) {
+		var t []gunluk.SonraTanim
+		for _, s := range p.Sonra {
+			if urunSonucu(k, s.Urun) == urunYayinda {
+				t = append(t, gunluk.SonraTanim{Urun: s.Urun, Denetim: s.Denetim, Saat: s.Saat})
+			}
+		}
+		return fmt.Sprintf("%d sonra denetimi zamanlandı", len(t)), k.SonraEkle(a.simdi(), t)
+	}})
+}
+
+func (a *Ajan) gecti(k *gunluk.Kayit, ad string) (bool, error) {
+	s, var_, err := k.SonAdim(ad)
+	return var_ && s.Sonuc == gunluk.SonucGecti, err
+}
+
+// evre işi ortak yayın kilidi altında koşar. Kilit her alındığında çakışma kapıları ve kurtarma işareti yeniden okunur:
+// ajan beklerken kurtarma sihirbazı işi bitirmiş olabilir. bildir doğruysa bekleme dağıtım durumuna da yazılır.
+func (a *Ajan) evre(ctx context.Context, k *gunluk.Kayit, b gunluk.Bilgi, ad string, bildir bool, is func(context.Context) error) error {
+	bk := a.Canli.Bekleme
+	bk.Bildir = func(neden string) {
+		s := rapor.Yeni("kilit", "", rapor.Bekle, neden)
+		a.yaz(k.ID, s)
+		if bildir && strings.Contains(neden, "bekleniyor") {
+			a.kuyrukBildir(ctx, k.ID, s)
+		}
+	}
+	kostu, isHatasi := false, error(nil)
+	err := kilit.Evre(ctx, a.OrtakKilit, a.Canli.SahipDosyasi, a.Kapilar, bk, kilit.AjanAdi(b.Ortam, b.ID, ad), func(ctx context.Context) error {
+		kostu = true
+		switch sonuc, var_, err := k.KurtarmaIsareti(); {
+		case err != nil:
+			a.tam("[%d] kurtarma işareti: %v", k.ID, err)
+			isHatasi = &durma{"kurtarma işareti okunamadı"}
+		case var_:
+			isHatasi = &adim.ElleKurtarildi{Sonuc: sonuc}
+		default:
+			isHatasi = is(ctx)
+		}
+		return nil
+	})
+	switch {
+	case kostu:
+		if err != nil {
+			a.tam("[%d] ortak kilit bırakılırken: %v", k.ID, err)
+		}
+		return isHatasi
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case errors.Is(err, kilit.ErrBosalmadi):
+		return &durma{"ortak kilit boşalmadı"}
+	}
+	a.tam("[%d] ortak kilit: %v", k.ID, err)
+	return &durma{"ortak kilit alınamadı"}
+}
+
+// kuyrukBildir beklemeyi dağıtım durumuna yazar: en çok bir kez ve yalnız ajan bu kayda daha hiçbir şey yazmamışken.
+// Toplu yayın "hazırlık tamam"dan önce tek bir "queued" kabul eder. Yazılamazsa iş sürer (yalnız bilgi).
+func (a *Ajan) kuyrukBildir(ctx context.Context, id int64, s rapor.Satir) {
+	l, err := a.Canli.GitHub.DagitimDurumlari(ctx, id)
+	if err == nil && !github.TeslimOku(l).AjanYazdi {
+		err = a.Canli.GitHub.DurumYaz(ctx, id, "queued", s)
+	}
+	if err != nil {
+		a.tam("[%d] bekleme bildirilemedi: %v", id, err)
+	}
+}
+
+func (a *Ajan) canliHazirlik(ctx context.Context, k *gunluk.Kayit, b gunluk.Bilgi, p *plan.Plan) error {
+	if !a.simdi().Before(p.SonGecerlilik) {
+		return &durma{"planın süresi doldu"}
+	}
+	// O an okunamayan bir kaynak ya da ajanın hâlâ sürdüğü bir yayın hazırlığı bir saat bekletebilir, sonra düşürür.
+	okunamadi := func(neden string) error {
+		if a.simdi().Before(b.Alindi.Add(time.Hour)) {
+			return &adim.Bekle{Neden: neden + "; yeniden denenecek"}
+		}
+		return &durma{neden}
+	}
+	yarim, err := a.Gunluk.YarimKalanlar()
+	suren, err2 := a.Gunluk.Suren()
+	if err := errors.Join(err, err2); err != nil {
+		a.tam("[%d] yarım kayıtlar: %v", k.ID, err)
+		return &durma{"günlük okunamadı"}
+	}
+	for _, id := range yarim {
+		a.tam("[%d] %d yarım kalmış", k.ID, id)
+		if !slices.Contains(suren, id) {
+			return &durma{"önceki bir yayın yarım kalmış; önce o kurtarılmalı"}
+		}
+	}
+	if len(yarim) > 0 {
+		return okunamadi("önceki yayın sürüyor")
+	}
+	if err := a.Dokploy.Ulasilabilir(ctx); err != nil {
+		a.tam("[%d] Dokploy: %v", k.ID, err)
+		return okunamadi("Dokploy API'sine ulaşılamadı")
+	}
+	for _, pu := range p.Urunler {
+		u, _ := politika.UrunBul(pu.Ad)
+		s := a.Denetci.Hazirlik(ctx, u, pu, false)
+		if s.Gecici {
+			return okunamadi("hazırlık denetimi okunamadı")
+		}
+		a.yaz(k.ID, s.Satirlar...)
+		if !s.Gecti {
+			return &durma{"hazırlık denetimi tutmadı: " + u.Ad}
+		}
+	}
+	return nil
+}
+
+func (a *Ajan) hazirBildir(ctx context.Context, k *gunluk.Kayit, p *plan.Plan) error {
+	if !a.simdi().Before(a.sonAn(k, p)) {
+		return &durma{"hazırlık GitHub'a süresinde bildirilemedi"}
+	}
+	l, err := a.Canli.GitHub.DagitimDurumlari(ctx, k.ID)
+	if err == nil {
+		switch t := github.TeslimOku(l); {
+		case t.Durdu || t.Kapandi:
+			return &durma{"toplu yayın durdu"}
+		case t.Hazir: // önceki denemenin yanıtı gelmemiş ama durum yazılmış
+			return nil
+		}
+		err = a.Canli.GitHub.HazirlikTamamYaz(ctx, k.ID)
+	}
+	if err != nil {
+		a.tam("[%d] hazırlık bildirimi: %v", k.ID, err)
+		return &adim.Bekle{Neden: "hazırlık GitHub'a bildirilemedi; yeniden denenecek"}
+	}
+	return nil
+}
+
+// terfiBekle toplu yayının imajı terfi ettirdiğini bildirmesini bekler. Ortak kilit bu sırada tutulmaz.
+func (a *Ajan) terfiBekle(ctx context.Context, k *gunluk.Kayit, p *plan.Plan) error {
+	l, err := a.Canli.GitHub.DagitimDurumlari(ctx, k.ID)
+	if err != nil {
+		a.tam("[%d] dağıtım durumları: %v", k.ID, err)
+	} else if t := github.TeslimOku(l); t.Terfi {
+		return nil
+	} else if t.Durdu || t.Kapandi {
+		return &durma{"toplu yayın durdu"}
+	}
+	if !a.simdi().Before(a.sonAn(k, p)) {
+		return &durma{"terfi süresinde gelmedi"}
+	}
+	return &adim.Bekle{Neden: "terfi bekleniyor"}
+}
+
+// kayitIsareti yarım yayın işaretini silmeden önce ürünün sonucunu günlüğe yazar. Ajan ikisinin arasında ölürse sonuç
+// günlüktedir: geri alınmış bir yayın yeniden denenmez.
+type kayitIsareti struct {
+	*gunluk.Kayit
+	urun string
+}
+
+func (i kayitIsareti) YarimSil() error {
+	y, var_, err := i.YarimOku()
+	if err != nil {
+		return err
+	}
+	if var_ {
+		sonuc, kanit := gunluk.SonucGecti, urunYayinda
+		if y.Yon == gunluk.YonGeri {
+			sonuc, kanit = gunluk.SonucKaldi, urunGeriAlindi
+		}
+		if err := i.AdimYaz(adimUrunSonuc+i.urun, sonuc, kanit); err != nil {
+			return err
+		}
+	}
+	return i.Kayit.YarimSil()
+}
+
+// urunuUygula ürünü ortak kilit altında uygular. Kilit doğrulama ya da geri dönüş bitene dek tutulur. Geri alınan ürün
+// adımı durdurmaz: ürünler bağımsızdır, sonuç en sonda birlikte verilir.
+func (a *Ajan) urunuUygula(ctx context.Context, k *gunluk.Kayit, b gunluk.Bilgi, p *plan.Plan, u politika.Urun, pu plan.Urun) (string, error) {
+	isaret := kayitIsareti{k, u.Ad}
+	if s := urunSonucu(k, u.Ad); s != "" {
+		return s, isaret.Kayit.YarimSil()
+	}
+	var s uygula.Sonuc
+	err := a.evre(ctx, k, b, u.Ad, false, func(ctx context.Context) error {
+		// Süre yalnız ilk yazım için sorulur; başlamış bir yazım süresi dolsa da sonuna götürülür.
+		if _, basladi, err := k.YarimOku(); err == nil && !basladi && !a.simdi().Before(a.sonAn(k, p)) {
+			return &durma{"hazırlığın ya da planın süresi doldu"}
+		}
+		y := &uygula.Uygulayici{Dokploy: a.Canli.Dokploy, Denetci: a.Denetci, Sureler: a.Canli.Sureler, Uyu: a.Canli.Uyu, Saat: a.simdi,
+			Yaz:     func(x ...rapor.Satir) { a.yaz(k.ID, x...) },
+			Ayrinti: func(f string, x ...any) { a.tam("[%d] %s: %s", k.ID, u.Ad, fmt.Sprintf(f, x...)) }}
+		var err error
+		s, err = y.Kos(ctx, isaret, u, pu, p.Kosu)
+		return err
+	})
+	if err != nil {
+		return "", err
+	}
+	switch s.Tur {
+	case uygula.Yayinda, uygula.GeriAlindi:
+		if urunSonucu(k, u.Ad) == "" {
+			// İşaretin silinmesiyle birlikte yazılırdı; yazılamadıysa disk bozuk demektir.
+			return s.Neden, &durma{"ürünün sonucu günlüğe yazılamadı"}
+		}
+		return s.Neden, nil
+	case uygula.Bekle:
+		return "", &adim.Bekle{Neden: s.Neden + "; yeniden denenecek"}
+	}
+	return s.Neden, &durma{s.Neden}
+}
+
+// kapat sonucu bildirir ve kaydı kapatır: dağıtım durumu (bir kez), check run, durduysa platform sorumlusuna posta. Her
+// bildirim günlüğe geçer; ulaştırılamayan sonraki yoklamada yeniden denenir ve kayıt o zamana dek "sürüyor" kalır.
+func (a *Ajan) kapat(ctx context.Context, k *gunluk.Kayit, b gunluk.Bilgi) {
+	s, _, err := k.SonAdim(adimSonuc)
+	if err != nil {
+		a.tam("[%d] günlük okunamadı: %v", k.ID, err)
+		return
+	}
+	durum, basarili, neden := gunluk.DurumKaldi, s.Sonuc == gunluk.SonucGecti, s.Kanit
+	if basarili {
+		durum = gunluk.DurumBitti
+	}
+	elle, elleMi, err := k.KurtarmaIsareti()
+	if err != nil {
+		a.tam("[%d] kurtarma işareti: %v", k.ID, err)
+	}
+	if elleMi {
+		// Kurtarma sihirbazı işi bitirdi: tek bir durum yazılır, başka bildirim yok.
+		durum, basarili, neden = gunluk.DurumElleKurtarildi, elle == gunluk.KurtarmaTamamlandi, elleMetni(elle)
+	}
+	satir := rapor.Yeni("yayin", "", rapor.Kaldi, neden)
+	ghDurum := "failure"
+	if basarili {
+		satir.Sonuc, ghDurum = rapor.Gecti, "success"
+	}
+	tamam := a.birKez(ctx, k, "bildirim-durum", s.Zaman.Add(durumDenemesi), func() error {
+		l, err := a.Canli.GitHub.DagitimDurumlari(ctx, k.ID)
+		if err != nil || github.TeslimOku(l).Kapandi {
+			return err
+		}
+		return a.Canli.GitHub.DurumYaz(ctx, k.ID, ghDurum, satir)
+	})
+	if tamam && !elleMi {
+		ozet := gunlukOzeti(k)
+		tamam = a.birKez(ctx, k, "bildirim-kontrol", s.Zaman.Add(bildirimDenemes), func() error {
+			return a.Canli.GitHub.KontrolYaz(ctx, b.SHA, "skylab-deployer", basarili, satir, ozet)
+		})
+		if !basarili && a.Canli.Uyari != nil {
+			posta := a.birKez(ctx, k, "bildirim-posta", s.Zaman.Add(bildirimDenemes), func() error {
+				c, iptal := context.WithTimeout(ctx, 2*time.Minute)
+				defer iptal()
+				return a.Canli.Uyari.Gonder(c, fmt.Sprintf("Production yayını durdu, kayıt %d", k.ID), append([]rapor.Satir{satir}, ozet...))
+			})
+			tamam = tamam && posta
+		}
+	}
+	if !tamam || ctx.Err() != nil {
+		return
+	}
+	if elleMi {
+		if err := k.YarimSil(); err != nil {
+			a.tam("[%d] yarım yayın işareti silinemedi: %v", k.ID, err)
+		}
+	}
+	if err := k.DurumYaz(durum, neden); err != nil {
+		a.tam("[%d] kayıt kapatılamadı: %v", k.ID, err)
+		return
+	}
+	a.yaz(k.ID, satir)
+}
+
+// birKez bir bildirimi günlükte geçmediyse dener. son'a dek ulaşmayan bildirimden vazgeçilir. Dönen değer: artık
+// yapılacak bir şey yok.
+func (a *Ajan) birKez(ctx context.Context, k *gunluk.Kayit, ad string, son time.Time, is func() error) bool {
+	if s, var_, err := k.SonAdim(ad); err != nil {
+		a.tam("[%d] günlük okunamadı: %v", k.ID, err)
+		return false
+	} else if var_ && (s.Sonuc == gunluk.SonucGecti || s.Sonuc == gunluk.SonucKaldi) {
+		return true
+	}
+	err := is()
+	if ctx.Err() != nil {
+		return false
+	}
+	sonuc, kanit := gunluk.SonucGecti, ""
+	if err != nil {
+		a.tam("[%d] %s: %v", k.ID, ad, err)
+		if a.simdi().Before(son) {
+			return false
+		}
+		sonuc, kanit = gunluk.SonucKaldi, "süresinde ulaştırılamadı"
+		a.yaz(k.ID, rapor.Yeni(ad, "", rapor.Kaldi, kanit))
+	}
+	if err := k.AdimYaz(ad, sonuc, kanit); err != nil {
+		a.tam("[%d] günlüğe yazılamadı: %v", k.ID, err)
+		return false
+	}
+	return true
+}
+
+// gunlukOzeti günlükteki her adımın son halidir (check run ve posta için).
+func gunlukOzeti(k *gunluk.Kayit) []rapor.Satir {
+	l, _ := k.Adimlar()
+	sira := []string{}
+	son := map[string]gunluk.AdimKaydi{}
+	for _, s := range l {
+		if s.Adim == adimSonuc || strings.HasPrefix(s.Adim, adimUrunSonuc) || strings.HasPrefix(s.Adim, "bildirim-") {
+			continue
+		}
+		if _, var_ := son[s.Adim]; !var_ {
+			sira = append(sira, s.Adim)
+		}
+		son[s.Adim] = s
+	}
+	adlar := map[string]rapor.Sonuc{gunluk.SonucGecti: rapor.Gecti, gunluk.SonucKaldi: rapor.Kaldi, gunluk.SonucBekle: rapor.Bekle, gunluk.SonucAtlandi: rapor.Atlandi}
+	var satirlar []rapor.Satir
+	for _, ad := range sira {
+		r, var_ := adlar[son[ad].Sonuc]
+		if !var_ {
+			r = rapor.Bilgi
+		}
+		satirlar = append(satirlar, rapor.Yeni(ad, "", r, son[ad].Kanit))
+	}
+	return satirlar
+}

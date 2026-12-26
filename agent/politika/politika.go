@@ -187,14 +187,17 @@ type Urun struct {
 	// Saglik: dışarıdan çağrılan sağlık adresi; yayından sonra üç kez art arda SaglikKod dönmeli.
 	Saglik    string
 	SaglikKod int
+	// CanliOlabilir: ajanın bu ürünü canlı kipte uygulamasına izin verilebilir. Tek başına açmaz; sunucudaki iki anahtar
+	// (-kip canli ve -canli-urunler) da gerekir.
+	CanliOlabilir bool
 }
 
-// katalog: ilk aşamada (pilot) yalnız skymail-frontend. Öbür ürünler hatta girerken eklenir (bilet 14, 15, 23).
+// katalog: ilk aşamada (pilot) yalnız skymail-frontend. Öbür ürünler hatta girerken eklenir.
 var katalog = []Urun{
 	{
 		Ad: "skymail-frontend", Ortam: OrtamProduction, Imaj: "ghcr.io/skylab-kulubu/skymail-frontend",
 		Uygulama: "sky-lab-production-skymail-frontend-iarzm2", Goc: false,
-		Saglik: "https://mail.yildizskylab.com/api/health", SaglikKod: 200,
+		Saglik: "https://mail.yildizskylab.com/api/health", SaglikKod: 200, CanliOlabilir: true,
 	},
 }
 
