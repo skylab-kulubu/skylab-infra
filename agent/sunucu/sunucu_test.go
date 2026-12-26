@@ -353,7 +353,7 @@ func TestDisOnceBaglanti(t *testing.T) {
 		"sayfaya bağlanılamıyor": {iyi, sayfa("", errors.New("dial tcp 192.0.2.1:443")), false, true},
 	} {
 		s := &sahte{kodlar: tc.kodlar, sayfa: tc.sayfa}
-		r := (&Denetci{Saglik: s, Isaret: s}).YazimOncesi(t.Context(), u)
+		r := (&Denetci{Saglik: s, Isaret: s}).YazimOncesi(t.Context(), u, plan.Urun{})
 		if r.Gecti != tc.gecti || r.Gecici != tc.gecici {
 			t.Errorf("%s: geçti=%v geçici=%v", ad, r.Gecti, r.Gecici)
 		}
@@ -365,8 +365,99 @@ func TestDisOnceBaglanti(t *testing.T) {
 	}
 	// Denetçisi olmayan denetim geçmiş sayılmaz.
 	for _, d := range []*Denetci{{}, {Saglik: &sahte{kodlar: iyi}}} {
-		if r := d.YazimOncesi(t.Context(), u); r.Gecti || r.Gecici {
+		if r := d.YazimOncesi(t.Context(), u, plan.Urun{}); r.Gecti || r.Gecici {
 			t.Error("denetçisiz geçti")
+		}
+	}
+}
+
+// Düzeltme yayınında site zaten bozuktur: görevlerin ve sitenin sağlığı bilgi olarak yazılır, yayını durdurmaz. İmajla ve
+// Dokploy ayarıyla ilgili kapılar aynen kalır; yayından sonraki denetimler de. İşaretsiz planda hiçbiri geçmez.
+func TestDuzeltmeYayini(t *testing.T) {
+	u, _ := politika.UrunBul("skymail-frontend")
+	eski, dusen, yeni := "sha256:"+strings.Repeat("e", 64), "sha256:"+strings.Repeat("f", 64), "sha256:"+strings.Repeat("d", 64)
+	etiket, kotu503 := u.Imaj+":production", []int{503, 503, 503, 503, 503, 503, 503, 503, 503}
+	for ad, tc := range map[string]struct {
+		s     sahte
+		gecti bool
+		kosan string
+	}{
+		"site 503":              {sahte{ozet: eski, saglik: "healthy", kodlar: kotu503}, true, eski},
+		"siteye bağlanılamıyor": {sahte{ozet: eski, saglik: "healthy"}, true, eski},
+		"görev sağlıksız":       {sahte{ozet: eski, saglik: "unhealthy", kodlar: kotu503}, true, eski},
+		"görev başlıyor":        {sahte{ozet: eski, saglik: "starting", kodlar: kotu503}, true, eski},
+		"görev yok":             {sahte{ozet: eski, gorevler: []docker.Gorev{}, kodlar: kotu503}, true, eski},
+		"görev açılıp düşüyor":  {sahte{ozet: eski, gorevler: []docker.Gorev{{Saglik: docker.KapYok}}, kodlar: kotu503}, true, eski},
+		"görevler iki özette":   {sahte{ozet: eski, gorevler: []docker.Gorev{{Ozet: eski, Saglik: "healthy"}, {Ozet: yeni, Saglik: "healthy"}}, kodlar: kotu503}, false, ""},
+		"imaj alanı başkasında": {sahte{ozet: eski, alan: "ghcr.io/skylab-kulubu/baska:production", kodlar: kotu503}, false, eski},
+		"docker okunamıyor":     {sahte{ozet: eski, dockerHatasi: errors.New("docker: yok"), kodlar: kotu503}, false, eski},
+		"araya yayın girmiş":    {sahte{ozet: eski, prod: yeni, kodlar: kotu503}, false, eski},
+		"görev yok, alan sabit": {sahte{ozet: eski, prod: dusen, gorevler: []docker.Gorev{}, alan: u.Imaj + "@" + eski, kodlar: kotu503}, true, eski},
+	} {
+		for _, duzeltme := range []bool{true, false} {
+			s := tc.s
+			if s.prod == "" {
+				s.prod = eski
+			}
+			if s.alan == "" {
+				s.alan = etiket
+			}
+			d := &Denetci{Dokploy: &s, Docker: &s, GHCR: &s, Saglik: &s, Isaret: &s}
+			onceki := eski
+			if s.prod == dusen { // önceki yayın geri alınmış
+				onceki = dusen
+			}
+			r := d.Hazirlik(t.Context(), u, plan.Urun{OncekiOzet: onceki, HedefOzet: yeni, Duzeltme: duzeltme}, false)
+			if gecti := tc.gecti && duzeltme; r.Gecti != gecti || r.Gecti && r.Gecici || duzeltme && r.Kosan != tc.kosan {
+				t.Errorf("%s, düzeltme=%v: geçti=%v geçici=%v koşan=%s\n%s", ad, duzeltme, r.Gecti, r.Gecici, r.Kosan, metin(r))
+			}
+			for _, x := range r.Satirlar {
+				if rapor.Temiz(x.Ileti) != nil || r.Gecti && (x.Sonuc == rapor.Kaldi || x.Sonuc == rapor.Bekle) {
+					t.Errorf("%s: satır %v", ad, x)
+				}
+			}
+		}
+	}
+	p := plan.Urun{Ad: u.Ad, OncekiOzet: eski, HedefOzet: yeni, KaynakSHA: kaynakSHA, Duzeltme: true}
+	if otomatik, satir := GeriAlma(u, p); otomatik || rapor.Temiz(satir.Ileti) != nil {
+		t.Errorf("otomatik=%v %q", otomatik, satir.Ileti)
+	}
+	s := &sahte{ozet: yeni, alan: u.Imaj + "@" + yeni, guncelleme: "completed", dagitim: "done", saglik: "healthy", kodlar: kotu503}
+	d := &Denetci{Dokploy: s, Docker: s, GHCR: s, Saglik: s, Isaret: s, Iz: s}
+	if r := d.Dogrulama(t.Context(), u, p, 7, false); r.Gecti {
+		t.Error("yayından sonraki sağlık denetimi de bilgi sayıldı")
+	}
+}
+
+// DisariYok yalnız sunucudaki her şey yerindeyken ve sitenin hiç kötü yanıtı yokken doğrudur.
+func TestDisariYok(t *testing.T) {
+	u, _ := politika.UrunBul("skymail-frontend")
+	yeni := "sha256:" + strings.Repeat("d", 64)
+	iyi, kopuk := []int{200, 200, 200}, func() (string, error) { return "", errors.New("dial tcp 192.0.2.1:443") }
+	for ad, tc := range map[string]struct {
+		s   sahte
+		bek bool
+	}{
+		"site hiç yok":                {sahte{sayfa: kopuk}, true},
+		"yalnız sayfa yok":            {sahte{kodlar: iyi, sayfa: kopuk}, true},
+		"sağlık yok, sayfa eski":      {sahte{sayfa: func() (string, error) { return "baska", nil }}, false},
+		"sağlık 503, sayfa yok":       {sahte{kodlar: []int{503, 503, 503, 503, 503, 503, 503, 503, 503}, sayfa: kopuk}, false},
+		"görev sağlıksız, site yok":   {sahte{saglik: "unhealthy", sayfa: kopuk}, false},
+		"dağıtım sürüyor, site yok":   {sahte{dagitim: "running", sayfa: kopuk}, false},
+		"sunucu okunamıyor, site yok": {sahte{dockerHatasi: errors.New("docker: yok"), sayfa: kopuk}, false},
+		"her şey yerinde":             {sahte{kodlar: iyi}, false},
+	} {
+		s := tc.s
+		s.ozet, s.alan, s.guncelleme = yeni, u.Imaj+"@"+yeni, "completed"
+		if s.dagitim == "" {
+			s.dagitim = "done"
+		}
+		if s.saglik == "" {
+			s.saglik = "healthy"
+		}
+		d := &Denetci{Dokploy: &s, Docker: &s, GHCR: &s, Saglik: &s, Isaret: &s, Iz: &s}
+		if r := d.Dogrulama(t.Context(), u, plan.Urun{HedefOzet: yeni, KaynakSHA: kaynakSHA}, 7, false); r.DisariYok != tc.bek {
+			t.Errorf("%s: %v\n%s", ad, r.DisariYok, metin(r))
 		}
 	}
 }

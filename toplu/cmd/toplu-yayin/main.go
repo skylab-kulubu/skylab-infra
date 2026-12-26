@@ -9,6 +9,7 @@ import (
 	"os"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/skylab-kulubu/skylab-infra/agent/github"
@@ -73,15 +74,18 @@ func girdi(kip string) (akis.Girdi, error) {
 	if hedef != "" && !sha.MatchString(hedef) {
 		return g, errors.New("kaynak_sha tam commit özeti olmalı")
 	}
-	switch os.Getenv("GERI_AL") {
-	case "true":
-		if hedef == "" {
-			return g, errors.New("geri alma için kaynak_sha zorunlu")
+	duzeltme := false
+	for ad, x := range map[string]*bool{"GERI_AL": &g.GeriAl, "DUZELTME": &duzeltme} {
+		switch os.Getenv(ad) {
+		case "true":
+			*x = true
+		case "false":
+		default:
+			return g, errors.New(strings.ToLower(ad) + " yalnız true ya da false olabilir")
 		}
-		g.GeriAl = true
-	case "false":
-	default:
-		return g, errors.New("geri_al yalnız true ya da false olabilir")
+	}
+	if g.GeriAl && hedef == "" {
+		return g, errors.New("geri alma için kaynak_sha zorunlu")
 	}
 	f, err := os.Open("ekip.liste")
 	if err != nil {
@@ -92,7 +96,7 @@ func girdi(kip string) (akis.Girdi, error) {
 	if err != nil {
 		return g, errors.New("ekip.liste okunamadı veya geçersiz")
 	}
-	g.Urunler = []akis.Istek{{Ad: "skymail-frontend", KaynakSHA: hedef}}
+	g.Urunler = []akis.Istek{{Ad: "skymail-frontend", KaynakSHA: hedef, Duzeltme: duzeltme}}
 	g.AjanSurumu = akis.AjanSurumu
 	g.Simdi = time.Now().UTC()
 	return g, nil

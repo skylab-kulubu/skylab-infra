@@ -16,6 +16,7 @@ const AjanSurumu = "v0.1.0"
 type Istek struct {
 	Ad        string
 	KaynakSHA string // Boşsa son uygun main commit'i seçilir. Geri alırken zorunludur.
+	Duzeltme  bool   // Site şu an sağlıksız ve yayın onu düzeltiyor. Plana ve onay metnine yazılır.
 }
 
 type Girdi struct {

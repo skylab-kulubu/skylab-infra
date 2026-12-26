@@ -96,6 +96,8 @@ yazılır: ağ hatası metni sunucunun yerel adresini taşıyabilir.
 
 - `hedef_ozet`: main'de test edilmiş imajın özeti; production'a yalnız bu dağıtılır. `onceki_ozet` ve
   `onceki_production`: yayından önceki durum (arada başka bir yayın girdiyse durmak ve geri dönmek için).
+- Üründe isteğe bağlı `"duzeltme": true`: site yayından önce zaten sağlıksız, yayın onu düzeltiyor (aşağıda "Düzeltme
+  yayını"). Yazılmamışsa yanlıştır. İşareti yayını başlatan kişi koyar, onay metninde görünür; ajan kendisi koymaz.
 - `sonra`: yayından birkaç saat sonra yeniden koşulacak salt okur denetimler.
 - Ürünün Dokploy uygulaması, imajı ve sağlık adresi plandan değil, ajanın gömülü kataloğundan gelir. İlk aşamada
   katalogda yalnız `skymail-frontend` var; öbürleri hatta girdikçe eklenir.
@@ -198,12 +200,16 @@ Toplu yayın kaydı için adımlar:
    da planın süresi dolduysa ajan yazmadan durur.
 4. **Uygulama**, ürün başına (ortak kilit altında, doğrulama ya da geri dönüş bitene dek):
    GHCR `:production`, production dalının izi, imaj alanı ve koşan görevler plandakiler olsun; Dokploy'da süren ya da
-   sırada bekleyen bir dağıtım olmasın; site dışarıdan zaten sağlıklı, sayfası da derleme işaretiyle açılıyor olsun; yarım yayın işareti diske yazılsın; imaj
-   alanı özetle yazılıp geri okunsun; dağıtım istensin; görevler yeni özette ve sağlıklı olsun; son denetimler geçsin.
-   Dokploy meşgulse ya da siteye o an bağlanılamıyorsa kilit bırakılır, sonra yeniden denenir.
+   sırada bekleyen bir dağıtım olmasın; site dışarıdan zaten sağlıklı, sayfası da derleme işaretiyle açılıyor olsun;
+   yarım yayın işareti diske yazılsın; imaj alanı özetle yazılıp geri okunsun; dağıtım istensin; görevler yeni özette ve
+   sağlıklı olsun; son denetimler geçsin. Dokploy meşgulse ya da siteye o an bağlanılamıyorsa kilit bırakılır, sonra
+   yeniden denenir. Site kötü yanıt veriyorsa da öyle, ama en çok 5 dakika: imaj terfi etmiştir, tek bir yanlış yanıt
+   yüzünden sunucuya yazılmadan kalmasın. Beş dakika aralıksız kötüyse ajan yazmadan durur.
 5. **Geri dönüş**: denetim tutmazsa ürün hazırlıkta koşan özete döner ve o da doğrulanır; yayın düşmüş sayılır. Göçlü
    ürün kendiliğinden geri dönmez. Araya başka bir yayın girdiyse geri de dönülmez. Yayının özeti önceden de koşuyorsa
-   dönülecek yer yoktur; ajan durur. Görevler zaten eski özette ve sağlıklıysa yalnız imaj alanı döner.
+   dönülecek yer yoktur; ajan durur. Görevler zaten eski özette ve sağlıklıysa, servis tanımı da o özete sabitse yalnız
+   imaj alanı döner. Tanım hâlâ `:production` diyorsa (Swarm kendisi geri dönmüş ya da dağıtım düşmüş olabilir) eski özet
+   yeniden dağıtılır: yoksa sonradan yeniden başlayan bir görev düşen imajla gelirdi.
 6. **Sonuç**: kayda bir `success` ya da `failure`, commit'e bir check run, düşmüşse platform sorumlusuna posta. GitHub'a
    ulaşılamazsa sonuç günlükte durur ve yeniden denenir (durum 24 saat, check run ve posta bir saat).
 
@@ -211,17 +217,26 @@ Kilit terfiden sonra da beklenirse kayda bir kez daha `queued` yazılır. Bu bir
 beklendiğini görür, toplu yayın `success` ya da `failure` gelene dek beklemeyi sürdürür.
 
 **Süreler** ürün başınadır (`uygula.UrunSureleri`). Göçsüz üründe yeni özet için en çok 10 dakika (dağıtım 4, yerleşme 4,
-doğrulama 2), tutmazsa geri dönüş için ayrıca 10 dakika. Siteye bağlanılamaması doğrulama süresince yinelenir; yanlış yanıt
-düşüştür. Süreler ajanın o işe başladığı andan sayılır, kapalı kaldığı zaman sayılmaz.
+doğrulama 2), tutmazsa geri dönüş için ayrıca 10 dakika. Yanlış yanıt düşüştür. Görevler yeni özette sağlıklıyken yalnız
+siteye dışarıdan bağlanılamıyorsa 10 dakikanın sonuna dek yinelenir ve geri dönülmez: eski imaj da aynı kesintinin
+arkasında kalırdı. Süre dolarsa yayın yarım kalmış sayılır, insan bakar. Süreler ajanın o işe başladığı andan sayılır,
+kapalı kaldığı zaman sayılmaz.
 
 **Dokploy kuyruğu** bütün uygulamalar için ortaktır ve dağıtımları tek tek işler. Ajan isteğinden sonra araya başka bir
 uygulama girerse sırada geçen süre yukarıdaki sürelerden sayılmaz. Sıra 5 dakikada gelmezse ya da Dokploy isteği
 kaybederse ajan isteği kuyruktan siler, imaj alanını eski özete döndürür ve yayını sonra yeniden dener; koşan görevlere
-dokunulmamıştır, düşüş sayılmaz. Üç denemede başlamazsa durur.
+dokunulmamıştır, düşüş sayılmaz. Üç denemede başlamazsa durur. Geri dönüşte istek silinmez: sırası gelince eski imajı
+dağıtır ve sonuç metni bunu söyler.
 
 **Önceki yayın geri alındıysa** GHCR `:production` düşen imajda, sunucu eski özette kalır. Sonraki yayın (düzeltme ya da
-geri alma) yine de çıkabilir; tutmazsa düşen imaja değil koşan özete dönülür. Site o sırada dışarıdan sağlıksızsa ajan
-yazmaz; o durumda düzeltme sihirbazla çıkar.
+geri alma) yine de çıkabilir; tutmazsa düşen imaja değil koşan özete dönülür.
+
+**Düzeltme yayını.** Site yayından önce zaten sağlıksızsa olağan bir yayın çıkmaz: hazırlık düşer. Düzeltme bu durumda
+yayını başlatırken konan açık bir işaretle çıkar (`"duzeltme": true`); onaylayan kişi onu onay metninde görür. İşaretli
+üründe yayından önceki görev ve site sağlığı yalnız bilgi olarak yazılır, hiç koşan görev olmaması da yayını durdurmaz.
+Yayın tutmazsa ajan kendiliğinden geri dönmez: eski imaj da bozuktu, durur ve insan bakar. Öbür kapılar (özetler, imaj
+alanı, dalın izi, Dokploy kuyruğu) ve yayından sonraki denetimler aynen kalır. Toplu yayın sihirbazı hatta alınmış bir
+ürünü yayımlamaz; bozuk siteyi düzeltmenin olağan yolu budur.
 
 **Ajan arada ölürse** dağıtım Dokploy'da sürer. Yeniden başlayan ajan kilidi alır, yarım yayın işaretini görür, önce
 Dokploy'daki dağıtımın durumunu ve koşan özeti okur; aynı dağıtımı ikinci kez istemez. Okunamayan bir kaynağı süresi

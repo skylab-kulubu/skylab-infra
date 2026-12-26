@@ -23,6 +23,10 @@ on:
         description: "Geri alma planını doğrula (kaynak_sha zorunlu)"
         type: boolean
         default: false
+      duzeltme:
+        description: "Site şu an sağlıksız, bu yayın onu düzeltiyor (kendiliğinden geri dönülmez)"
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -36,6 +40,7 @@ env:
   KAYNAK_SHA: ${{ inputs.kaynak_sha }}
   YASAK_GOC: ${{ inputs.yasak_goc }}
   GERI_AL: ${{ inputs.geri_al }}
+  DUZELTME: ${{ inputs.duzeltme }}
 
 jobs:
   plan:

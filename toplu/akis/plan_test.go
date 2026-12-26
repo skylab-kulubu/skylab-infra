@@ -233,6 +233,39 @@ func TestGeriAlmaAyriOnayGerektirir(t *testing.T) {
 	}
 }
 
+// Düzeltme işareti yalnız başlatan kişinin seçiminden gelir, plana ve onay metnine geçer, onaydan sonra değişemez.
+func TestDuzeltmeIsareti(t *testing.T) {
+	g := istek()
+	olagan := hazir(t, g)
+	if bytes.Contains(olagan.Plan, []byte("duzeltme")) || strings.Contains(olagan.OnayMetni, "Düzeltme") {
+		t.Fatal("işaretsiz planda düzeltme izi var")
+	}
+	isaretli := func(x Girdi) ([]Kanit, error) {
+		k, err := ornek(x)
+		k[0].Urun.Duzeltme = true
+		return k, err
+	}
+	if c, err := Hazirla(t.Context(), g, okuma(isaretli)); err != nil || !bytes.Equal(c.Plan, olagan.Plan) {
+		t.Fatal("işaret kaynaktan alındı")
+	}
+	g.Urunler[0].Duzeltme = true
+	c := hazir(t, g)
+	p, err := plan.Ayristir(c.Plan)
+	if err != nil || !p.Urunler[0].Duzeltme || c.KanitOzeti == olagan.KanitOzeti ||
+		!strings.Contains(c.OnayMetni, "**Düzeltme yayını: site şu an sağlıksız.**") {
+		t.Fatalf("işaret plana ya da onay metnine geçmedi: %v", err)
+	}
+	if _, err := Dogrula(t.Context(), g, okuma(ornek), c.Plan, c.Ozet, c.KanitOzeti); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Dogrula(t.Context(), istek(), okuma(ornek), c.Plan, c.Ozet, c.KanitOzeti); err == nil {
+		t.Fatal("işaretsiz koşu işaretli planı kabul etti")
+	}
+	if _, err := Dogrula(t.Context(), g, okuma(ornek), olagan.Plan, olagan.Ozet, olagan.KanitOzeti); err == nil {
+		t.Fatal("işaretli koşu işaretsiz planı kabul etti")
+	}
+}
+
 func TestOkuyucuTutarsizKanitDondurursePlanOlusmaz(t *testing.T) {
 	for ad, degistir := range map[string]func(*Kanit){
 		"katalog":              func(k *Kanit) { k.Urun.Ad = "baska" },

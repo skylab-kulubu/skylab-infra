@@ -76,6 +76,8 @@ type Sonuc struct {
 	Satirlar []rapor.Satir
 	Gecti    bool
 	Gecici   bool
+	// DisariYok: geçici sonucun tek nedeni siteye dışarıdan bağlanılamaması; sunucudaki her şey yerinde ve sağlıklı.
+	DisariYok bool
 	// Kosan yalnız hazırlıkta doludur: yayından önce koşan özet. Yayın tutmazsa geri dönülecek yer budur.
 	Kosan string
 }
@@ -93,7 +95,7 @@ func (t *toplayici) iyi(ileti string, a ...any) {
 }
 
 func (t *toplayici) kotu(ileti string, a ...any) {
-	t.s.Gecti = false
+	t.s.Gecti, t.s.DisariYok = false, false
 	t.s.Satirlar = append(t.s.Satirlar, rapor.Yeni(t.adim, t.urun, rapor.Kaldi, fmt.Sprintf(ileti, a...)))
 }
 
@@ -102,12 +104,31 @@ func (t *toplayici) gecici(ileti string, a ...any) {
 	t.s.Satirlar = append(t.s.Satirlar, rapor.Yeni(t.adim, t.urun, rapor.Bekle, fmt.Sprintf(ileti, a...)))
 }
 
+// ekle başka bir toplayıcının sonucunu katar. yalnizBilgi ise satırları bilgiye çevirir, sonucu değiştirmez.
+func (t *toplayici) ekle(s Sonuc, yalnizBilgi bool) {
+	for _, x := range s.Satirlar {
+		if yalnizBilgi && (x.Sonuc == rapor.Kaldi || x.Sonuc == rapor.Bekle) {
+			x.Sonuc = rapor.Bilgi
+		}
+		t.s.Satirlar = append(t.s.Satirlar, x)
+	}
+	if !yalnizBilgi {
+		t.s.Gecti, t.s.Gecici = t.s.Gecti && s.Gecti, t.s.Gecici || s.Gecici
+	}
+}
+
 func (t *toplayici) okunamadi(ileti string, a ...any) {
 	if t.canli {
 		t.gecici(ileti, a...)
 		return
 	}
 	t.kotu(ileti, a...)
+}
+
+// baglanilamadi siteye dışarıdan bağlanılamadığını yazar: sitenin yanıtı değildir, geçicidir.
+func (t *toplayici) baglanilamadi(ileti string) {
+	t.s.DisariYok = t.s.Gecti || t.s.DisariYok
+	t.gecici("%s", ileti)
 }
 
 func (t *toplayici) bilgi(ileti string, a ...any) {
@@ -146,8 +167,12 @@ func (d *Denetci) uygulama(ctx context.Context, t *toplayici, u politika.Urun) (
 }
 
 // gorevler koşan görevlerin tek bir özette ve sağlıklı olduğunu denetler ve o özeti verir. beklenen boşsa özetin hangisi
-// olduğuna çağıran bakar.
-func (d *Denetci) gorevler(ctx context.Context, t *toplayici, u politika.Urun, beklenen string) string {
+// olduğuna çağıran bakar. sagliksizOlabilir ise görevlerin eksik ya da sağlıksız olması yalnız bilgidir.
+func (d *Denetci) gorevler(ctx context.Context, t *toplayici, u politika.Urun, beklenen string, sagliksizOlabilir bool) string {
+	kotu, gecici, okunamadi := t.kotu, t.gecici, t.okunamadi
+	if sagliksizOlabilir {
+		kotu, gecici, okunamadi = t.bilgi, t.bilgi, t.bilgi
+	}
 	g, err := d.Docker.KosanGorevler(ctx, u.Uygulama, u.Imaj)
 	if err != nil {
 		t.okunamadi("koşan görevler okunamadı (%s)", hataSinifi(err))
@@ -162,12 +187,12 @@ func (d *Denetci) gorevler(ctx context.Context, t *toplayici, u politika.Urun, b
 	}
 	switch {
 	case len(g) == 0:
-		t.kotu("koşan görev yok")
+		kotu("koşan görev yok")
 		return ""
 	case tek == "" && len(acilan) > 0:
 		t.kotu("koşan görevler beklenen özette değil (%d görev, %d farklı özet)", len(g), len(oz))
 	case len(acilan) < len(g):
-		t.okunamadi("%d/%d görevin kabı açık değil", len(g)-len(acilan), len(g))
+		okunamadi("%d/%d görevin kabı açık değil", len(g)-len(acilan), len(g))
 	default:
 		t.iyi("%d görev %s özetinde", len(g), rapor.KisaOzet(tek))
 	}
@@ -184,11 +209,11 @@ func (d *Denetci) gorevler(ctx context.Context, t *toplayici, u politika.Urun, b
 	case saglikli == len(g):
 		t.iyi("%d/%d görev sağlıklı", saglikli, len(g))
 	case saglikli+basliyor == len(g):
-		t.gecici("%d/%d görev sağlıklı, %d görevin sağlık denetimi başlıyor", saglikli, len(g), basliyor)
+		gecici("%d/%d görev sağlıklı, %d görevin sağlık denetimi başlıyor", saglikli, len(g), basliyor)
 	case saglikli+basliyor == len(acilan):
 		// Kapsız görev yukarıda yazıldı.
 	default:
-		t.kotu("%d/%d görev sağlıklı", saglikli, len(g))
+		kotu("%d/%d görev sağlıklı", saglikli, len(g))
 	}
 	return tek
 }
@@ -200,6 +225,8 @@ func (d *Denetci) gorevler(ctx context.Context, t *toplayici, u politika.Urun, b
 // Koşan özet GHCR'daki :production'dan farklı olabilir: önceki yayın terfi etmiş ama sunucuya hiç yazılmamış ya da geri
 // alınmıştır. O durumda da yayın çıkabilir (düzeltme ya da geri alma yayını); geri dönülecek yer plandaki değil koşan
 // özettir. Yeter ki sunucu kendi içinde tutarlı olsun: bütün görevler tek özette, imaj alanı :production ya da o özet.
+//
+// Plan düzeltme yayınıysa site zaten sağlıksızdır: görevlerin ve sitenin sağlığı yalnız bilgi olarak yazılır.
 func (d *Denetci) Hazirlik(ctx context.Context, u politika.Urun, p plan.Urun, golge bool) Sonuc {
 	t := &toplayici{adim: "hazirlik", urun: u.Ad, canli: !golge, s: Sonuc{Gecti: true}}
 	prod, err := d.GHCR.Ozet(ctx, u.Imaj, "production")
@@ -220,7 +247,13 @@ func (d *Denetci) Hazirlik(ctx context.Context, u politika.Urun, p plan.Urun, go
 	} else if !strings.HasPrefix(s.Imaj, u.Imaj+":production") && !strings.HasPrefix(s.Imaj, u.Imaj+"@sha256:") {
 		t.kotu("Swarm servisinin imajı bu ürünün değil")
 	}
-	t.s.Kosan = d.gorevler(ctx, t, u, "")
+	t.s.Kosan = d.gorevler(ctx, t, u, "", p.Duzeltme)
+	if ozet, var_ := strings.CutPrefix(a.Imaj, u.Imaj+"@"); p.Duzeltme && t.s.Gecti && t.s.Kosan == "" {
+		// Hiç görev koşmuyor. Yayından önceki özet, Dokploy'un dağıtacağı imajdır.
+		if t.s.Kosan = p.OncekiOzet; var_ {
+			t.s.Kosan = ozet
+		}
+	}
 	if okundu && t.s.Kosan != "" {
 		switch a.Imaj {
 		case u.Imaj + ":production", u.Imaj + "@" + t.s.Kosan:
@@ -236,25 +269,31 @@ func (d *Denetci) Hazirlik(ctx context.Context, u politika.Urun, p plan.Urun, go
 	default:
 		t.bilgi("koşan özet :production değil: önceki yayın geri alınmış ya da sunucuya yazılmamış; geri dönüş %s özetine", rapor.KisaOzet(t.s.Kosan))
 	}
+	if p.Duzeltme {
+		t.bilgi("düzeltme yayını: site yayından önce sağlıksız; otomatik geri dönüş yok")
+	}
 	if t.canli && t.s.Gecti {
-		d.disOnce(ctx, t, u)
+		d.disOnce(ctx, t, u, p)
 	}
 	return t.s
 }
 
 // YazimOncesi ilk yazımdan hemen önce sitenin dışarıdan sağlıklı olduğunu ve sayfasındaki derleme işaretinin
 // okunabildiğini doğrular. Şimdiden tutmuyorsa yayından sonraki aynı denetim de tutmaz ve sağlam bir yayın geri alınırdı.
-func (d *Denetci) YazimOncesi(ctx context.Context, u politika.Urun) Sonuc {
+// Düzeltme yayınında yalnız bilgi yazar.
+func (d *Denetci) YazimOncesi(ctx context.Context, u politika.Urun, p plan.Urun) Sonuc {
 	t := &toplayici{adim: "yazim-oncesi", urun: u.Ad, canli: true, s: Sonuc{Gecti: true}}
-	d.disOnce(ctx, t, u)
+	d.disOnce(ctx, t, u, p)
 	return t.s
 }
 
-func (d *Denetci) disOnce(ctx context.Context, t *toplayici, u politika.Urun) {
-	d.disSaglik(ctx, t, u)
-	if t.s.Gecti {
-		d.derlemeIsareti(ctx, t, u, "")
+func (d *Denetci) disOnce(ctx context.Context, t *toplayici, u politika.Urun, p plan.Urun) {
+	dis := &toplayici{adim: t.adim, urun: t.urun, canli: true, s: Sonuc{Gecti: true}}
+	d.disSaglik(ctx, dis, u)
+	if dis.s.Gecti {
+		d.derlemeIsareti(ctx, dis, u, "")
 	}
+	t.ekle(dis.s, p.Duzeltme)
 }
 
 // HedefteMi koşan görevlerin hepsinin plandaki hedef özette olup olmadığını ucuzca söyler (gölge kipte sihirbazın
@@ -301,8 +340,11 @@ func (d *Denetci) Dogrulama(ctx context.Context, u politika.Urun, p plan.Urun, k
 	if t.s.Gecici {
 		return t.s
 	}
+	d.disSaglik(ctx, t, u)
+	d.derlemeIsareti(ctx, t, u, p.KaynakSHA)
+	// En sonda, canlı kipte yalnız gerisi geçtiyse: çağıran yinelerken GitHub'ın kimliksiz okuma sınırı dolmasın.
 	iz := fmt.Sprintf("(toplu %d)", kosu)
-	if d.Iz != nil {
+	if d.Iz != nil && (golge || t.s.Gecti) {
 		konu, err := d.Iz.ProductionKonusu(ctx, u.Ad)
 		switch {
 		case err == nil && strings.Contains(konu, iz):
@@ -315,8 +357,6 @@ func (d *Denetci) Dogrulama(ctx context.Context, u politika.Urun, p plan.Urun, k
 			t.kotu("production dalının başı bu toplu yayının izini taşımıyor; araya başka yayın girmiş olabilir")
 		}
 	}
-	d.disSaglik(ctx, t, u)
-	d.derlemeIsareti(ctx, t, u, p.KaynakSHA)
 	return t.s
 }
 
@@ -370,7 +410,7 @@ func (d *Denetci) dagitim(ctx context.Context, t *toplayici, u politika.Urun, oz
 	} else {
 		t.iyi("Swarm güncellemesi tamam")
 	}
-	d.gorevler(ctx, t, u, ozet)
+	d.gorevler(ctx, t, u, ozet, false)
 }
 
 // swarmDurumu Swarm güncelleme durumunu bilinen adlarla sınırlar.
@@ -408,7 +448,7 @@ func (d *Denetci) disSaglik(ctx context.Context, t *toplayici, u politika.Urun) 
 		case err == nil && kod == u.SaglikKod:
 			ardisik++
 		case err != nil && t.canli:
-			t.gecici("dış sağlık adresine bağlanılamadı")
+			t.baglanilamadi("dış sağlık adresine bağlanılamadı")
 			return
 		default:
 			ardisik = 0
@@ -451,7 +491,7 @@ func (d *Denetci) derlemeIsareti(ctx context.Context, t *toplayici, u politika.U
 		ardisik = 0
 		var yanit *YanitHatasi
 		if err != nil && !errors.As(err, &yanit) && t.canli {
-			t.gecici("sayfaya bağlanılamadı")
+			t.baglanilamadi("sayfaya bağlanılamadı")
 			return
 		}
 		switch {
@@ -533,6 +573,9 @@ func GeriAlma(u politika.Urun, p plan.Urun) (otomatik bool, satir rapor.Satir) {
 	if p.OncekiOzet == p.HedefOzet {
 		return false, rapor.Yeni("geri-alma", u.Ad, rapor.Bilgi, "elle: yayından önce de aynı özet koşuyordu; dönülecek başka bir özet yok")
 	}
+	if p.Duzeltme {
+		return false, rapor.Yeni("geri-alma", u.Ad, rapor.Bilgi, "elle: düzeltme yayını; site yayından önce de sağlıksızdı, eski imaja dönmek onu düzeltmez")
+	}
 	if !u.Goc {
 		return true, rapor.Yeni("geri-alma", u.Ad, rapor.Bilgi,
 			fmt.Sprintf("otomatik: imaj alanı yayın öncesi özete (%s), dağıtım, doğrulama", rapor.KisaOzet(p.OncekiOzet)))
@@ -542,7 +585,9 @@ func GeriAlma(u politika.Urun, p plan.Urun) (otomatik bool, satir rapor.Satir) {
 }
 
 // GitHubIz ürün deposunun production dalının başındaki commit'in konusunu GitHub'dan kimliksiz okur (ürün depoları
-// herkese açık; ajanın App'i ürün depolarını göremez). Saatte 60 istek sınırı yeter: yayın başına ürün başına bir okuma.
+// herkese açık; ajanın App'i ürün depolarını göremez). GitHub kimliksiz okumayı adres başına saatte 60 istekle sınırlar ve
+// sunucunun adresi başka işlerle ortaktır. Bu yüzden öbür denetimler geçmeden okunmaz. Sınır dolduysa ilk yazımdan önce
+// beklenir, yazım başladıktan sonra yalnız bilgi yazılır.
 type GitHubIz struct {
 	Taban string
 	HTTP  *http.Client
