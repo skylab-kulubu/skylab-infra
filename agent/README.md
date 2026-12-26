@@ -4,8 +4,8 @@ Production sunucusunda çalışacak küçük bir servis. Onaylayıcı GitHub'da 
 kendisi çeker ve sunucuda uygular; sunucuya dışarıdan gelen bir bağlantı açılmaz, kimse SSH ile komut koşmaz. Kararın
 gerekçesi ve sektörle karşılaştırması: [ADR 0105](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0105-production-changes-go-through-an-approved-github-pipeline-and-a-pull-agent-applies-them-on-the-server.md).
 
-Bugün **gölge kip**: ajan doğrular, hesaplar ve raporlar, hiçbir şeye yazmaz. Yayınları hâlâ sihirbazlar yapar; ajanın
-sonucu onlarınkiyle karşılaştırılır (bilet 06, 12).
+Sunucuda bugün **gölge kip** koşar: ajan doğrular, hesaplar ve raporlar, hiçbir şeye yazmaz. Yayınları hâlâ sihirbazlar
+yapar; ajanın sonucu onlarınkiyle karşılaştırılır. **Canlı kip** kodda vardır ve iki anahtarla kapalıdır.
 
 ## Paketler
 
@@ -16,7 +16,7 @@ sonucu onlarınkiyle karşılaştırılır (bilet 06, 12).
 | `plan` | Onaylanan plan dosyası (`plan.json`): katı okuma ve özet |
 | `kayit` | Bir dağıtım kaydının ajanın işi ve onaylı olduğunu doğrulama |
 | `kilit` | Sihirbazlarla ortak yayın kilidi ve "şu an başka bir iş koşuyor, bekle" denetimleri |
-| `gunluk` | Sunucudaki kalıcı günlük: kayıtlar, adım sonuçları, plan, sonra denetimleri, kurtarma işareti |
+| `gunluk` | Sunucudaki kalıcı günlük: kayıtlar, adım sonuçları, plan, sonra denetimleri, yarım yayın ve kurtarma işaretleri |
 | `adim` | İşi adım adım koşturma ve ajan yeniden başlarsa kaldığı yerden sürme |
 | `rapor` | GitHub'a giden izinli özet satırları, sunucudaki tam günlük, hata postası |
 | `motor` | Ayar motorlarının ortak arayüzü (plan, uygula, drift) |
@@ -24,7 +24,9 @@ sonucu onlarınkiyle karşılaştırılır (bilet 06, 12).
 | `motor/tofu/denetim`, `arac`, `sabitler` | Yapılandırmanın güvenlik kuralları (CI ve sunucu), OpenTofu ve sağlayıcının özet doğrulamalı kurulumu, gömülü sürüm ve özetler |
 | `icerik` | Onaylı commit'in ayar dizinlerini GitHub arşivinden alıp salt okur açar |
 | `sunucu` | Bir ürün için yayından önceki ve sonraki salt okur denetimler; doğrulama düşerse geri dönüş kararı |
-| `dokploy`, `docker`, `ghcr`, `openbao` | Dokploy API'si, Docker (Swarm), GHCR ve OpenBao'yu okuyan istemciler (yalnız GET; OpenBao'ya giriş) |
+| `uygula` | Canlı kipte production'a yazan tek yer: ürünü onaylı özete getirir, doğrular, tutmazsa önceki özete döndürür |
+| `dokploy` | Dokploy API'si: okuma ve yalnız iki yazma (imaj alanı, dağıtım) |
+| `docker`, `ghcr`, `openbao` | Docker (Swarm), GHCR ve OpenBao'yu okuyan istemciler (yalnız GET; OpenBao'ya giriş) |
 | `ajan` | Ana döngü: yoklama, doğrulama, günlüğe alma, adımlar, sürme, sonra denetimleri |
 | `cmd/skylab-deployer` | Komut (servis) |
 | `internal/sahtegithub` | Testlerdeki sahte GitHub (yazım çağrılarını sayar) |
@@ -123,8 +125,10 @@ Ajan ve sihirbazlar sunucuya aynı anda yazmasın diye ikisi de aynı kilidi al�
 | Yazan bir sihirbaz adımı | açıklaması `SKY LAB ` ile başlayan geçici bir systemd servisi ya da zamanlayıcısı etkin (kanonik kütüphanenin uzun adımları ve bağlantı koparsa ayarı geri alan zamanlayıcılar; ön plandaki sihirbaz ölse de birim sürer) |
 | Aylık bakım (her ayın ilk pazartesi 22:00) | adı `skylab-aylik-bakim` ile başlayan bir servis etkin (zamanlayıcısı bekletmez) |
 
-Birimler okunamazsa da beklenir. Ajanın kendi birimleri (`skylab-deployer` önekli) bekletmez; ajanın yazan işleri
-`skylab-deployer-<iş>.service` birimlerinde, yalnız kilit tutulurken koşar (canlı kip). Rotator kilidinin ve ortak
+Birimler okunamazsa da beklenir. Ajanın kendi birimleri (`skylab-deployer` önekli) bekletmez. Ajanın uzun komut koşan
+yazan işleri (ör. veritabanı göçü) `skylab-deployer-<iş>.service` birimlerinde, yalnız kilit tutulurken koşar. Dokploy'a
+giden iki kısa istek ajanın kendi sürecinden çıkar: süreç ölürse kilidiyle birlikte ölür, kilitsiz bir yazıcı kalmaz.
+Dağıtımın kendisi Dokploy'da sürdüğü için yarım yayın işareti ilk yazımdan önce diske yazılır. Rotator kilidinin ve ortak
 kilidin durumu kilidi almadan, çekirdeğin kilit tablosundan (`/proc/locks`) okunur: bir anlığına almak bile o anda
 başlayan bir sihirbazı ya da rotasyonu durdurabilirdi. Gölge kipte ajanın ana döngüsü ortak kilidi hiç almaz, yalnız
 durumunu okur; sihirbazın yayını sırasında yanında koşabilsin. Veritabanına dokunan okumalar (göçlü ürünlerin hazırlığındaki döküm,
@@ -139,7 +143,8 @@ Günlük `/var/lib/skylab-deployer/gunluk` altındadır (dizinler 0700, dosyalar
 <dağıtım>/plan.json        onaylanan plan
 <dağıtım>/adimlar.jsonl    adım adım sonuç ve kanıt
 <dağıtım>/sonra.json       yayından saatler sonra yapılacak denetimler
-<dağıtım>/elle-kurtarildi  kurtarma sihirbazının işareti (bilet 28): "tamamlandi" ya da "geri-donuldu"
+<dağıtım>/yarim-yazim.json ajan production'a yazmaya başladı, sonuç henüz doğrulanmadı (yalnız canlı kip)
+<dağıtım>/elle-kurtarildi  kurtarma sihirbazının işareti: "tamamlandi" ya da "geri-donuldu"
 sahip/<tür>-<koşu>-<deneme>  bu onayın hangi kayda verildiği (içinde kayıt kimliği)
 ayar-plan/<koşu>-<deneme>.json  ajanın o ayar koşusu için hesapladığı planın özeti ve anı
 ```
@@ -171,11 +176,64 @@ rastgele üretilmiş bir sırla aynı görünür). Uymayan ileti
 `[ayrıntı sunucu günlüğünde]` olur. Ayrıntı sunucuda `/var/log/skylab-deployer/` altındaki 0600 tam günlükte kalır.
 Hata postası yalnız platform sorumlusuna, bugünkü uyarı yolundan (`openbao-rotate --send-alert`) gider; gölge kipte posta yoktur.
 
+## Canlı kip
+
+İki anahtar birlikte açılmadıkça ajan hiçbir şey yazmaz ve ikisi de varsayılan kapalıdır:
+
+- **Genel anahtar:** `-kip canli` (varsayılan `golge`).
+- **Ürün anahtarı:** `-canli-urunler <ad,ad>` (varsayılan boş). Yalnız katalogda `CanliOlabilir` olan ürün kabul edilir;
+  bugün bir tane var: `skymail-frontend`.
+
+Eksik ya da çelişen ayarda ajan gölgeye düşmez, başlamaz. Planında anahtarı kapalı tek bir ürün bile olan yayın bütünüyle
+gölgede izlenir. Bir kaydın kipi alındığı anda günlüğe yazılır ve değişmez. Anahtar yayın sürerken kapatılırsa ajan o
+kayda dokunmaz; kayıt "sürüyor" kalır. Ayar, plan ve görev kayıtları canlı kipte de yalnız hesaplanır.
+
+Toplu yayın kaydı için adımlar:
+
+1. **Hazırlık** (ortak kilit altında): planın süresi dolmamış, yarım kalmış bir yayın yok, Dokploy anahtarı kabul ediyor,
+   ürün başına yayın öncesi denetimler geçiyor. O an okunamayan bir kaynak en çok bir saat beklenir. Kilit ilk kez
+   beklenirse kayda bir kez `queued` yazılır.
+2. **"hazırlık tamam"**: kayda `in_progress` yazılır. Kilit bırakılır.
+3. **Terfi**: toplu yayının imajı terfi ettirip aynı kayda "terfi tamam" yazması beklenir. Hazırlık üç saatten eskiyse ya
+   da planın süresi dolduysa ajan yazmadan durur.
+4. **Uygulama**, ürün başına (ortak kilit altında, doğrulama ya da geri dönüş bitene dek):
+   GHCR `:production`, production dalının izi, imaj alanı ve koşan görevler plandakiler olsun; Dokploy'da süren ya da
+   sırada bekleyen bir dağıtım olmasın; site dışarıdan zaten sağlıklı olsun; yarım yayın işareti diske yazılsın; imaj
+   alanı özetle yazılıp geri okunsun; dağıtım istensin; görevler yeni özette ve sağlıklı olsun; son denetimler geçsin.
+   Dokploy meşgulse ya da siteye o an bağlanılamıyorsa kilit bırakılır, sonra yeniden denenir.
+5. **Geri dönüş**: denetim tutmazsa ürün hazırlıkta koşan özete döner ve o da doğrulanır; yayın düşmüş sayılır. Göçlü
+   ürün kendiliğinden geri dönmez. Araya başka bir yayın girdiyse geri de dönülmez. Yayının özeti önceden de koşuyorsa
+   dönülecek yer yoktur; ajan durur. Görevler zaten eski özette ve sağlıklıysa yalnız imaj alanı döner.
+6. **Sonuç**: kayda bir `success` ya da `failure`, commit'e bir check run, düşmüşse platform sorumlusuna posta. GitHub'a
+   ulaşılamazsa sonuç günlükte durur ve yeniden denenir (durum 24 saat, check run ve posta bir saat).
+
+Terfiden sonra ajanın yazdığı ilk durum sonuçtur; toplu yayın bunu bekler. Bu yüzden uygulama sırasındaki kilit beklemesi
+dağıtım durumuna değil yalnız sunucudaki çıktıya yazılır.
+
+**Süreler** ürün başınadır (`uygula.UrunSureleri`). Göçsüz üründe yeni özet için en çok 10 dakika (dağıtım 4, yerleşme 4,
+doğrulama 2), tutmazsa geri dönüş için ayrıca 10 dakika. Siteye bağlanılamaması doğrulama süresince yinelenir; yanlış yanıt
+düşüştür. Süreler ajanın o işe başladığı andan sayılır, kapalı kaldığı zaman sayılmaz.
+
+**Dokploy kuyruğu** bütün uygulamalar için ortaktır ve dağıtımları tek tek işler. Ajan isteğinden sonra araya başka bir
+uygulama girerse sırada geçen süre yukarıdaki sürelerden sayılmaz. Sıra 5 dakikada gelmezse ya da Dokploy isteği
+kaybederse ajan isteği kuyruktan siler, imaj alanını eski özete döndürür ve yayını sonra yeniden dener; koşan görevlere
+dokunulmamıştır, düşüş sayılmaz. Üç denemede başlamazsa durur.
+
+**Önceki yayın geri alındıysa** GHCR `:production` düşen imajda, sunucu eski özette kalır. Sonraki yayın (düzeltme ya da
+geri alma) yine de çıkabilir; tutmazsa düşen imaja değil koşan özete dönülür. Site o sırada dışarıdan sağlıksızsa ajan
+yazmaz; o durumda düzeltme sihirbazla çıkar.
+
+**Ajan arada ölürse** dağıtım Dokploy'da sürer. Yeniden başlayan ajan kilidi alır, yarım yayın işaretini görür, önce
+Dokploy'daki dağıtımın durumunu ve koşan özeti okur; aynı dağıtımı ikinci kez istemez. Okunamayan bir kaynağı süresi
+dolana dek yeniden okur. Geri dönüş sırasında öldüyse dönüşü sürdürür.
+
+**Yayın yarım kaldıysa** (ne yeni ne eski özet doğrulanabildi ya da süre doldu) ajan durur, işaret yerinde kalır ve yeni
+bir yayın başlatmaz. İmaj terfi edilmiş ama sunucuya hiç yazılmamışsa sonuç satırı ve posta bunu ayrıca söyler. Kurtarma sihirbazı işi bitirip kendi işaretini koyunca ajan kaydı "elle kurtarıldı" diye kapatır.
+
 ## Gölge kipte ne yapar
 
-Bu sürüm yalnız gölge kipte çalışır; canlı kipi istemek komutun hata vermesine yol açar (canlı kip bilet 13). Yayını
-sihirbaz yapar, ajan aynı yayını yanında izler ve sonucu sunucuda basar; çıktı sihirbazınkiyle karşılaştırılır
-(pilot, bilet 12). Ajan sunucuya, Dokploy'a ya da GitHub'a hiçbir şey yazmaz; GitHub token'ı da yalnız okur.
+Yayını sihirbaz yapar, ajan aynı yayını yanında izler ve sonucu sunucuda basar; çıktı sihirbazınkiyle karşılaştırılır.
+Ajan sunucuya, Dokploy'a ya da GitHub'a hiçbir şey yazmaz; GitHub token'ı da yalnız okur.
 
 Toplu yayın kaydı için adımlar:
 
@@ -328,7 +386,8 @@ OpenTofu ve sağlayıcı yalıtımlı birimde (`skylab-tofu` kullanıcısı) ko�
 Ajanın GitHub App'i `skylab-deployer`'dır; anahtarı OpenBao'da `kv/ops` → `deployer/github-app` kaydındadır. Ajan bu
 anahtarla yalnız `skylab-infra` deposuna ve o anki kipin izinlerine daraltılmış bir saatlik token ister. Gölge kipin
 izinleri yalnız okumadır (`actions`, `contents`, `deployments`, `metadata`), yani gölge kipte GitHub'a yazmak token
-düzeyinde de olanaksızdır. Token yalnız bellekte durur, bitmeden 5 dakika önce yenilenir ve basıldığında `[gizli]`
+düzeyinde de olanaksızdır. Canlı kipte bunlara yalnız dağıtım durumu ve check run yazma eklenir (`deployments: write`,
+`checks: write`). Token yalnız bellekte durur, bitmeden 5 dakika önce yenilenir ve basıldığında `[gizli]`
 yazar. GitHub'ın verdiği token'ın izinleri ya da depoları istenenden farklıysa token kullanılmaz.
 
 ## Bilinen sınırlar

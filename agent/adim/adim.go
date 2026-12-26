@@ -113,13 +113,18 @@ func (y *Yurutucu) adim(ctx context.Context, a Adim, golge bool) error {
 	case !a.Yazar && var_ && son.Sonuc == gunluk.SonucGecti && !y.YenidenDenetle:
 		return nil
 	}
-	if a.Yazar {
+	// Zaten başlamış ya da bekleyen adım her yoklamada yeniden yazılmaz.
+	if a.Yazar && !(var_ && (son.Sonuc == gunluk.SonucBasladi || son.Sonuc == gunluk.SonucBekle)) {
 		if err := y.Kayit.AdimYaz(a.Ad, gunluk.SonucBasladi, ""); err != nil {
 			return err
 		}
 	}
 	kanit, err := a.Kos(ctx)
 	if err != nil {
+		if ctx.Err() != nil {
+			// Ajan duruyor: adım düşmedi, yarıda kaldı.
+			return err
+		}
 		var b *Bekle
 		if errors.As(err, &b) {
 			if !var_ || son.Sonuc != gunluk.SonucBekle || son.Kanit != b.Neden {
