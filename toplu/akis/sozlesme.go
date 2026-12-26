@@ -11,7 +11,7 @@ import (
 )
 
 // AjanSurumu planı okuyacak ajanın sürümüdür. Sunucuda kurulu sürümle aynı olmalı, ajan başka sürümün planını reddeder.
-const AjanSurumu = "v0.1.0"
+const AjanSurumu = "v0.6.0"
 
 type Istek struct {
 	Ad        string
