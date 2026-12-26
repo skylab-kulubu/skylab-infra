@@ -100,7 +100,7 @@ func (w *canliDunya) ajan(a *Ajan, dokployAdresi, githubAdresi string) {
 	a.Gunluk.Saat = w.saat
 	a.Dogrulayici.Saat = w.saat
 	a.Dokploy = dokp
-	a.Denetci = &sunucu.Denetci{Dokploy: dokp, Docker: w, GHCR: w, Saglik: w, Iz: w}
+	a.Denetci = &sunucu.Denetci{Dokploy: dokp, Docker: w, GHCR: w, Saglik: w, Isaret: w, Iz: w}
 	a.Saat = w.saat
 	sahip := a.OrtakKilit + ".sahip"
 	a.Canli = &Canli{Urunler: []string{"skymail-frontend"}, GitHub: yazan, Dokploy: dokp, Sureler: uygula.UrunSureleri,
@@ -256,6 +256,12 @@ func (w *canliDunya) KosanGorevler(context.Context, string, string) ([]docker.Go
 }
 func (w *canliDunya) Ozet(context.Context, string, string) (string, error)     { return w.prod, nil }
 func (w *canliDunya) ProductionKonusu(context.Context, string) (string, error) { return w.konu, nil }
+func (w *canliDunya) Derleme(context.Context, string) (string, error) {
+	if w.kosan == hedef {
+		return sahtegithub.SHA(0xc3), nil
+	}
+	return strings.Repeat("b", 40), nil
+}
 func (w *canliDunya) Kod(context.Context, string) (int, error) {
 	if w.simdi.Before(w.disKesik) {
 		return 0, errors.New("dial tcp 192.0.2.7:443")

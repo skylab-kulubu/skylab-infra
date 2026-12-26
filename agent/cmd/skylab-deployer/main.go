@@ -217,7 +217,7 @@ func calistir(ctx context.Context, komut string, a ayar, cikti io.Writer) error 
 		OrtakKilit:  kilit.OrtakKilit,
 		ProcLocks:   kilit.ProcLocks,
 		Dokploy:     dp,
-		Denetci: &sunucu.Denetci{Dokploy: dp, Docker: dk, GHCR: &ghcr.Istemci{}, Saglik: sunucu.HTTPSaglik{},
+		Denetci: &sunucu.Denetci{Dokploy: dp, Docker: dk, GHCR: &ghcr.Istemci{}, Saglik: sunucu.HTTPSaglik{}, Isaret: sunucu.HTTPSaglik{},
 			Iz: sunucu.GitHubIz{}, SaglikAraligi: 5 * time.Second},
 		Motorlar:       motorlar,
 		Icerik:         ic,

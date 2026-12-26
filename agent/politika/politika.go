@@ -187,6 +187,9 @@ type Urun struct {
 	// Saglik: dışarıdan çağrılan sağlık adresi; yayından sonra üç kez art arda SaglikKod dönmeli.
 	Saglik    string
 	SaglikKod int
+	// Isaretli: ön yüzün oturumsuz açılan bir sayfası. Next.js her dosya adresine derlemenin adını koyar (dpl=<commit>);
+	// yayından sonra plandaki kaynak commit görünmeli. Boşsa bakılmaz.
+	Isaretli string
 	// CanliOlabilir: ajanın bu ürünü canlı kipte uygulamasına izin verilebilir. Tek başına açmaz; sunucudaki iki anahtar
 	// (-kip canli ve -canli-urunler) da gerekir.
 	CanliOlabilir bool
@@ -197,7 +200,8 @@ var katalog = []Urun{
 	{
 		Ad: "skymail-frontend", Ortam: OrtamProduction, Imaj: "ghcr.io/skylab-kulubu/skymail-frontend",
 		Uygulama: "sky-lab-production-skymail-frontend-iarzm2", Goc: false,
-		Saglik: "https://mail.yildizskylab.com/api/health", SaglikKod: 200, CanliOlabilir: true,
+		Saglik: "https://mail.yildizskylab.com/api/health", SaglikKod: 200, Isaretli: "https://mail.yildizskylab.com/login",
+		CanliOlabilir: true,
 	},
 }
 
