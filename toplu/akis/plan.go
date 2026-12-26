@@ -160,7 +160,7 @@ func hesapla(ctx context.Context, g Girdi, o Okuyucu, ortam string, zaman time.T
 	if _, err := plan.Ayristir(ham); err != nil {
 		return Cikti{}, errPlan
 	}
-	c := Cikti{Plan: ham, Ozet: plan.Ozet(ham), Ortam: ortam}
+	c := Cikti{Plan: ham, Ozet: plan.Ozet(ham), Ortam: ortam, Kanitlar: kanitlar}
 	// Ajanın plan biçimi ek alanları reddeder. Kapsam, geri alma kipi ve
 	// etiket denetiminin ekip listesi aynı işte ikinci bir özetle bağlanır.
 	// Kaynak sınırından sonra birleşen PR'lar bilgi amaçlıdır.
