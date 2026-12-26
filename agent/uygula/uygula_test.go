@@ -938,12 +938,13 @@ func TestYarimKalir(t *testing.T) {
 			t.Fatal("başka yayının üstüne geri dönüldü")
 		}
 	})
-	t.Run("göçlü ürün kendiliğinden geri dönmez", func(t *testing.T) {
+	t.Run("göç taşıyan yayın kendiliğinden geri dönmez", func(t *testing.T) {
 		d := yeni(t)
 		d.kotu, d.kotuluk = hedef, "sagliksiz"
-		u := urun
+		u, p := urun, pl
 		u.Goc = true
-		s, _ := d.kos(u)
+		p.Gocler = &plan.Gocler{ProductionSon: "20261201120000", Yeni: []plan.Goc{{Surum: "20261202120000"}}}
+		s, _ := d.kosPlan(u, p)
 		d.bek(s, Yarim, true, alanHedef, hedef)
 	})
 	t.Run("dağıtım hiç bitmiyor", func(t *testing.T) {

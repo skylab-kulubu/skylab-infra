@@ -320,8 +320,8 @@ func (a *Ajan) topluAdimlari(k *gunluk.Kayit, p *plan.Plan) []adim.Adim {
 				}
 				a.yaz(k.ID, s.Satirlar...)
 				if !s.Gecti {
-					_, gs := sunucu.GeriAlma(u, pu)
-					a.yaz(k.ID, gs)
+					_, gs := sunucu.GeriAlma(u, pu, nil)
+					a.yaz(k.ID, gs...)
 					return "doğrulama düştü", errors.New("dogrulama")
 				}
 				return "doğrulama geçti", nil
