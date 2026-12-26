@@ -831,22 +831,25 @@ func TestCanliYazimdanOnceSagliksiz(t *testing.T) {
 // tutmazsa bozuk eski imaja dönülmez.
 func TestCanliDuzeltmeYayini(t *testing.T) {
 	for ad, tc := range map[string]struct {
-		isaretli, tutmaz bool
-		durum            string
+		isaretli, tutmaz, saglam bool
+		durum                    string
 	}{
-		"işaretsiz":             {false, false, gunluk.DurumKaldi},
-		"işaretli":              {true, false, gunluk.DurumBitti},
-		"işaretli ama tutmuyor": {true, true, gunluk.DurumKaldi},
+		"işaretsiz":             {false, false, false, gunluk.DurumKaldi},
+		"işaretli":              {true, false, false, gunluk.DurumBitti},
+		"işaretli ama tutmuyor": {true, true, false, gunluk.DurumKaldi},
+		"işaretli ama site iyi": {true, false, true, gunluk.DurumKaldi},
 	} {
 		t.Run(ad, func(t *testing.T) {
 			w := yeniCanli(t)
-			w.kotu = onceki
-			w.bozuk = func() bool { return w.kosan == w.kotu }
+			if !tc.saglam {
+				w.kotu = onceki
+				w.bozuk = func() bool { return w.kosan == w.kotu }
+			}
 			if tc.isaretli {
 				topluPlan(t, w.gh, func(u map[string]any) { u["duzeltme"] = true })
 			}
 			w.tur()
-			if !tc.isaretli {
+			if !tc.isaretli || tc.saglam {
 				w.bek(tc.durum, alanOn, onceki, dustu("hazırlık denetimi tutmadı: skymail-frontend; production'a yazılmadı"))
 				return
 			}

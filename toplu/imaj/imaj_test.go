@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/skylab-kulubu/skylab-infra/toplu/kapi"
 )
 
 var (
@@ -21,6 +23,7 @@ type sahte struct {
 	ozetler                map[string]string
 	kosuHatasi, imzaHatasi error
 	saglik                 int
+	kosan                  string // Sandbox sayfasındaki derleme.
 	kanitlar               []string
 }
 
@@ -36,6 +39,7 @@ func ornek() *sahte {
 		},
 		ozetler: map[string]string{"sha-aaaaaaa": hedef, "production": onceki},
 		saglik:  200,
+		kosan:   kaynak,
 	}
 }
 
@@ -64,6 +68,30 @@ func (s *sahte) Saglik(_ context.Context, adres string) (int, error) {
 		return 0, okumaHatasi
 	}
 	return s.saglik, nil
+}
+
+func (s *sahte) Derleme(_ context.Context, adres string) (string, error) {
+	if adres != "https://sandbox-mail.yildizskylab.com/login" || s.kosan == "hata" {
+		return "", okumaHatasi
+	}
+	return s.kosan, nil
+}
+
+// Sandbox kaynağı ya da main'e ondan sonra giren bir commit'i çalıştırıyor olmalı.
+func TestSandboxKaynagiCalistiriyor(t *testing.T) {
+	yeni, dahaYeni := strings.Repeat("e", 40), strings.Repeat("f", 40)
+	for _, kosan := range []string{kaynak, yeni, dahaYeni} {
+		s := ornek()
+		s.kosan = kosan
+		if _, err := Denetle(t.Context(), s, kaynak, dahaYeni, yeni); err != nil {
+			t.Fatalf("%.7s: %v", kosan, err)
+		}
+	}
+	s := ornek()
+	s.kosan = strings.Repeat("9", 40)
+	if _, err := Denetle(t.Context(), s, kaynak, dahaYeni, yeni); kapi.Bul(err) != kapi.Sandbox {
+		t.Fatalf("eski sandbox kabul edildi: %v", err)
+	}
 }
 
 func TestKaynakVeTerfiOncesi(t *testing.T) {
@@ -147,6 +175,10 @@ func TestKaynakReddedilir(t *testing.T) {
 		{"imza yok", false, func(s *sahte) { s.imzaHatasi = okumaHatasi }},
 		{"sağlık yönlendirme", false, func(s *sahte) { s.saglik = 302 }},
 		{"sağlık başarısız", false, func(s *sahte) { s.saglik = 503 }},
+		{"sandbox eski kopyada", false, func(s *sahte) { s.kosan = strings.Repeat("9", 40) }},
+		{"sandbox kısa SHA", false, func(s *sahte) { s.kosan = kaynak[:7] }},
+		{"sandbox işareti yok", false, func(s *sahte) { s.kosan = "" }},
+		{"sandbox sayfası açılmıyor", false, func(s *sahte) { s.kosan = "hata" }},
 		{"aday özeti eksik", false, func(s *sahte) { delete(s.ozetler, "sha-aaaaaaa") }},
 		{"production özeti bozuk", false, func(s *sahte) { s.ozetler["production"] = "sha256:bozuk" }},
 	} {

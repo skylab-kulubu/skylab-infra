@@ -49,6 +49,8 @@ func TestDuranKapininAdi(t *testing.T) {
 		"imza işi":        {"imza", func(p *ucProvasi) { is(p, 0)["conclusion"] = "failure" }},
 		"sandbox işi":     {"sandbox", func(p *ucProvasi) { is(p, 1)["conclusion"] = "failure" }},
 		"sandbox sağlığı": {"sandbox", func(p *ucProvasi) { p.saglikHatasi = gizli }},
+		"sandbox eski":    {"sandbox", func(p *ucProvasi) { p.kosan = uretimSHA }},
+		"önceki sürüm":    {"sürüm", func(p *ucProvasi) { p.github["/releases"] = []any{} }},
 		"PR göçü":         {"göç", func(p *ucProvasi) { dosya(p)["filename"] = "drizzle/001.sql" }},
 		"ağaçta göç": {"göç", func(p *ucProvasi) {
 			p.github["/git/trees/"+uretimAgac].(ucNesne)["tree"].([]any)[0].(ucNesne)["path"] = "migrations/001.sql"
@@ -68,6 +70,23 @@ func TestDuranKapininAdi(t *testing.T) {
 		i := Yeni("ghs_sahte")
 		i.tasiyici = tasiyiciIslev(func(*http.Request) (*http.Response, error) { return nil, gizli })
 		if _, err := akis.Hazirla(t.Context(), g, i); err == nil || err.Error() != akis.ErrKanit.Error()+" (duran kapı: kaynak)" {
+			t.Fatalf("ileti %v", err)
+		}
+	})
+
+	t.Run("sandbox main'in ilerisinde", func(t *testing.T) {
+		p := yeniUcProvasi(t)
+		p.kosan = anaSHA
+		if _, err := akis.Hazirla(t.Context(), g, p.okuyucu()); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	// Main ilerlemişken production'daki kaynak yeniden istenirse ileti kapının adını değil ne yapılacağını söyler.
+	t.Run("aynı kaynak yeniden", func(t *testing.T) {
+		p := yeniUcProvasi(t)
+		p.github["/branches/production"].(ucNesne)["commit"].(ucNesne)["commit"].(ucNesne)["tree"] = ucNesne{"sha": oncekiAgac}
+		if _, err := akis.Hazirla(t.Context(), g, p.okuyucu()); err == nil || !strings.Contains(err.Error(), "kurtarma sihirbazını çalıştırın") {
 			t.Fatalf("ileti %v", err)
 		}
 	})

@@ -20,6 +20,7 @@ import (
 	"github.com/skylab-kulubu/skylab-infra/toplu/hazirlik"
 	"github.com/skylab-kulubu/skylab-infra/toplu/imaj"
 	"github.com/skylab-kulubu/skylab-infra/toplu/kapi"
+	"github.com/skylab-kulubu/skylab-infra/toplu/surum"
 )
 
 const (
@@ -98,16 +99,21 @@ func (i *Istemci) Oku(ctx context.Context, g akis.Girdi) ([]akis.Kanit, error) {
 	if err != nil {
 		return nil, kapi.Kaynak.Hata(err)
 	}
+	var ileri []string // Main'e adaydan sonra girenler.
+	for _, c := range gecmis[:bas] {
+		ileri = append(ileri, c.SHA)
+	}
 	var kanit imaj.Sonuc
 	for ; bas < son; bas++ {
 		h.KaynakSHA = gecmis[bas].SHA
-		kanit, err = imaj.Denetle(ctx, o, h.KaynakSHA)
+		kanit, err = imaj.Denetle(ctx, o, h.KaynakSHA, ileri...)
 		if err == nil {
 			break
 		}
 		if istenen != "" || !errors.Is(err, imaj.ErrCI) {
 			return nil, err
 		}
+		ileri = append(ileri, h.KaynakSHA)
 	}
 	if err != nil {
 		return nil, err
@@ -128,11 +134,21 @@ func (i *Istemci) Oku(ctx context.Context, g akis.Girdi) ([]akis.Kanit, error) {
 	if err != nil {
 		return nil, err
 	}
-	return []akis.Kanit{{
+	k := akis.Kanit{
 		Urun: plan.Urun{Ad: pilot, KaynakSHA: kaynak.SHA, Agac: kaynak.Agac, OncekiProduction: prod.SHA,
 			HedefOzet: kanit.HedefOzet, OncekiOzet: kanit.OncekiOzet},
 		Kapsam: kapsam.PRlar, Girmeyen: kapsam.Girmeyen, Gocler: kapsam.Gocler, UyariSayisi: kapsam.UyariSayisi,
-	}}, nil
+	}
+	if !g.GeriAl {
+		s, err := surum.Bul(ctx, o.al, depo, k.Urun)
+		if err != nil {
+			return nil, kapi.Surum.Hata(err)
+		}
+		if k.Surum = s.String(); !s.Var {
+			k.SurumNotu = s.Not("<birleşince belli olur>")
+		}
+	}
+	return []akis.Kanit{k}, nil
 }
 
 // PR kitaplığının istekleri de bu sınırdan geçer. Hatalara yanıt gövdesi,

@@ -234,6 +234,8 @@ geri alma) yine de çıkabilir; tutmazsa düşen imaja değil koşan özete dön
 **Düzeltme yayını.** Site yayından önce zaten sağlıksızsa olağan bir yayın çıkmaz: hazırlık düşer. Düzeltme bu durumda
 yayını başlatırken konan açık bir işaretle çıkar (`"duzeltme": true`); onaylayan kişi onu onay metninde görür. İşaretli
 üründe yayından önceki görev ve site sağlığı yalnız bilgi olarak yazılır, hiç koşan görev olmaması da yayını durdurmaz.
+İşaret yalnız ölçülen sağlık kötüyse geçerlidir: görevler ve site sağlıklıysa hazırlık düşer, siteye bağlanılamıyorsa
+beklenir.
 Yayın tutmazsa ajan kendiliğinden geri dönmez: eski imaj da bozuktu, durur ve insan bakar. Öbür kapılar (özetler, imaj
 alanı, dalın izi, Dokploy kuyruğu) ve yayından sonraki denetimler aynen kalır. Toplu yayın sihirbazı hatta alınmış bir
 ürünü yayımlamaz; bozuk siteyi düzeltmenin olağan yolu budur.

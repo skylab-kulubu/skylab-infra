@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"slices"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/skylab-kulubu/skylab-infra/agent/github"
 	"github.com/skylab-kulubu/skylab-infra/agent/kilit"
@@ -265,6 +267,31 @@ func (y *bellekteYayin) Dogrula(context.Context, string, string) error {
 
 func (y *bellekteYayin) Saglik(context.Context, string) (int, error) {
 	panic("terfide sandbox çağrısı yok")
+}
+
+func (y *bellekteYayin) Derleme(context.Context, string) (string, error) {
+	panic("terfide sandbox çağrısı yok")
+}
+
+// GitHub 256 karakterden uzun başlığı reddeder. PR numaraları sığmazsa sayıları yazılır, hepsi gövdede kalır.
+func TestUzunBaslik(t *testing.T) {
+	for _, d := range []struct {
+		pr   int
+		kisa bool
+	}{{1, false}, {27, false}, {28, true}, {200, true}} {
+		v := yayin{u: plan.Urun{Ad: "skymail-frontend", KaynakSHA: strings.Repeat("a", 40)}, iz: "(toplu 123456789012)", c: Cikti{Kanitlar: []Kanit{{}}}}
+		for no := range d.pr {
+			v.c.Kanitlar[0].Kapsam = append(v.c.Kanitlar[0].Kapsam, PR{No: 1000 + no})
+		}
+		baslik, govde := v.metin(strings.Repeat("e", 40))
+		son := fmt.Sprintf(" #%d (toplu 123456789012)", 999+d.pr)
+		if d.kisa {
+			son = fmt.Sprintf(" — skymail-frontend %d PR (toplu 123456789012)", d.pr)
+		}
+		if n := utf8.RuneCountInString(baslik + " (#12345)"); n > 256 || !strings.HasSuffix(baslik, son) || strings.Count(govde, "- #") != d.pr {
+			t.Errorf("%d PR, %d karakter: %s", d.pr, n, baslik)
+		}
+	}
 }
 
 func (y *bellekteYayin) calistir(t *testing.T) (Sonuc, error) {

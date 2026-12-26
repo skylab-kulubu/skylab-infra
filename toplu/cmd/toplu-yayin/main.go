@@ -257,7 +257,7 @@ func kalan(s akis.Sonuc) string {
 	switch s.Evre {
 	case akis.EvreBirlesti:
 		return "Production dalı ilerledi ya da ilerlemiş olabilir, sunucu değişmedi ve ajana bildirilmedi. " +
-			"Bu hat yayını kendiliğinden tamamlamaz, kurtarma elle yapılır."
+			"Hat aynı kaynağı ikinci kez yayımlamaz: kurtarma sihirbazını çalıştırın, main'e yeni bir commit birleştirin ya da `geri_al` ile eski bir kaynağa dönün."
 	case akis.EvreTeslim:
 		return "Terfi ajana bildirildi. Sunucudaki sonucu ajan belirler ve dağıtım kaydına yazar: önce oraya bakın."
 	case akis.EvreYayinda:

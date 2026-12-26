@@ -41,7 +41,7 @@ func ornek(Girdi) ([]Kanit, error) {
 	}
 	return []Kanit{{
 		Urun: u, Kapsam: []PR{{No: 32, Yazar: "katkici", Birlestiren: "ekip", SHA: u.KaynakSHA, BasSHA: strings.Repeat("f", 40), KanitOzeti: strings.Repeat("2", 64)}},
-		Girmeyen: []int{33}, UyariSayisi: 1,
+		Girmeyen: []int{33}, UyariSayisi: 1, Surum: "v1.2.0", SurumNotu: "### Yeni\n\n- örnek (#32)\n",
 	}}, nil
 }
 
@@ -161,6 +161,8 @@ func TestKanitDegisirseDurur(t *testing.T) {
 		"PR başı":         func(k *Kanit) { k.Kapsam[0].BasSHA = strings.Repeat("1", 40) },
 		"PR yayın satırı": func(k *Kanit) { k.Kapsam[0].KanitOzeti = strings.Repeat("3", 64) },
 		"uyarı":           func(k *Kanit) { k.UyariSayisi++ },
+		"sürüm":           func(k *Kanit) { k.Surum = "v1.3.0" },
+		"sürüm notu":      func(k *Kanit) { k.SurumNotu += "- sonradan\n" },
 		"kimlik":          func(k *Kanit) { k.Kapsam[0].Birlestiren = "gizli\n## GEÇTİ" },
 		"göç":             func(k *Kanit) { k.Gocler = []Goc{{}} },
 		"PR yok":          func(k *Kanit) { k.Kapsam = nil },
@@ -197,7 +199,8 @@ func TestDurmaNedeni(t *testing.T) {
 		"sarılı kapı":    {fmt.Errorf("ghs_sahte: %w", kapi.Goc.Hata(gizli)), ErrKanit, ErrKanit.Error() + " (duran kapı: göç)"},
 		"liste dışı":     {kapi.Kapi(99).Hata(gizli), ErrKanit, ErrKanit.Error()},
 		"kapısız":        {gizli, ErrKanit, ErrKanit.Error()},
-		"değişiklik yok": {fmt.Errorf("ghs_sahte: %w", ErrDegisiklikYok), ErrDegisiklikYok, "Ana dal ile canlı aynı, yayınlanacak değişiklik yok."},
+		"değişiklik yok": {fmt.Errorf("ghs_sahte: %w", ErrDegisiklikYok), ErrDegisiklikYok, ErrDegisiklikYok.Error()},
+		"aynı kaynak":    {fmt.Errorf("ghs_sahte: %w", errAyniKaynak), errAyniKaynak, errAyniKaynak.Error()},
 	} {
 		t.Run(ad, func(t *testing.T) {
 			o := okuma(func(Girdi) ([]Kanit, error) { return nil, v.hata })
@@ -302,6 +305,40 @@ func TestDuzeltmeIsareti(t *testing.T) {
 	}
 	if _, err := Dogrula(t.Context(), g, okuma(ornek), olagan.Plan, olagan.Ozet, olagan.KanitOzeti); err == nil {
 		t.Fatal("işaretli koşu işaretsiz planı kabul etti")
+	}
+}
+
+// Onaylayan sürümü ve notun tam metnini görür. Geri alma ya da zaten açılmış sürüm not göstermez.
+func TestOnayMetnindeSurum(t *testing.T) {
+	surum := func(geriAl bool, no, not string) string {
+		g := istek()
+		if g.GeriAl = geriAl; geriAl {
+			g.Urunler[0].KaynakSHA = strings.Repeat("a", 40)
+		}
+		c, err := Hazirla(t.Context(), g, okuma(func(x Girdi) ([]Kanit, error) {
+			k, err := ornek(x)
+			k[0].Surum, k[0].SurumNotu = no, not
+			return k, err
+		}))
+		if err != nil {
+			return err.Error()
+		}
+		_, s, _ := strings.Cut(c.OnayMetni, "**Sürüm** · ")
+		s, _, _ = strings.Cut(s, "\n\n**Beklenen kesinti**")
+		return s
+	}
+	for _, d := range []struct {
+		geriAl        bool
+		no, not, want string
+	}{
+		{false, "v1.2.0", "### Yeni\n\n- örnek (#32)\n", "Yayın doğrulanınca `v1.2.0` açılır. Notun tam metni:\n\n```text\n### Yeni\n\n- örnek (#32)\n```"},
+		{false, "v1.1.0", "", "Kaynağın sürümü zaten açık: `v1.1.0`."},
+		{true, "", "", "Geri alma yeni sürüm açmaz."},
+		{false, "", "", ErrKanit.Error()},
+	} {
+		if s := surum(d.geriAl, d.no, d.not); s != d.want {
+			t.Errorf("%+v: %q", d, s)
+		}
 	}
 }
 

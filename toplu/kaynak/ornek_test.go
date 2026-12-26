@@ -75,6 +75,8 @@ func sahteGitHub(hedef string) map[string]any {
 		}
 		m[fmt.Sprintf("/actions/runs/%d/attempts/2/jobs", id)] = nesne{"total_count": len(isler), "jobs": isler}
 	}
+	m["/git/matching-refs/tags/v"] = []any{nesne{"ref": "refs/tags/v1.0.0", "object": nesne{"type": "commit", "sha": strings.Repeat("d", 40)}}}
+	m["/releases"] = []any{nesne{"tag_name": "v1.0.0"}}
 	m["/actions/runs"] = nesne{"total_count": len(kosular), "workflow_runs": kosular}
 	return m
 }

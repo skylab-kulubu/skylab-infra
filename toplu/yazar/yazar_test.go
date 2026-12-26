@@ -45,6 +45,7 @@ type sahteGitHub struct {
 	okunan  map[string]any // Sabit GET yanıtları.
 	etiket  map[string]string
 	an      func() time.Time
+	gizli   map[string]bool // head_sha süzgecinin göstermediği commit'ler.
 	// Doluysa dağıtım kaydı ve commit'ler de bellekte tutulur.
 	commitler map[string]nesne
 	durumlar  []any
@@ -58,6 +59,9 @@ func (g *sahteGitHub) Ozet(_ context.Context, imaj, etiket string) (string, erro
 }
 func (g *sahteGitHub) Dogrula(context.Context, string, string) error { return nil }
 func (g *sahteGitHub) Saglik(context.Context, string) (int, error)   { return 200, nil }
+func (g *sahteGitHub) Derleme(context.Context, string) (string, error) {
+	return "", errors.New("yazar sandbox'a bakmaz")
+}
 
 func commitYaniti(sha, agac, ebeveyn, mesaj string) nesne {
 	return nesne{"sha": sha, "tree": nesne{"sha": agac}, "parents": []any{nesne{"sha": ebeveyn}}, "message": mesaj}
@@ -107,6 +111,16 @@ func yanit(r *http.Request, kod int, v any) (*http.Response, error) {
 }
 
 func (g *sahteGitHub) isle(r *http.Request, ad string, b nesne) (int, any) {
+	if ad == "GET /actions/runs" {
+		s, l := r.URL.Query().Get("head_sha"), []any{}
+		for _, k := range slices.Backward(g.okunan["/actions/runs"].([]any)) { // En yenisi başta.
+			if s == "" || k.(nesne)["head_sha"] == s && !g.gizli[s] {
+				l = append(l, k)
+			}
+		}
+		l = l[:min(100, len(l))]
+		return 200, nesne{"total_count": len(l), "workflow_runs": l}
+	}
 	if v, ok := g.okunan[strings.TrimPrefix(ad, "GET ")]; ok {
 		return 200, v
 	}
@@ -131,7 +145,7 @@ func (g *sahteGitHub) isle(r *http.Request, ad string, b nesne) (int, any) {
 	case "POST /pulls":
 		depo := nesne{"full_name": politika.Sahip + "/" + pilot}
 		g.pr = nesne{"number": 41, "state": "open", "merged": false, "title": b["title"], "mergeable_state": "clean",
-			"head": nesne{"ref": b["head"], "sha": adaySHA, "repo": depo}, "base": nesne{"ref": b["base"], "sha": uretimUcu, "repo": depo}}
+			"head": nesne{"ref": b["head"], "sha": adaySHA, "repo": depo}, "base": nesne{"ref": b["base"], "sha": g.uretim, "repo": depo}}
 		return 201, g.pr
 	case "GET /pulls":
 		if q := r.URL.Query(); q.Get("head") != politika.Sahip+":"+dal || q.Get("base") != "production" || q.Get("state") != "open" {

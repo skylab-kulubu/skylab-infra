@@ -30,8 +30,7 @@ func akisDosyasi(yol, icerik string) nesne {
 func (g *sahteGitHub) surumAcildi(b nesne) nesne {
 	ad := b["tag_name"].(string)
 	g.okunan["/commits/"+ad] = nesne{"sha": b["target_commitish"]}
-	kosular := g.okunan["/actions/runs"].(nesne)
-	kosular["workflow_runs"] = append(kosular["workflow_runs"].([]any), nesne{"path": surumAkisi, "event": "release", "head_branch": ad,
+	g.okunan["/actions/runs"] = append(g.okunan["/actions/runs"].([]any), nesne{"head_sha": b["target_commitish"], "path": surumAkisi, "event": "release", "head_branch": ad,
 		"status": "completed", "conclusion": "success", "created_at": g.an().UTC().Format(time.RFC3339)})
 	for _, e := range []string{ad, ad[:strings.LastIndex(ad, ".")], "v1", "latest"} {
 		g.etiket[e] = g.etiket["production"]
@@ -45,7 +44,7 @@ func surumDenemesi(t *testing.T) (*Yazar, *sahteGitHub) {
 	ref := func(ad string, n int) nesne {
 		return nesne{"ref": "refs/tags/" + ad, "object": nesne{"type": "commit", "sha": sha(n)}}
 	}
-	eski := nesne{"path": ".github/workflows/ghcr.yml", "event": "push", "head_branch": "main", "status": "completed",
+	eski := nesne{"head_sha": sha(5), "path": ".github/workflows/ghcr.yml", "event": "push", "head_branch": "main", "status": "completed",
 		"conclusion": "success", "created_at": "2026-01-01T00:00:00Z"}
 	g.etiket = map[string]string{"production": yayinOzeti}
 	g.okunan = map[string]any{
@@ -58,7 +57,7 @@ func surumDenemesi(t *testing.T) (*Yazar, *sahteGitHub) {
 		"/contents/" + surumAkisi:     akisDosyasi(surumAkisi, "on:\n  release:\n    types: [published]\njobs:\n  etiket:\n    uses: org/x/.github/workflows/surum-etiketi.yml@abc\n"),
 		"/contents/.github/workflows/ghcr.yml": akisDosyasi(".github/workflows/ghcr.yml",
 			"name: GHCR\n# release\non:\n  push:\n    branches: [main, production] # tags yok\n\npermissions: {}\njobs:\n  tags: {}\n"),
-		"/actions/runs": nesne{"workflow_runs": []any{eski}},
+		"/actions/runs": []any{eski},
 	}
 	return y, g
 }
@@ -121,7 +120,7 @@ func TestSurumDurur(t *testing.T) {
 		return func(g *sahteGitHub) {
 			g.kaybet = func(ad string) bool {
 				if ad == "POST /releases" {
-					l := g.okunan["/actions/runs"].(nesne)["workflow_runs"].([]any)
+					l := g.okunan["/actions/runs"].([]any)
 					k := l[len(l)-1].(nesne)
 					k["path"], k["event"], k["head_branch"], k["conclusion"] = yol, olay, dal, sonuc
 				}
@@ -144,6 +143,9 @@ func TestSurumDurur(t *testing.T) {
 			g.okunan["/commits"].([]any)[1].(nesne)["parents"] = []any{nesne{"sha": sha(3)}, nesne{"sha": sha(9)}}
 		}, false, "tek ebeveynli"},
 		"sürüm geçmişte yok": {func(g *sahteGitHub) { g.okunan["/commits"] = g.okunan["/commits"].([]any)[:1] }, false, "bulunamadı"},
+		"not çok uzun": {func(g *sahteGitHub) {
+			g.okunan["/commits"].([]any)[0].(nesne)["commit"].(nesne)["message"] = "fix: " + strings.Repeat("x", 60000)
+		}, false, "çok uzun"},
 		"sürüm akışı yok": {func(g *sahteGitHub) {
 			g.okunan["/contents/.github/workflows"] = []any{nesne{"path": ".github/workflows/ghcr.yml"}}
 		}, false, "sürüm akışı yok"},
@@ -169,6 +171,15 @@ func TestSurumDurur(t *testing.T) {
 		"akış başlamadı":       {kosu(surumAkisi, "release", "v1.1.3", "success"), true, "süresinde"},
 		"elle başlatılan akış": {kosu(surumAkisi, "workflow_dispatch", "v1.1.4", "success"), true, "süresinde"},
 		"başka akış başladı":   {kosu(".github/workflows/ghcr.yml", "push", "v1.1.4", "success"), true, "beklenmeyen"},
+		"başka commit'in akışı": {func(g *sahteGitHub) {
+			g.kaybet = func(ad string) bool {
+				if ad == "POST /releases" {
+					l := g.okunan["/actions/runs"].([]any)
+					l[len(l)-1].(nesne)["head_sha"] = sha(4)
+				}
+				return false
+			}
+		}, true, "süresinde"},
 		"etiket başka commit": {func(g *sahteGitHub) {
 			g.kaybet = func(ad string) bool {
 				if ad == "POST /releases" {
@@ -204,6 +215,41 @@ func TestSurumDurur(t *testing.T) {
 				t.Fatalf("%q %v", s, err)
 			}
 		})
+	}
+}
+
+// head_sha süzgeci Release'in başlattığı koşuyu göstermezse son koşularda bulunur, sonucu da oradan okunur.
+func TestSurumKosusuGizli(t *testing.T) {
+	for sonuc, olur := range map[string]bool{"success": true, "failure": false} {
+		y, g := surumDenemesi(t)
+		g.gizli = map[string]bool{sha(5): true}
+		g.kaybet = func(ad string) bool {
+			if l := g.okunan["/actions/runs"].([]any); ad == "POST /releases" {
+				l[len(l)-1].(nesne)["conclusion"] = sonuc
+			}
+			return false
+		}
+		y.uyu = func(context.Context, time.Duration) error { return context.DeadlineExceeded }
+		if ad, err := y.Surum(t.Context(), yayinlanan, uretimUcu); ad != "v1.1.4" || (err == nil) != olur || !olur && !strings.Contains(err.Error(), "başarısız") {
+			t.Fatalf("%s: %q %v", sonuc, ad, err)
+		}
+	}
+}
+
+// Depoda çok koşu varsa sürümün koşusu son listenin dışında kalabilir. Süzgeç onu gösterir.
+func TestSurumKosusuSonListedeYok(t *testing.T) {
+	y, g := surumDenemesi(t)
+	g.kaybet = func(ad string) bool {
+		if ad == "POST /releases" {
+			for range 100 {
+				g.okunan["/actions/runs"] = append(g.okunan["/actions/runs"].([]any), nesne{"head_sha": sha(9), "event": "push"})
+			}
+		}
+		return false
+	}
+	y.uyu = func(context.Context, time.Duration) error { return context.DeadlineExceeded }
+	if ad, err := y.Surum(t.Context(), yayinlanan, uretimUcu); err != nil || ad != "v1.1.4" {
+		t.Fatalf("%q %v", ad, err)
 	}
 }
 
