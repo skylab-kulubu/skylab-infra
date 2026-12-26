@@ -26,6 +26,7 @@ yapar; ajanın sonucu onlarınkiyle karşılaştırılır. **Canlı kip** kodda 
 | `sunucu` | Bir ürün için yayından önceki ve sonraki salt okur denetimler; doğrulama düşerse geri dönüş kararı |
 | `uygula` | Canlı kipte production'a yazan tek yer: ürünü onaylı özete getirir, doğrular, tutmazsa önceki özete döndürür |
 | `dokploy` | Dokploy API'si: okuma ve yalnız iki yazma (imaj alanı, dağıtım) |
+| `veritabani` | Production Postgres'ine bakış: göç kaydı, doğrulama sorguları, göçü bekletecek işler. Yalnız okur |
 | `docker`, `ghcr`, `openbao` | Docker (Swarm), GHCR ve OpenBao'yu okuyan istemciler (yalnız GET; OpenBao'ya giriş) |
 | `ajan` | Ana döngü: yoklama, doğrulama, günlüğe alma, adımlar, sürme, sonra denetimleri |
 | `cmd/skylab-deployer` | Komut (servis) |
@@ -117,6 +118,35 @@ yazılır: ağ hatası metni sunucunun yerel adresini taşıyabilir.
   Katalogda canlı kipe açılabilen tek ürün `skymail-frontend`; ilk göçlü ürün `skynotify-backend` kapalıdır. Öbürleri
   hatta girdikçe eklenir.
 - Görev planı (`"tur": "gorev"`) yalnız bir `gorev` nesnesi taşır; biçimi bilet 25'te.
+
+## Göçün doğrulama dosyası
+
+Yeni her göçün yanında, uygulanıp uygulanmadığını söyleyen küçük bir sorgu durur. Ajan onu yayından önce ve sonra koşar.
+Dosyası olmayan yeni göç yayınlanmaz; production'da zaten uygulanmış eski göçlerden istenmez.
+
+- **Ad ve yer:** ileri göçle aynı dizinde `<sürüm>.verify.sql`. Örnek: `db/migrations/20261228100000_add_mail_notes.up.sql`
+  için `db/migrations/20261228100000.verify.sql`. golang-migrate yalnız `<sayı>_<ad>.up.*` ve `.down.*` adlarını göç sayar;
+  bu dosyayı atlar.
+- **Biçim:** tek deyim, `SELECT CASE WHEN <koşul> THEN 1 ELSE 0 END;`. `FROM` ve `WHERE` yalnız parantez içinde
+  geçebilir, böylece yanıt her zaman tek satırdır. Ters bölü, dolar tırnağı ve tırnaklı ad yok. En çok 8 KiB.
+- **Sözleşme:** göç uygulanmadan önce `0`, uygulandıktan sonra `1`. Aynı yayındaki sonraki göçlerden sonra da `1` kalmalı.
+  Göçün bıraktığı her kalıcı nesneyi sorar; eşzamanlı kurulan indekste yalnız varlık yetmez, `indisvalid` de sorulur:
+  yarıda kalan kurulum geçersiz bir indeks bırakır.
+- **Salt okur:** ajan sorguyu salt okur bir işlemde koşar; 60 saniyede keser, kilit için en çok 5 saniye bekler.
+- **CI:** biçimi ve yazan sözcükleri ürün deposundaki ortak göç denetimi arar
+  ([goc-denetimi.yml](https://github.com/skylab-kulubu/e-skylab/blob/main/.github/workflows/goc-denetimi.yml)). Orada dosya
+  isteğe bağlıdır, zorunluluğu yayın koyar.
+
+```sql
+-- 20261228100000: mail_notes tablosu ve süre indeksi
+SELECT CASE WHEN
+  to_regclass('public.mail_notes') IS NOT NULL
+  AND EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = to_regclass('public.idx_mail_notes_due') AND indisvalid)
+THEN 1 ELSE 0 END;
+```
+
+Göç dosyasındaki `-- kilit: tablo1, tablo2` başlığı, göçün dokunduğu var olan tabloları söyler. Ajan uzun işlem ve kilit
+denetimini o tablolarla sınırlar; başlık yoksa veritabanının bütün tablolarına bakar.
 
 ## Aynı anda tek yazıcı
 

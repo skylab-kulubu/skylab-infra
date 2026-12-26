@@ -2,6 +2,7 @@ package plan
 
 import (
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 )
@@ -79,6 +80,19 @@ func TestGocsuzPlanDegismez(t *testing.T) {
 	}
 	if b, _ := json.Marshal(p); strings.Contains(string(b), "gocler") {
 		t.Fatalf("göçsüz planda göç alanı: %s", b)
+	}
+}
+
+// README'deki örnek sözleşmeye uyar: ürün depoları onu kopyalar.
+func TestDogrulamaOrnegi(t *testing.T) {
+	b, err := os.ReadFile("../README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, ornek, _ := strings.Cut(string(b), "```sql\n")
+	ornek, _, _ = strings.Cut(ornek, "```")
+	if err := DogrulamaDenetle(ornek); err != nil {
+		t.Fatalf("%v\n%s", err, ornek)
 	}
 }
 
