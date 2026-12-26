@@ -21,8 +21,8 @@ import (
 const (
 	kayitlar     = github.VarsayilanTaban + "/repos/" + politika.TamDepo + "/deployments"
 	enBuyukYanit = 1 << 20
-	hazirMesaji  = "hazırlık tamam"
-	terfiMesaji  = "terfi tamam"
+	hazirMesaji  = github.HazirlikTamam
+	terfiMesaji  = github.TerfiTamam
 )
 
 type kayitYaniti struct {
@@ -121,7 +121,7 @@ func (d kayitYaniti) hazirlik(ctx context.Context, y provaYazari, bitis time.Tim
 		return nil, err
 	}
 	h := liste[0]
-	if len(liste) > 2 || h.Olusturan.Login != "skylab-deployer[bot]" || h.Olusturan.Tur != "Bot" || h.Olusturan.ID <= 0 ||
+	if len(liste) > 2 || h.Olusturan.Login != politika.AjanBot || h.Olusturan.Tur != "Bot" || h.Olusturan.ID <= 0 ||
 		h.Olusturan.ID == d.Olusturan.ID || h.Durum != "in_progress" || h.Aciklama != hazirMesaji ||
 		(len(liste) == 2 && (liste[1].Durum != "queued" || liste[1].Olusturan != h.Olusturan)) {
 		return nil, errors.New("hazırlık doğrulanamadı")
