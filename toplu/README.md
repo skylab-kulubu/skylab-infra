@@ -1,8 +1,8 @@
 # Toplu yayın
 
-[Toplu yayın iş akışı](../.github/workflows/toplu-yayin.yml) yalnız
-`skymail-frontend` için bir plan hazırlar. İnsan onayından sonra aynı kaynağı
-yeniden denetler. Yazma açıksa ardından [yayımlar](#gerçek-yayın), kapalıysa
+[Toplu yayın iş akışı](../.github/workflows/toplu-yayin.yml) seçilen tek bir
+ürün için bir plan hazırlar. Bugün `skymail-frontend` ve
+[göç taşıyan](#göçlü-ürün) `skynotify-backend` seçilebilir. İnsan onayından sonra aynı kaynağı yeniden denetler. Yazma açıksa ardından [yayımlar](#gerçek-yayın), kapalıysa
 (gölge) dağıtım kaydının taslağını bellekte kurup durur.
 
 ## Anahtarlar
@@ -13,9 +13,12 @@ kurallarını değiştirmez.
 | `CD_ACIK` | `CD_YAZ` | Sonuç |
 |---|---|---|
 | `true` değil | ne olursa olsun | Hiçbir iş koşmaz, plan ve onay yoktur. |
-| `true` | yok veya boş | Gölge: plan, onay ve yeniden doğrulama. GitHub'a ve sunucuya hiçbir şey yazılmaz, uygulama anahtarı işe verilmez. |
-| `true` | `skymail-frontend` | Onaydan sonra gerçek yayın. |
-| `true` | başka bir değer | Plan işi durur. |
+| `true` | seçilen ürünü saymıyor (ya da boş) | Gölge: plan, onay ve yeniden doğrulama. GitHub'a ve sunucuya hiçbir şey yazılmaz, uygulama anahtarı işe verilmez. |
+| `true` | seçilen ürünü sayıyor | Onaydan sonra gerçek yayın. |
+| `true` | tabloda olmayan bir ad da taşıyor | Plan işi durur. |
+
+`CD_YAZ` yazması açık ürünlerin boşlukla ayrılmış adlarıdır, örneğin
+`skymail-frontend`. Hatta yeni giren bir ürün adı oraya yazılana kadar gölgedir.
 
 Kip onaya bağlıdır. Onay metni gerçek yayında "Onay verilince bu plan canlıya
 çıkar" der ve kip ikinci SHA-256 değerine girer. Değişken onay beklenirken
@@ -31,9 +34,9 @@ kişi GitHub arayüzünden verir.
 
 | Girdi | Anlamı |
 |---|---|
-| `urunler` | Yalnız `skymail-frontend` kabul edilir. |
+| `urunler` | [Ürün tablosundan](urun/urun.go) tek bir ad. |
 | `kaynak_sha` | İsteğe bağlı, 40 küçük onaltılık karakter. Boşsa main'in ilk ebeveyn zincirindeki uygun son kaynak aranır. Açık hedef verilmişse başka bir commit seçilmez. |
-| `yasak_goc` | Boş bırakılır. Göçsüz üründe bir göç ya da dolu bir yasak listesi denemeyi durdurur. |
+| `yasak_goc` | Göçlü üründe, main'e girmiş ama bu yayında gitmemesi gereken göçlerin 14 haneli sürümleri, boşlukla ayrılmış. Seçilen kaynakta ya da production'da olan bir göç yasaklanamaz, plan durur. Göçsüz üründe boş bırakılır. |
 | `geri_al` | Varsayılan kapalıdır. Açıkken daha eski bir kaynak için tam SHA zorunludur. O kaynağın ağacı ve imajı yeniden yayımlanır, sürüm etiketi açılmaz. Sandbox'ın şu anki hali yalnız bilgi olarak onay metnine yazılır, geri almayı durdurmaz. |
 | `duzeltme` | Varsayılan kapalıdır. Site şu an sağlıksızsa ve yayın onu düzeltiyorsa açılır. Plana ve onay metnine yazılır. Ajan yayından önce sağlığı ölçer: görevler ve site sağlıklıysa durur, değilse yayını yapar ama tutmazsa önceki imaja kendiliğinden dönmez. |
 
@@ -54,7 +57,7 @@ Dış bağımlılık, ayar gereksinimi veya zorunlu Keycloak rolü varsa iş dur
 1. `plan` işi kapsamı, etiketleri, göç ve bağımlılık denetimlerini, testleri,
    imaj kanıtını ve sandbox'ı değerlendirir. Sandbox sağlıklı olmalı ve kaynağı
    ya da main'de ondan sonraki bir commit'i çalıştırmalıdır (sayfasındaki
-   `dpl=<commit>` işareti). Koşunun özetinde kaynak, kapsam dışında kalan PR'lar,
+   `dpl=<commit>` işareti). İşaretli sayfası olmayan üründe yalnız sağlık okunur ve onay metni bunu söyler. Koşunun özetinde kaynak, kapsam dışında kalan PR'lar,
    açılacak sürüm ve notunun tam metni, geçerlilik süresi ve iki SHA-256 değeri
    görünür.
 2. Özet ve yapıt incelendikten sonra `production` ortamının onayı GitHub'da
@@ -106,6 +109,33 @@ adımı orada durur.
 
 Her bekleme sınırlıdır ve toplamı işin altı saatlik sınırının altında kalır.
 
+### Göçlü ürün
+
+Göçleri imaj açılırken kendisi uygular. Plan, ajanın veritabanında ne bekleyeceğini yazar:
+
+- **Yeni göçler** production dalının ağacı ile kaynağın ağacının farkıdır, PR listesinden çıkarılmaz. Production'daki
+  bir göç dosyası kaynakta silinmiş ya da değişmişse plan durur.
+- **Son doğrulanmış yayından beri dala giren göçler** ayrıca listelenir. Önceki yayın yarıda kaldıysa veritabanı onları
+  almış da almamış da olabilir. Hangi yayının sunucuda doğrulandığı dağıtım kayıtlarından okunur (en çok 20 yayın
+  geriye). Hattın dışında yapılan yayın doğrulanmış sayılır, veritabanı planın beklediği sürümde değilse ajan durur.
+- **Göç denetimi.** Kaynağın `Migrations` koşusu yeşil olmalı. Koşunun `goc-denetimi` raporu bu commit'in olmalı ve
+  her göçün dosya özetini, kilit kuralları sonucunu ve doğrulama sorgusunu taşımalı. Rapor 90 gün saklanır. Süresi
+  dolmuşsa o koşu yeniden çalıştırılır.
+- **Doğrulama sorgusu.** Her göçün yanında `<sürüm>.verify.sql` bulunur
+  ([sözleşmesi](../agent/README.md)). Metin plana ancak raporda aynı SHA-256 ile "geçti" yazıyorsa girer.
+- **Önceki imajın yeni şemayla açılması.** Ürünün kendi belgesi (tablodaki `Belge` ve `Cumle`) bunu production'daki
+  sürümünde söylemiyorsa göç taşıyan plan durur. Kaynağın tanımadığı göçler veritabanında olabilecekse (geri alma)
+  aynı cümle kaynakta da aranır.
+
+Göç dosyası değiştiren her PR `goc-incelendi` etiketi taşımalı. Etiket son göç değişikliğinden sonra konmuş olmalı. Geri
+almada etiket ve rapor aranmaz, çünkü geri alma göç uygulamaz ve göçleri geri almaz.
+
+Onay metni göçleri, dokundukları tabloları, kilit kurallarından muafiyetleri ve gerekçelerini gösterir. Göç taşıyan yayın
+tutmazsa ajan önceki imaja kendiliğinden dönmez, adımları yazıp durur.
+
+Göç bilgisi taşıyan planı yalnız onu tanıyan ajan sürümü kabul eder. Bugünkü `v0.6.0` böyle bir planı reddeder ve hiçbir
+şey değişmeden yayın durur. Göçlü ürünü açmadan önce ajanın yeni sürümü kurulur ve `akis.AjanSurumu` ona çekilir.
+
 ### Yarıda kalan yayın
 
 İş özetinin sonunda yayının nerede durduğu yazar.
@@ -131,6 +161,18 @@ Hattaki ürünün production dalına elle PR birleştirilmez. Birleştirilirse
 production ağacı main'in geçmişinde bulunmaz ve plan `kaynak` kapısında durur.
 Acil düzeltme de main'e girer ve hatla çıkar. Yine de doğrudan birleştirme
 gerekirse ürün `CD_YAZ` değişkeninden çıkarılır ve hattın dışında yayımlanır.
+
+## Ürün tablosu
+
+Ürünün GitHub ve sandbox tarafı [`toplu/urun`](urun/urun.go) tablosundadır: dal
+korumasının istediği iş, sandbox'ın sağlık adresi ve varsa derleme işaretli sayfası, göçlü üründe göç dizini ve denetimi.
+Production'daki yerini [ajanın kataloğu](../agent/politika/politika.go) söyler. Ad
+iki tabloda ve iş akışının `urunler` seçeneklerinde aynıdır.
+
+`skymail-frontend` planının, kanıt özetinin ve onay metninin tamamı
+`toplu/kaynak/testdata` altında sabittir. Yeni bir ürün eklemek onları
+değiştirmemeli. Ajan sürümü ya da onay metni bilerek değiştiyse dosyalar
+`go test ./toplu/kaynak -run Altin -altin-yaz` ile yeniden yazılır.
 
 ## Planın bütünlüğü
 

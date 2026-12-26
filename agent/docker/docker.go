@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -118,10 +119,8 @@ type Gorev struct {
 // KapYok: görevin kabı o an yok (yeni açılıyor ya da yeniden başlıyor); özeti de bilinmez.
 const KapYok = "kap-yok"
 
-// KosanGorevler servisin istenen durumu "running" olan görevlerinin kaplarına bakar ve imaj (etiketsiz ad) için
-// kayıt defteri özetini ve sağlığı verir. Sihirbazın svc_digests/task_check'iyle aynı yol: görev → kap → imaj →
-// RepoDigests.
-func (i *Istemci) KosanGorevler(ctx context.Context, servis, imaj string) ([]Gorev, error) {
+// kaplar servisin istenen durumu "running" olan görevlerinin kap kimlikleridir (kabı daha açılmamış görevde boş).
+func (i *Istemci) kaplar(ctx context.Context, servis string) ([]string, error) {
 	suzgec, _ := json.Marshal(map[string][]string{"service": {servis}, "desired-state": {"running"}})
 	var gorevler []struct {
 		Status struct {
@@ -133,9 +132,28 @@ func (i *Istemci) KosanGorevler(ctx context.Context, servis, imaj string) ([]Gor
 	if err := i.al(ctx, "/tasks?filters="+url.QueryEscape(string(suzgec)), &gorevler); err != nil {
 		return nil, err
 	}
-	var sonuc []Gorev
+	var l []string
 	for _, g := range gorevler {
-		if g.Status.ContainerStatus == nil || g.Status.ContainerStatus.ContainerID == "" {
+		id := ""
+		if g.Status.ContainerStatus != nil {
+			id = g.Status.ContainerStatus.ContainerID
+		}
+		l = append(l, id)
+	}
+	return l, nil
+}
+
+// KosanGorevler servisin istenen durumu "running" olan görevlerinin kaplarına bakar ve imaj (etiketsiz ad) için
+// kayıt defteri özetini ve sağlığı verir. Sihirbazın svc_digests/task_check'iyle aynı yol: görev → kap → imaj →
+// RepoDigests.
+func (i *Istemci) KosanGorevler(ctx context.Context, servis, imaj string) ([]Gorev, error) {
+	kaplar, err := i.kaplar(ctx, servis)
+	if err != nil {
+		return nil, err
+	}
+	var sonuc []Gorev
+	for _, id := range kaplar {
+		if id == "" {
 			sonuc = append(sonuc, Gorev{Saglik: KapYok})
 			continue
 		}
@@ -147,7 +165,7 @@ func (i *Istemci) KosanGorevler(ctx context.Context, servis, imaj string) ([]Gor
 				} `json:"Health"`
 			} `json:"State"`
 		}
-		if err := i.al(ctx, "/containers/"+url.PathEscape(g.Status.ContainerStatus.ContainerID)+"/json", &kap); err != nil {
+		if err := i.al(ctx, "/containers/"+url.PathEscape(id)+"/json", &kap); err != nil {
 			if errors.Is(err, ErrYok) {
 				sonuc = append(sonuc, Gorev{Saglik: KapYok})
 				continue
@@ -197,6 +215,114 @@ func Ozetler(g []Gorev) []string {
 func HepsiOzette(g []Gorev, ozet string) bool {
 	oz := Ozetler(g)
 	return len(oz) == 1 && oz[0] == ozet
+}
+
+// KosanKap adı onek ile başlayan tek koşan kabın kimliğini verir. Hiç yoksa ya da birden çoksa hatadır: yanlış kaba
+// bakmaktansa durulur.
+func (i *Istemci) KosanKap(ctx context.Context, onek string) (string, error) {
+	suzgec, _ := json.Marshal(map[string][]string{"name": {onek}, "status": {"running"}})
+	var l []struct {
+		ID    string   `json:"Id"`
+		Adlar []string `json:"Names"`
+	}
+	if err := i.al(ctx, "/containers/json?filters="+url.QueryEscape(string(suzgec)), &l); err != nil {
+		return "", err
+	}
+	var bulunan []string
+	for _, k := range l {
+		// Docker'ın süzgeci adın içinde de arar.
+		if slices.ContainsFunc(k.Adlar, func(ad string) bool { return strings.HasPrefix(ad, "/"+onek) }) {
+			bulunan = append(bulunan, k.ID)
+		}
+	}
+	if len(bulunan) != 1 || bulunan[0] == "" {
+		return "", fmt.Errorf("docker: beklenen kap bulunamadı (%d eşleşme)", len(bulunan))
+	}
+	return bulunan[0], nil
+}
+
+// OrtamdaMi çalışan servis tanımında ad'ın değerinin tam olarak beklenen olduğunu söyler. Değerin kendisi hiçbir yere
+// taşınmaz.
+func (i *Istemci) OrtamdaMi(ctx context.Context, servis, ad, beklenen string) (bool, error) {
+	var v struct {
+		Spec struct {
+			TaskTemplate struct {
+				ContainerSpec *struct {
+					Env []string `json:"Env"`
+				} `json:"ContainerSpec"`
+			} `json:"TaskTemplate"`
+		} `json:"Spec"`
+	}
+	if err := i.al(ctx, "/services/"+url.PathEscape(servis), &v); err != nil {
+		return false, err
+	}
+	if v.Spec.TaskTemplate.ContainerSpec == nil {
+		return false, errors.New("docker: servis tanımı okunamadı")
+	}
+	deger, var_ := "", false
+	for _, x := range v.Spec.TaskTemplate.ContainerSpec.Env {
+		if d, ok := strings.CutPrefix(x, ad+"="); ok {
+			deger, var_ = d, true // aynı ad iki kez varsa süreç sonuncuyu görür
+		}
+	}
+	return var_ && deger == beklenen, nil
+}
+
+// SaglikPayi servisin koşan kabının sağlık denetiminin yeni açılan göreve tanıdığı süredir: başlangıç süresi ve yeniden
+// denemeler. Göçleri açılışta uygulayan imaj bu sürede dinlemeye başlamazsa Swarm görevi öldürür. Denetim yoksa 0.
+func (i *Istemci) SaglikPayi(ctx context.Context, servis string) (time.Duration, error) {
+	kaplar, err := i.kaplar(ctx, servis)
+	if err != nil {
+		return 0, err
+	}
+	for _, id := range kaplar {
+		if id == "" {
+			continue
+		}
+		var kap struct {
+			Config struct {
+				Healthcheck *struct {
+					Test        []string      `json:"Test"`
+					Interval    time.Duration `json:"Interval"`
+					StartPeriod time.Duration `json:"StartPeriod"`
+					Retries     int           `json:"Retries"`
+				} `json:"Healthcheck"`
+			} `json:"Config"`
+		}
+		if err := i.al(ctx, "/containers/"+url.PathEscape(id)+"/json", &kap); errors.Is(err, ErrYok) {
+			continue
+		} else if err != nil {
+			return 0, err
+		}
+		h := kap.Config.Healthcheck
+		if h == nil || len(h.Test) == 0 || h.Test[0] == "NONE" {
+			return 0, nil
+		}
+		// Yazılmamış değerlerde Docker'ın varsayılanları.
+		aralik, deneme := h.Interval, h.Retries
+		if aralik == 0 {
+			aralik = 30 * time.Second
+		}
+		if deneme == 0 {
+			deneme = 3
+		}
+		return h.StartPeriod + aralik*time.Duration(deneme), nil
+	}
+	return 0, errors.New("docker: servisin koşan kabı yok")
+}
+
+// KokDizin Docker'ın imajları, kapları ve veri birimlerini tuttuğu dizindir.
+func (i *Istemci) KokDizin(ctx context.Context) (string, error) {
+	var v struct {
+		Kok string `json:"DockerRootDir"`
+	}
+	if err := i.al(ctx, "/info", &v); err != nil {
+		return "", err
+	}
+	if !strings.HasPrefix(v.Kok, "/") {
+		return "", errors.New("docker: kök dizin okunamadı")
+	}
+	return v.Kok, nil
 }
 
 // DokployPortu, dokploy servisinin 3000/TCP için yayınladığı portu verir.

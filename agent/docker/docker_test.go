@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"testing"
+	"time"
 )
 
 func TestDokployPortu(t *testing.T) {
@@ -84,5 +85,82 @@ func TestDokployPortuVeOzetler(t *testing.T) {
 	}
 	if yazim != 0 {
 		t.Fatal("Docker'a yazım")
+	}
+}
+
+// sunucu yalnız GET kabul eden sahte Docker'dır.
+func sunucu(t *testing.T, yanitlar map[string]string) *Istemci {
+	t.Helper()
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		y, var_ := yanitlar[r.URL.Path]
+		if r.Method != http.MethodGet || !var_ {
+			http.NotFound(w, r)
+			return
+		}
+		fmt.Fprint(w, y)
+	}))
+	t.Cleanup(s.Close)
+	return &Istemci{Taban: s.URL}
+}
+
+func TestKosanKap(t *testing.T) {
+	const pg = `{"Id":"k1","Names":["/pg-uretim-abc.1.xyz"]}`
+	for ad, d := range map[string]struct{ liste, kimlik string }{
+		"tek":                {`[` + pg + `,{"Id":"k2","Names":["/baska-pg-uretim-abc"]}]`, "k1"},
+		"yok":                {`[]`, ""},
+		"iki":                {`[` + pg + `,{"Id":"k3","Names":["/pg-uretim-abc.1.eski"]}]`, ""},
+		"süzgeçten geçen ad": {`[{"Id":"k2","Names":["/baska-pg-uretim-abc"]}]`, ""},
+	} {
+		id, err := sunucu(t, map[string]string{"/containers/json": d.liste}).KosanKap(t.Context(), "pg-uretim-")
+		if id != d.kimlik || (err == nil) != (d.kimlik != "") {
+			t.Errorf("%s: %q %v", ad, id, err)
+		}
+	}
+}
+
+func TestOrtamdaMi(t *testing.T) {
+	for ortam, bek := range map[string]bool{
+		`["A=1","GOC=apply"]`:          true,
+		`["GOC=off"]`:                  false,
+		`["GOC="]`:                     false,
+		`["A=1"]`:                      false,
+		`null`:                         false,
+		`["GOC=apply","GOC=off"]`:      false,
+		`["XGOC=apply","GOC_2=apply"]`: false,
+	} {
+		i := sunucu(t, map[string]string{"/services/s": `{"Spec":{"TaskTemplate":{"ContainerSpec":{"Env":` + ortam + `}}}}`})
+		if v, err := i.OrtamdaMi(t.Context(), "s", "GOC", "apply"); err != nil || v != bek {
+			t.Errorf("%s: %v %v", ortam, v, err)
+		}
+	}
+	if _, err := sunucu(t, map[string]string{"/services/s": `{}`}).OrtamdaMi(t.Context(), "s", "GOC", "apply"); err == nil {
+		t.Error("okunamayan servis tanımı")
+	}
+}
+
+func TestSaglikPayi(t *testing.T) {
+	gorev := `[{"Status":{}},{"Status":{"ContainerStatus":{"ContainerID":"k1"}}}]`
+	for saglik, bek := range map[string]time.Duration{
+		`{"Test":["CMD","x"],"Interval":10000000000,"StartPeriod":60000000000,"Retries":3}`: 90 * time.Second,
+		`{"Test":["CMD","x"]}`:          90 * time.Second,
+		`{"Test":["NONE"],"Retries":3}`: 0,
+		`null`:                          0,
+	} {
+		i := sunucu(t, map[string]string{"/tasks": gorev, "/containers/k1/json": `{"Config":{"Healthcheck":` + saglik + `}}`})
+		if p, err := i.SaglikPayi(t.Context(), "s"); err != nil || p != bek {
+			t.Errorf("%s: %s %v", saglik, p, err)
+		}
+	}
+	if _, err := sunucu(t, map[string]string{"/tasks": gorev}).SaglikPayi(t.Context(), "s"); err == nil {
+		t.Error("koşan kap yokken pay okundu")
+	}
+}
+
+func TestKokDizin(t *testing.T) {
+	if k, err := sunucu(t, map[string]string{"/info": `{"DockerRootDir":"/var/lib/docker"}`}).KokDizin(t.Context()); err != nil || k != "/var/lib/docker" {
+		t.Fatal(k, err)
+	}
+	if _, err := sunucu(t, map[string]string{"/info": `{}`}).KokDizin(t.Context()); err == nil {
+		t.Fatal("kök dizinsiz yanıt kabul edildi")
 	}
 }

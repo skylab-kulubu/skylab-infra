@@ -263,6 +263,35 @@ func (i *Istemci) Uygulama(ctx context.Context, id string) (Uygulama, error) {
 	return u, nil
 }
 
+// OrtamdaMi uygulamanın Dokploy'da kayıtlı ortamında ad'ın değerinin tam olarak beklenen olduğunu söyler: sonraki dağıtım
+// kayıttakini uygular. Değerin kendisi hiçbir yere taşınmaz.
+func (i *Istemci) OrtamdaMi(ctx context.Context, id, ad, beklenen string) (bool, error) {
+	var v struct {
+		ID    string  `json:"applicationId"`
+		Ortam *string `json:"env"`
+	}
+	if err := i.al(ctx, "application.one", url.Values{"applicationId": {id}}, &v); err != nil {
+		return false, err
+	}
+	if v.ID != id {
+		return false, errors.New("Dokploy uygulama ayrıntısı istenenle uyuşmuyor")
+	}
+	if v.Ortam == nil {
+		return false, nil
+	}
+	re := regexp.MustCompile(`^\s*(?:export\s+)?` + regexp.QuoteMeta(ad) + `\s*=\s*(.*?)\s*$`)
+	deger, var_ := "", false
+	for _, satir := range strings.Split(*v.Ortam, "\n") {
+		if m := re.FindStringSubmatch(satir); m != nil {
+			deger, var_ = m[1], true // aynı ad iki kez varsa sonuncusu geçerlidir
+		}
+	}
+	if n := len(deger); n >= 2 && (deger[0] == '"' || deger[0] == '\'') && deger[n-1] == deger[0] {
+		deger = deger[1 : n-1]
+	}
+	return var_ && deger == beklenen, nil
+}
+
 // Dagitim Dokploy'daki bir dağıtım kaydıdır.
 type Dagitim struct {
 	Durum     string `json:"status"`
