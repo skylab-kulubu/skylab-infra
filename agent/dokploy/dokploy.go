@@ -1,9 +1,10 @@
-// Package dokploy, yayın ajanının Dokploy API'sini okuyan istemcisidir: bir uygulamanın imaj alanı, kayıt defteri
-// kimliği ve son dağıtımının durumu. Dokploy API'si sunucunun içinde (127.0.0.1) dinler; dışarıya açık değildir.
-// Bu paket yalnız okur (GET). İmaj alanını yazma ve dağıtım isteği canlı kipte gelir (bilet 13).
+// Package dokploy, yayın ajanının Dokploy API istemcisidir: bir uygulamanın imaj alanını, kayıt defteri kimliğini ve
+// son dağıtımının durumunu okur (bu dosya, yalnız GET); canlı kipte imaj alanını yazar ve dağıtım ister (yazma.go).
+// Dokploy API'si sunucunun içinde (127.0.0.1) dinler; dışarıya açık değildir.
 package dokploy
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -38,20 +39,30 @@ type HTTPHatasi struct {
 func (h *HTTPHatasi) Error() string { return fmt.Sprintf("Dokploy %s: HTTP %d", h.Uc, h.Kod) }
 
 func (i *Istemci) al(ctx context.Context, uc string, sorgu url.Values, v any) error {
-	err := i.al1(ctx, uc, sorgu, v, false)
+	return i.iste(ctx, http.MethodGet, uc, sorgu, nil, v)
+}
+
+// iste bir isteği gönderir. Dokploy anahtarı reddederse (401, 403) istek hiç işlenmemiştir: anahtar tazelenip bir kez
+// yeniden denenir. Başka hiçbir hatada istek yinelenmez.
+func (i *Istemci) iste(ctx context.Context, yontem, uc string, sorgu url.Values, govde []byte, v any) error {
+	err := i.iste1(ctx, yontem, uc, sorgu, govde, v, false)
 	var h *HTTPHatasi
 	if errors.As(err, &h) && (h.Kod == http.StatusUnauthorized || h.Kod == http.StatusForbidden) {
-		err = i.al1(ctx, uc, sorgu, v, true)
+		err = i.iste1(ctx, yontem, uc, sorgu, govde, v, true)
 	}
 	return err
 }
 
-func (i *Istemci) al1(ctx context.Context, uc string, sorgu url.Values, v any, taze bool) error {
+func (i *Istemci) iste1(ctx context.Context, yontem, uc string, sorgu url.Values, govde []byte, v any, taze bool) error {
 	adres := strings.TrimSuffix(i.Taban, "/") + "/api/" + uc
 	if len(sorgu) > 0 {
 		adres += "?" + sorgu.Encode()
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, adres, nil)
+	var g io.Reader
+	if govde != nil {
+		g = bytes.NewReader(govde)
+	}
+	req, err := http.NewRequestWithContext(ctx, yontem, adres, g)
 	if err != nil {
 		return err
 	}
@@ -64,6 +75,9 @@ func (i *Istemci) al1(ctx context.Context, uc string, sorgu url.Values, v any, t
 	}
 	req.Header.Set("x-api-key", a)
 	req.Header.Set("Accept", "application/json")
+	if govde != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	h := i.HTTP
 	if h == nil {
 		h = &http.Client{Timeout: 60 * time.Second}
@@ -80,6 +94,11 @@ func (i *Istemci) al1(ctx context.Context, uc string, sorgu url.Values, v any, t
 	if res.StatusCode != http.StatusOK {
 		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, enCokGovde))
 		return &HTTPHatasi{Uc: uc, Kod: res.StatusCode}
+	}
+	if v == nil {
+		// Yazımın yanıtı okunmaz: sonuç geri okumayla doğrulanır.
+		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, enCokGovde))
+		return nil
 	}
 	if err := json.NewDecoder(io.LimitReader(res.Body, enCokGovde)).Decode(v); err != nil {
 		return fmt.Errorf("Dokploy %s: yanıt çözülemedi", uc)

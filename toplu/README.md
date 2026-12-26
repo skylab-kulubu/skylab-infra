@@ -1,19 +1,30 @@
-# Toplu yayın · gölge doğrulama
+# Toplu yayın
 
 [Toplu yayın iş akışı](../.github/workflows/toplu-yayin.yml) yalnız
 `skymail-frontend` için bir plan hazırlar. İnsan onayından sonra aynı kaynağı
-yeniden denetler ve dağıtım kaydının taslağını bellekte oluşturur.
-**Taslak GitHub'a yazılmaz ve ajana teslim edilmez.**
-Birleştirme, imaj terfisi, dağıtım, geri alma veya sürüm etiketi işlemi yoktur.
+yeniden denetler. Yazma açıksa ardından [yayımlar](#gerçek-yayın), kapalıysa
+(gölge) dağıtım kaydının taslağını bellekte kurup durur.
+
+## Anahtarlar
+
+İki depo değişkeni de varsayılan kapalıdır. İş akışı onları veya ortam
+kurallarını değiştirmez.
+
+| `CD_ACIK` | `CD_YAZ` | Sonuç |
+|---|---|---|
+| `true` değil | ne olursa olsun | Hiçbir iş koşmaz, plan ve onay yoktur. |
+| `true` | yok veya boş | Gölge: plan, onay ve yeniden doğrulama. GitHub'a ve sunucuya hiçbir şey yazılmaz, uygulama anahtarı işe verilmez. |
+| `true` | `skymail-frontend` | Onaydan sonra gerçek yayın. |
+| `true` | başka bir değer | Plan işi durur. |
+
+Kip onaya bağlıdır. Onay metni gerçek yayında "Onay verilince bu plan canlıya
+çıkar" der ve kip ikinci SHA-256 değerine girer. Değişken onay beklenirken
+değişirse koşu durur, gölge koşunun onayıyla yayın yapılamaz.
 
 ## Başlatma ve onay
 
-Depo değişkeni `CD_ACIK` eksik veya kapalıysa plan hazırlanmaz ve onay istenmez.
-Değerin tam olarak `true` olması gerekir. İş akışı bu değişkeni veya ortam
-kurallarını değiştirmez.
-
-Bu denemeyi GitHub web arayüzünden başlatın. Actions bölümünde **Toplu yayın
-· gölge doğrulama** için **Run workflow** seçilir. Dal `main` olmalıdır. Aynı
+Yayını GitHub web arayüzünden başlatın. Actions bölümünde **Toplu yayın** için
+**Run workflow** seçilir. Dal `main` olmalıdır. Aynı
 ortamın koşuları sırayla çalışır. İş akışının denetlediği `workflow_dispatch`
 olayı tek başına başlatma yöntemini kanıtlamaz. Ortam onayını yalnız yetkili
 kişi GitHub arayüzünden verir.
@@ -23,14 +34,16 @@ kişi GitHub arayüzünden verir.
 | `urunler` | Yalnız `skymail-frontend` kabul edilir. |
 | `kaynak_sha` | İsteğe bağlı, 40 küçük onaltılık karakter. Boşsa main'in ilk ebeveyn zincirindeki uygun son kaynak aranır. Açık hedef verilmişse başka bir commit seçilmez. |
 | `yasak_goc` | Boş bırakılır. Göçsüz üründe bir göç ya da dolu bir yasak listesi denemeyi durdurur. |
-| `geri_al` | Varsayılan kapalıdır. Açıkken daha eski bir kaynak için tam SHA zorunludur. Yalnız geri alma planı doğrulanır. |
+| `geri_al` | Varsayılan kapalıdır. Açıkken daha eski bir kaynak için tam SHA zorunludur. O kaynağın ağacı ve imajı yeniden yayımlanır, sürüm etiketi açılmaz. Sandbox'ın şu anki hali yalnız bilgi olarak onay metnine yazılır, geri almayı durdurmaz. |
+| `duzeltme` | Varsayılan kapalıdır. Site şu an sağlıksızsa ve yayın onu düzeltiyorsa açılır. Plana ve onay metnine yazılır. Ajan yayından önce sağlığı ölçer: görevler ve site sağlıklıysa durur, değilse yayını yapar ama tutmazsa önceki imaja kendiliğinden dönmez. |
 
 Main ile production dallarının uçları aynı ağacı taşıyorsa ve seçilen kaynak
-da bu ağaçtaysa `plan` işi "Ana dal ile canlı aynı, yayınlanacak değişiklik
-yok." yazıp başarıyla biter. Plan yüklenmez ve onay istenmez. Burada iki dalın
-Git ağaçları karşılaştırılır, sunucuda çalışan imaja bakılmaz.
+da bu ağaçtaysa `plan` işi "Ana dal ile production dalı aynı, yayınlanacak
+değişiklik yok." yazıp başarıyla biter. Plan yüklenmez ve onay istenmez. Burada
+iki dalın Git ağaçları karşılaştırılır, sunucuda çalışan imaja bakılmaz.
 Geri almada ağacı farklı, daha eski bir kaynak için plan yine hazırlanır.
-Seçilen kaynak production ile aynı ağacı taşıyorsa geri alma hatayla durur.
+Main ilerlemişken production ile aynı ağacı taşıyan bir kaynak seçilirse iş
+hatayla durur. İki ileti de yarıda kalmış bir yayından nasıl çıkılacağını söyler.
 
 İlk yayın ve production ile aynı ağacı hedefleyen plan desteklenmez. Kaynak
 commit'i ile production ağacı, main dalının son 600 ilk ebeveyn kaydında
@@ -39,22 +52,26 @@ Dış bağımlılık, ayar gereksinimi veya zorunlu Keycloak rolü varsa iş dur
 İsteğe bağlı rol denetlenemediği için yalnız uyarı sayısına yansır.
 
 1. `plan` işi kapsamı, etiketleri, göç ve bağımlılık denetimlerini, testleri,
-   imaj kanıtını ve sandbox sağlığını değerlendirir. Koşunun özetinde kaynak,
-   kapsam dışında kalan PR'lar, geçerlilik süresi ve iki SHA-256 değeri görünür.
+   imaj kanıtını ve sandbox'ı değerlendirir. Sandbox sağlıklı olmalı ve kaynağı
+   ya da main'de ondan sonraki bir commit'i çalıştırmalıdır (sayfasındaki
+   `dpl=<commit>` işareti). Koşunun özetinde kaynak, kapsam dışında kalan PR'lar,
+   açılacak sürüm ve notunun tam metni, geçerlilik süresi ve iki SHA-256 değeri
+   görünür.
 2. Özet ve yapıt incelendikten sonra `production` ortamının onayı GitHub'da
-   verilir veya reddedilir. Onay yalnız yeniden okumaya izin verir.
+   verilir veya reddedilir.
    [Ortamın zorunlu onayı korunur ve dağıtım kaydı açılmaz](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/control-deployments#using-environments-without-deployments).
-   Dağıtım kaydı isteyen özel bir koruma kuralı varsa iş durur.
+   Dağıtım kaydını bu ortam değil, gerçek yayında yayın uygulaması açar.
 3. `yayin` işi, izinli onaylayıcının GitHub kullanıcı adını ve değişmez kimlik
    numarasını denetler. Yapıtı indirir ve sabit kaynaktan yeniden kanıt toplar.
-   Production başı, imaj özetleri veya onaylanan kapsam değişmişse durur.
+   Production başı, imaj özetleri, onaylanan kapsam veya sürüm notu değişmişse
+   durur.
    Kaynak sınırından sonra birleşen PR'lar ikinci özette de kapsam dışında kalır.
-   Plan hâlâ geçerliyse komut, kayıt taslağına koşu ve deneme numaralarını
-   ve doğrulanan `plan.json` dosyasının SHA-256 değerini koyar.
-   Taslağın gövdesi iş çıktısına, özete veya yapıta eklenmez.
+   Dağıtım kaydı yalnız koşu ve deneme numaralarını ve doğrulanan `plan.json`
+   dosyasının SHA-256 değerini taşır. Gölge koşuda bu gövde gönderilmez.
 
 Bir denetim geçmezse günlükteki iletinin sonunda duran kapının adı yazar:
-`kaynak`, `kapsam`, `etiket`, `test`, `imaj`, `imza`, `sandbox` veya `göç`.
+`kaynak`, `kapsam`, `etiket`, `test`, `imaj`, `imza`, `sandbox`, `göç` veya
+`sürüm` (önceki sürüm ya da ondan beri main'e girenler okunamadı).
 Onaydan sonraki yeniden okuma da aynı adları kullanır. Ham hata metni
 yanıt veya adres içerebileceği için günlüğe yazılmaz.
 
@@ -62,18 +79,71 @@ Eksik veri veya erişim hatası başarı sayılmaz. Plan en çok 24 saat geçerl
 Yeniden denemek için bütün işleri yeniden çalıştırmak gerekir. Tek başına
 `yayin` işi eski bir denemenin planıyla ilerleyemez.
 
+## Gerçek yayın
+
+Yazımlar `skylab-release` uygulamasının bir saatlik belirteciyle yapılır: biri
+yalnız bu depoda dağıtım kaydı yazar, öteki yalnız ürünün deposuna. Anahtarı
+`production` ortamının sırrıdır, yani ancak onaydan sonra okunabilir.
+
+1. **Dağıtım kaydı** açılır. Sunucudaki ajan planı kendisi doğrular, imajı
+   indirir ve "hazırlık tamam" yazar. Bu ana kadar hiçbir şey değişmez.
+2. **Yayın PR'ı** açılır: main'de test edilen ağaç, production ucunun üstünde
+   tek commit. Denetimler geçince plan, imaj kanıtı, production dalı ve hazırlık
+   bir kez daha doğrulanır ve PR squash ile birleşir.
+3. **Terfi.** Ürünün imaj akışı test edilmiş imaja `production` etiketini
+   koyar. Yeniden derleme görülürse yayın durur.
+4. Kayda **"terfi tamam"** yazılır. Ajan sunucuyu yeni özete geçirir, doğrular,
+   tutmazsa önceki özete döner ve sonucu kayda yazar. Ajan ortak sunucu kilidini
+   beklerken kayıtta `queued` görünür, bu bir hata değildir.
+5. **Sürüm.** Main commit'ine `vX.Y.Z` etiketi ve Release açılır, ürünün sürüm
+   akışı aynı imaja sürüm etiketlerini ekler. Not, onay metninde görünen nottur,
+   yalnız production commit'i eklenir. Yayın sürerken sürümün adı ya da notu
+   onaydakinden farklı hale geldiyse Release açılmaz. Geri almada bu adım yoktur.
+
+`plan` işinin okuma belirteci taslak Release'leri göremez. Aynı sürüm adını
+taşıyan bir taslak ancak yayından sonra, sürüm açılırken fark edilir ve sürüm
+adımı orada durur.
+
+Her bekleme sınırlıdır ve toplamı işin altı saatlik sınırının altında kalır.
+
+### Yarıda kalan yayın
+
+İş özetinin sonunda yayının nerede durduğu yazar.
+
+| Nerede durdu | Canlının hali | Ne yapılır |
+|---|---|---|
+| Birleşmeden önce | Hiçbir şey değişmedi. Kayıt ve PR kapatılır. | İş akışı baştan başlatılır. |
+| Birleşti, ajana bildirilmedi | Production dalı yeni ağaçta, sunucu eski imajda. | Hat aynı kaynağı ikinci kez yayımlamaz. Kurtarma sihirbazı çalıştırılır, main'e yeni bir commit birleştirilir ya da `geri_al` ile eski bir kaynağa dönülür. |
+| Ajana bildirildi | Sonucu ajan belirler. | Dağıtım kaydındaki son duruma bakılır. |
+| Yayın doğrulandı, sürüm açılamadı | Yeni sürüm canlıda. | Yalnız sürüm etiketi elle tamamlanır. |
+
+Ürünün production imaj koşusu (terfi) kırmızı olursa yayın orada biter. O
+koşuyu sonradan elle yinelemek hattı sürdürmez: etiket ilerler ama ajana haber
+gitmez, sunucu eski imajda kalır. Tablodaki ikinci satır geçerlidir.
+
+Koşu iptal edilirse komut aynı temizliği yapmaya çalışır, ama GitHub süreci on
+saniye içinde kapatır. Terfi bildirilmeden kesilen koşunun kaydında ajan yalnız
+hazırlık yapmıştır, hazırlık üç saatte eskir ve sunucu değişmez.
+
+### Production'a doğrudan düzeltme yok
+
+Hattaki ürünün production dalına elle PR birleştirilmez. Birleştirilirse
+production ağacı main'in geçmişinde bulunmaz ve plan `kaynak` kapısında durur.
+Acil düzeltme de main'e girer ve hatla çıkar. Yine de doğrudan birleştirme
+gerekirse ürün `CD_YAZ` değişkeninden çıkarılır ve hattın dışında yayımlanır.
+
 ## Planın bütünlüğü
 
 `plan-<deneme>` yapıtı yalnız [ajanın okuyabildiği](../agent/README.md)
 sürüm 1 `plan.json` dosyasını içeren bir ZIP arşividir. Arşiv ve dosya ayrı
 ayrı en çok 1 MiB olabilir. Birinci SHA-256 değeri dosyanın ham baytlarına
-aittir. İkinci değer aynı plana, geri alma seçimine, ekip listesine ve
-kapsam kanıtlarına bağlıdır. Bu ayrıntılar ajanın dosyasına eklenmez.
+aittir. İkinci değer aynı plana, geri alma seçimine, gerçek yayın olup
+olmadığına, ekip listesine, kapsam kanıtlarına ve sürüm notuna bağlıdır. Bu ayrıntılar ajanın dosyasına eklenmez.
 
 İşler arasında yapıt kimliği ve özetler doğrudan plan işinin çıktılarıyla
 aktarılır. Yapıtın bu koşuya, bu denemeye ve iş akışının çalıştığı commit'e
 ait olması gerekir. Onay bekleyişi başladıktan sonra üretilen yapıt reddedilir.
-İşler salt okuma izinli koşu belirtecini kullanır. Ürün deposunun gerekli
+Kanıtlar salt okuma izinli koşu belirteciyle toplanır. Ürün deposunun gerekli
 verileri bu belirteçle okunamıyorsa işlem durur. İmaj kanıtını doğrulayan
 [GitHub CLI 2.100.0](https://github.com/cli/cli/releases/tag/v2.100.0)
 Linux amd64 paketinin [SHA-256 değeri](https://github.com/cli/cli/releases/download/v2.100.0/gh_2.100.0_checksums.txt)
@@ -81,9 +151,9 @@ iş akışında sabittir.
 
 ## Yerel denetim
 
-Depo kökünde aşağıdaki test sahte GitHub yanıtları ve geçici dosyalar kullanır.
-Bir iş akışı başlatmaz.
+Depo kökünde aşağıdaki testler sahte GitHub yanıtları ve geçici dosyalar
+kullanır. Bir iş akışı başlatmaz.
 
 ```bash
-go test -mod=readonly -p 1 ./toplu/cmd/toplu-yayin
+go test -mod=readonly -p 1 ./toplu/...
 ```

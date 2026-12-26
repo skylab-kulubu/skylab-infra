@@ -10,12 +10,13 @@ import (
 	"github.com/skylab-kulubu/skylab-infra/toplu/hazirlik"
 )
 
-// AjanSurumu gölge pilotun planını okuyacak sürümdür.
+// AjanSurumu planı okuyacak ajanın sürümüdür. Sunucuda kurulu sürümle aynı olmalı, ajan başka sürümün planını reddeder.
 const AjanSurumu = "v0.1.0"
 
 type Istek struct {
 	Ad        string
 	KaynakSHA string // Boşsa son uygun main commit'i seçilir. Geri alırken zorunludur.
+	Duzeltme  bool   // Site şu an sağlıksız ve yayın onu düzeltiyor. Plana ve onay metnine yazılır.
 }
 
 type Girdi struct {
@@ -27,6 +28,7 @@ type Girdi struct {
 	YasakGoc     []string
 	Ekip         []string
 	GeriAl       bool
+	Gercek       bool // Onaydan sonra gerçekten yayımlanır. Kapalıysa koşu yalnız doğrular.
 	Simdi        time.Time
 }
 
@@ -42,6 +44,10 @@ type Kanit struct {
 	Girmeyen    []int
 	Gocler      []Goc
 	UyariSayisi int
+	Surum       string // Geri almada boş.
+	SurumNotu   string // Release'in tam notu. Kaynağın sürümü zaten açıksa boş.
+	// SandboxSorunu geri almada onaylayana gösterilir. Yayını durdurmaz, onayın özetine girmez.
+	SandboxSorunu string
 }
 
 type PR = hazirlik.PR
@@ -55,4 +61,5 @@ type Cikti struct {
 	KanitOzeti string
 	OnayMetni  string
 	Ortam      string
+	Kanitlar   []Kanit
 }

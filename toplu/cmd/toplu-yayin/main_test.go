@@ -28,7 +28,8 @@ func kanit(g akis.Girdi) ([]akis.Kanit, error) {
 		return nil, errors.New("girdi uyuşmadı")
 	}
 	u := plan.Urun{Ad: "skymail-frontend", KaynakSHA: strings.Repeat("a", 40), Agac: strings.Repeat("b", 40), HedefOzet: "sha256:" + strings.Repeat("c", 64), OncekiOzet: "sha256:" + strings.Repeat("d", 64), OncekiProduction: strings.Repeat("e", 40)}
-	return []akis.Kanit{{Urun: u, Kapsam: []akis.PR{{No: 12, Yazar: "ornek", Birlestiren: "ekip", SHA: u.KaynakSHA, BasSHA: strings.Repeat("f", 40), KanitOzeti: strings.Repeat("2", 64)}}}}, nil
+	return []akis.Kanit{{Urun: u, Kapsam: []akis.PR{{No: 12, Yazar: "ornek", Birlestiren: "ekip", SHA: u.KaynakSHA, BasSHA: strings.Repeat("f", 40), KanitOzeti: strings.Repeat("2", 64)}},
+		Surum: "v1.2.0", SurumNotu: "- örnek (#12)\n"}}, nil
 }
 
 func kosu(t *testing.T) {
@@ -44,7 +45,7 @@ func kosu(t *testing.T) {
 		"GITHUB_WORKFLOW_REF": politika.TamDepo + "/.github/workflows/toplu-yayin.yml@refs/heads/main",
 		"GITHUB_WORKFLOW_SHA": strings.Repeat("1", 40), "GITHUB_SHA": strings.Repeat("1", 40),
 		"GITHUB_REPOSITORY": politika.TamDepo, "GITHUB_RUN_ID": "55", "GITHUB_RUN_ATTEMPT": "2",
-		"URUNLER": "skymail-frontend", "KAYNAK_SHA": "", "YASAK_GOC": "", "GERI_AL": "false",
+		"URUNLER": "skymail-frontend", "KAYNAK_SHA": "", "YASAK_GOC": "", "GERI_AL": "false", "DUZELTME": "false", "CD_YAZ": "",
 		"GITHUB_STEP_SUMMARY": "ozet", "GITHUB_OUTPUT": "cikti", "GH_TOKEN": "yerel",
 	} {
 		t.Setenv(ad, deger)
@@ -67,11 +68,11 @@ func TestGirdi(t *testing.T) {
 		"GITHUB_WORKFLOW_REF": "yan", "GITHUB_WORKFLOW_SHA": strings.Repeat("2", 40),
 		"GITHUB_REPOSITORY": "catal/skylab-infra", "GITHUB_RUN_ID": "0", "GITHUB_RUN_ATTEMPT": "1\nX=2",
 		"GITHUB_SHA": "ana", "URUNLER": "skymail-frontend,skymail-frontend", "KAYNAK_SHA": "abcd", "YASAK_GOC": "V1",
-		"GERI_AL": "true", "GH_TOKEN": "",
+		"GERI_AL": "true", "DUZELTME": "evet", "GH_TOKEN": "", "CD_YAZ": "true",
 	} {
 		t.Run(ad, func(t *testing.T) {
 			t.Setenv(ad, deger)
-			if err := calistir(t.Context(), "plan", okuma(kanit), nil); err == nil {
+			if err := calistir(t.Context(), "plan", okuma(kanit), nil, nil); err == nil {
 				t.Fatal("geçersiz girdi kabul edildi")
 			}
 			if _, err := os.Stat("plan.json"); !errors.Is(err, os.ErrNotExist) {
@@ -85,6 +86,17 @@ func TestGirdi(t *testing.T) {
 	if err != nil || !g.GeriAl || g.Urunler[0].KaynakSHA != os.Getenv("KAYNAK_SHA") {
 		t.Fatal("açık geri alma hedefi taşınmadı")
 	}
+	if g.Urunler[0].Duzeltme || g.Gercek {
+		t.Fatal("istenmeyen düzeltme işareti ya da gerçek yayın")
+	}
+	t.Setenv("CD_YAZ", "skymail-frontend")
+	if g, err := girdi("plan"); err != nil || !g.Gercek {
+		t.Fatal("yazma anahtarı taşınmadı")
+	}
+	t.Setenv("DUZELTME", "true")
+	if g, err = girdi("plan"); err != nil || !g.GeriAl || !g.Urunler[0].Duzeltme {
+		t.Fatal("düzeltme işareti taşınmadı")
+	}
 	if _, err := girdi("yayinla"); err == nil {
 		t.Fatal("bilinmeyen kip kabul edildi")
 	}
@@ -92,14 +104,14 @@ func TestGirdi(t *testing.T) {
 
 func TestPlanDUR(t *testing.T) {
 	kosu(t)
-	err := calistir(t.Context(), "plan", okuma(func(akis.Girdi) ([]akis.Kanit, error) { return nil, errors.New("gizli-ayrinti") }), nil)
+	err := calistir(t.Context(), "plan", okuma(func(akis.Girdi) ([]akis.Kanit, error) { return nil, errors.New("gizli-ayrinti") }), nil, nil)
 	if err == nil || strings.Contains(err.Error(), "gizli-ayrinti") || oku(t, "ozet") != "" || oku(t, "cikti") != "" {
 		t.Fatal("eksik kanıt veya ham hata")
 	}
 	if err := os.WriteFile("plan.json", []byte("eski"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := calistir(t.Context(), "plan", okuma(kanit), nil); err == nil || oku(t, "plan.json") != "eski" || oku(t, "cikti") != "" {
+	if err := calistir(t.Context(), "plan", okuma(kanit), nil, nil); err == nil || oku(t, "plan.json") != "eski" || oku(t, "cikti") != "" {
 		t.Fatal("önceki dosya kabul edildi veya değişti")
 	}
 }
@@ -112,12 +124,12 @@ func TestDegisiklikYok(t *testing.T) {
 	}
 	eski := os.Stdout
 	os.Stdout = f
-	err = calistir(t.Context(), "plan", okuma(func(akis.Girdi) ([]akis.Kanit, error) { return nil, akis.ErrDegisiklikYok }), nil)
+	err = calistir(t.Context(), "plan", okuma(func(akis.Girdi) ([]akis.Kanit, error) { return nil, akis.ErrDegisiklikYok }), nil, nil)
 	os.Stdout = eski
 	if err := errors.Join(err, f.Close()); err != nil {
 		t.Fatal(err)
 	}
-	if s := oku(t, "gunluk"); s != "Ana dal ile canlı aynı, yayınlanacak değişiklik yok.\n" {
+	if s := oku(t, "gunluk"); s != akis.ErrDegisiklikYok.Error()+"\n" || !strings.Contains(s, "`geri_al`") && !strings.Contains(s, "geri_al") {
 		t.Fatalf("ileti: %q", s)
 	}
 	// Özetler boş kalınca iş akışı yapıt yüklemez ve onay işini atlar.
@@ -136,6 +148,7 @@ type prova struct {
 	yapit   github.Yapit
 	onay    string
 	yetkili func(string, int64) bool
+	yazar   func() (akis.Yazar, error)
 	ekDosya bool
 	cift    bool
 	ham     string
@@ -214,12 +227,15 @@ func (p *prova) dogrula(t *testing.T, o akis.Okuyucu) error {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return (onayDenetimi{gh: p.istemci(t), yetkili: p.yetkili}).dogrula(t.Context(), g, o)
+	return (onayDenetimi{gh: p.istemci(t), yetkili: p.yetkili, yazarKur: p.yazar}).dogrula(t.Context(), g, o)
 }
 
-func TestYapitVeOnay(t *testing.T) {
+// onayBekleyen plan işini koşturur ve onaylanmış yayin işinin kayıtlarını hazırlar.
+func onayBekleyen(t *testing.T, cdYaz string) prova {
+	t.Helper()
 	kosu(t)
-	if err := calistir(t.Context(), "plan", okuma(kanit), nil); err != nil {
+	t.Setenv("CD_YAZ", cdYaz)
+	if err := calistir(t.Context(), "plan", okuma(kanit), nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	ham := oku(t, "plan.json")
@@ -259,8 +275,85 @@ func TestYapitVeOnay(t *testing.T) {
 	}{"dogrula"})
 	p.yapit.Kosu.ID = 55
 	p.yapit.Kosu.BasSHA = p.kosu.SHA
+	return p
+}
+
+// durYazar dağıtım kaydını açamayan bir yazardır. Başka bir yazıma gelinirse nil arayüz testi düşürür.
+type durYazar struct {
+	akis.Yazar
+	kayit int
+}
+
+func (*durYazar) Simdi() time.Time { return time.Now() }
+func (y *durYazar) DagitimAc(context.Context, json.RawMessage) (*http.Response, error) {
+	y.kayit++
+	return nil, errors.New("gizli-adres")
+}
+
+func TestGercekYayin(t *testing.T) {
+	p := onayBekleyen(t, "skymail-frontend")
+	y := &durYazar{}
+	kuruldu := 0
+	p.yazar = func() (akis.Yazar, error) { kuruldu++; return y, nil }
+
+	onaysiz := p
+	onaysiz.onay = "[]"
+	if err := onaysiz.dogrula(t, okuma(kanit)); err == nil || kuruldu != 0 {
+		t.Fatal("onay olmadan yazar kuruldu")
+	}
+	anahtarsiz := p
+	anahtarsiz.yazar = yazarKur // Ortamda anahtar yok.
+	if err := anahtarsiz.dogrula(t, okuma(kanit)); err == nil || !strings.Contains(err.Error(), "client_id") {
+		t.Fatalf("anahtarsız yazar: %v", err)
+	}
+	t.Setenv("CD_YAZ", "") // Onaydan sonra anahtar kapandı: gerçek planın onayı gölge koşuya geçmez, yazım da olmaz.
+	if err := p.dogrula(t, okuma(kanit)); err == nil || kuruldu != 0 {
+		t.Fatal("kapanan anahtarla devam edildi")
+	}
+	t.Setenv("CD_YAZ", "skymail-frontend")
+	err := p.dogrula(t, okuma(kanit))
+	if err == nil || y.kayit != 1 || kuruldu != 1 || errors.As(err, new(yarimYayin)) {
+		t.Fatalf("kayıt denemesi %d, kurulan yazar %d, hata %v", y.kayit, kuruldu, err)
+	}
+	if s := oku(t, "sonuc"); !strings.Contains(s, "### Yayın durdu") || !strings.Contains(s, "Production dalı ve sunucu değişmedi") || strings.Contains(s, "gizli") {
+		t.Fatalf("özet:\n%s", s)
+	}
+}
+
+func TestRapor(t *testing.T) {
+	kosu(t)
+	dolu := akis.Sonuc{Evre: akis.EvreYayinda, Kayit: 9, PR: 54, Production: "abc", Surum: "v1.2.0"}
+	if err := raporla(dolu, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range []string{"### Yayın tamamlandı", "kaydı 9", "[#54](https://github.com/skylab-kulubu/skymail-frontend/pull/54)", "`abc`",
+		"[v1.2.0](https://github.com/skylab-kulubu/skymail-frontend/releases/tag/v1.2.0)"} {
+		if !strings.Contains(oku(t, "ozet"), x) {
+			t.Errorf("özette %q yok:\n%s", x, oku(t, "ozet"))
+		}
+	}
+	neden := errors.New("neden")
+	for evre, x := range map[akis.Evre]string{akis.EvreYok: "sunucu değişmedi. Yeni deneme", akis.EvreBirlesti: "kurtarma sihirbazını",
+		akis.EvreTeslim: "dağıtım kaydına", akis.EvreYayinda: "yalnız sürüm adımı"} {
+		t.Setenv("GITHUB_STEP_SUMMARY", "yok/ozet") // Özet yazılamasa da neden kaybolmaz.
+		if err := raporla(akis.Sonuc{Evre: evre, Kayit: 9}, neden); !errors.Is(err, neden) || !errors.As(err, new(yarimYayin)) {
+			t.Errorf("%d: %v", evre, err)
+		}
+		if s := kalan(akis.Sonuc{Evre: evre}); !strings.Contains(s, x) {
+			t.Errorf("%d: %s", evre, s)
+		}
+	}
+}
+
+func TestYapitVeOnay(t *testing.T) {
+	p := onayBekleyen(t, "")
+	p.yazar = func() (akis.Yazar, error) {
+		t.Error("gölge koşu yazar kurdu")
+		return nil, errors.New("yazar yok")
+	}
+	ham, an := p.ham, p.yapit.Olusturma
 	t.Run("eksik denetim", func(t *testing.T) {
-		if err := calistir(t.Context(), "dogrula", okuma(kanit), nil); err == nil {
+		if err := calistir(t.Context(), "dogrula", okuma(kanit), nil, nil); err == nil {
 			t.Fatal("istemci olmadan onay verildi")
 		}
 		var onaylar []github.Onay
@@ -272,7 +365,7 @@ func TestYapitVeOnay(t *testing.T) {
 		}
 	})
 	t.Run("gerçek kural sahte hesabı reddeder", func(t *testing.T) {
-		err := calistir(t.Context(), "dogrula", okuma(kanit), p.istemci(t))
+		err := calistir(t.Context(), "dogrula", okuma(kanit), p.istemci(t), nil)
 		if err == nil || err.Error() != "production ortamı için geçerli onay bulunamadı" {
 			t.Fatalf("sahte hesap gerçek onay denetiminde durmadı: %v", err)
 		}

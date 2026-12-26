@@ -18,6 +18,7 @@ const (
 	depo       = "skylab-kulubu/skymail-frontend"
 	imaj       = "ghcr.io/" + depo
 	sandbox    = "https://sandbox-mail.yildizskylab.com/api/health"
+	sayfa      = "https://sandbox-mail.yildizskylab.com/login"
 	checksYolu = ".github/workflows/checks.yml"
 	ghcrYolu   = ".github/workflows/ghcr.yml"
 )
@@ -31,6 +32,8 @@ var (
 	ErrCI = errors.New("main denetimleri henüz başarılı değil")
 	// ErrKosuYok yalnız okunabilen listede terfi koşusu bulunamadığında döner.
 	ErrKosuYok = errors.New("production için GHCR koşusu yok")
+	// ErrHenuz terfinin daha bitmediğini ya da o an okunamadığını söyler. Çağıran bekleyip yeniden sorabilir.
+	ErrHenuz = errors.New("terfi henüz doğrulanamadı")
 )
 
 // DisKaynak, GitHub Actions dışındaki salt okur denetimlerdir.
@@ -38,6 +41,8 @@ type DisKaynak interface {
 	Ozet(ctx context.Context, imaj, etiket string) (string, error)
 	Dogrula(ctx context.Context, kaynakSHA, ozet string) error
 	Saglik(ctx context.Context, adres string) (int, error)
+	// Derleme sayfanın hangi commit'ten derlendiğidir. Next.js bunu dosya adreslerine yazar (dpl=<commit>).
+	Derleme(ctx context.Context, adres string) (string, error)
 }
 
 // Okuyucu, pilot deposunun tam SHA ile aranan push koşularını getirir.
@@ -75,6 +80,7 @@ type Adim struct {
 
 type Sonuc struct {
 	HedefOzet, OncekiOzet string
+	SandboxSorunu         string // Yalnız geri almada dolabilir.
 }
 
 // GecerliDurum bilinmeyen bir sonucu bekleyen ya da başarısız koşudan
@@ -117,7 +123,13 @@ func gecerliSHA(s string) bool {
 // Denetle önce kaynağın main denetimlerini okur. Ortak terfi akışı
 // checks.yml içindeki checks işini main push'unda arar. Aynı ağaca ait
 // yeşil bir PR tek başına yeterli değildir. Yeni test tetiklenmez.
-func Denetle(ctx context.Context, o Okuyucu, kaynakSHA string) (Sonuc, error) {
+//
+// ileri, main'e kaynaktan sonra giren commit'lerdir. Sandbox kaynağı ya da
+// bunlardan birini çalıştırmalı. Eski kopya da sağlıklı yanıt verebilir.
+//
+// geriAl ise sandbox'ın şu anki hali yalnız bilgidir. Main'deki bozuk bir
+// commit sandbox'ı düşürdüğünde eski kaynağa dönmek kapanmamalı.
+func Denetle(ctx context.Context, o Okuyucu, kaynakSHA string, geriAl bool, ileri ...string) (Sonuc, error) {
 	if !gecerliSHA(kaynakSHA) {
 		return Sonuc{}, errors.New("kaynak tam SHA olmalı")
 	}
@@ -151,15 +163,25 @@ func Denetle(ctx context.Context, o Okuyucu, kaynakSHA string) (Sonuc, error) {
 	if err := o.Dogrula(ctx, kaynakSHA, hedef); err != nil {
 		return Sonuc{}, kapi.Imza.Hata(errors.New("aday imajın imzası veya kaynağı doğrulanamadı"))
 	}
-	kod, err := o.Saglik(ctx, sandbox)
-	if err != nil || kod != http.StatusOK {
-		return Sonuc{}, kapi.Sandbox.Hata(errors.New("SkyMail sandbox sağlık denetimi geçmedi"))
+	sorun := sandboxSorunu(ctx, o, kaynakSHA, ileri)
+	if sorun != "" && !geriAl {
+		return Sonuc{}, kapi.Sandbox.Hata(errors.New("SkyMail sandbox " + sorun))
 	}
 	onceki, err := ozetOku(ctx, o, "production")
 	if err != nil {
 		return Sonuc{}, kapi.Imaj.Hata(err)
 	}
-	return Sonuc{HedefOzet: hedef, OncekiOzet: onceki}, nil
+	return Sonuc{HedefOzet: hedef, OncekiOzet: onceki, SandboxSorunu: sorun}, nil
+}
+
+func sandboxSorunu(ctx context.Context, o Okuyucu, kaynakSHA string, ileri []string) string {
+	if kod, err := o.Saglik(ctx, sandbox); err != nil || kod != http.StatusOK {
+		return "sağlık denetimi geçmedi"
+	}
+	if kosan, err := o.Derleme(ctx, sayfa); err != nil || kosan != kaynakSHA && !slices.Contains(ileri, kosan) {
+		return "kaynağı ya da main'de ondan sonrasını çalıştırmıyor"
+	}
+	return ""
 }
 
 // sonKosu aynı iş akışının en son koşusunu ve o koşunun son denemesini
@@ -193,6 +215,9 @@ func sonKosu(kosular []Kosu, sha, dal, ad, yol string) (Kosu, error) {
 		if dal == "main" {
 			return Kosu{}, fmt.Errorf("%w (%s)", ErrCI, ad)
 		}
+		if son.Durum != "completed" {
+			return Kosu{}, fmt.Errorf("%w: production imaj koşusu sürüyor", ErrHenuz)
+		}
 		return Kosu{}, errors.New("production imaj koşusu başarıyla tamamlanmadı")
 	}
 	return son, nil
@@ -225,7 +250,7 @@ func adayiKarsilastir(ctx context.Context, o Okuyucu, kaynakSHA, hedefOzet strin
 	}
 	ozet, err := ozetOku(ctx, o, "sha-"+kaynakSHA[:7])
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrHenuz, err)
 	}
 	if ozet != hedefOzet {
 		return errors.New("adayın özeti onaylanan plandan farklı")
@@ -247,6 +272,7 @@ func TerfiOncesi(ctx context.Context, o Okuyucu, kaynakSHA, hedefOzet string) er
 
 // Terfi yalnız tamamlanmış bir terfinin kanıtını okur. Koşu yoksa ya
 // da yeniden derleme yapıldıysa etiketi doğru görünse de kabul etmez.
+// ErrKosuYok ve ErrHenuz dışındaki hatalar kesindir, beklemek sonucu değiştirmez.
 func Terfi(ctx context.Context, o Okuyucu, kaynakSHA, productionSHA, hedefOzet string) error {
 	if !gecerliSHA(productionSHA) {
 		return errors.New("production tam SHA olmalı")
@@ -256,7 +282,7 @@ func Terfi(ctx context.Context, o Okuyucu, kaynakSHA, productionSHA, hedefOzet s
 	}
 	kosular, err := o.Kosular(ctx, productionSHA)
 	if err != nil {
-		return errors.New("production imaj koşusu okunamadı")
+		return fmt.Errorf("%w: production imaj koşusu okunamadı", ErrHenuz)
 	}
 	k, err := sonKosu(kosular, productionSHA, "production", "GHCR", ghcrYolu)
 	if err != nil {
@@ -267,10 +293,10 @@ func Terfi(ctx context.Context, o Okuyucu, kaynakSHA, productionSHA, hedefOzet s
 	}
 	ozet, err := ozetOku(ctx, o, "production")
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrHenuz, err)
 	}
 	if ozet != hedefOzet {
-		return errors.New("production etiketi onaylı imajı göstermiyor")
+		return fmt.Errorf("%w: production etiketi onaylı imajı göstermiyor", ErrHenuz)
 	}
 	return nil
 }

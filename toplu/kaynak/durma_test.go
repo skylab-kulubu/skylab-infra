@@ -49,6 +49,8 @@ func TestDuranKapininAdi(t *testing.T) {
 		"imza işi":        {"imza", func(p *ucProvasi) { is(p, 0)["conclusion"] = "failure" }},
 		"sandbox işi":     {"sandbox", func(p *ucProvasi) { is(p, 1)["conclusion"] = "failure" }},
 		"sandbox sağlığı": {"sandbox", func(p *ucProvasi) { p.saglikHatasi = gizli }},
+		"sandbox eski":    {"sandbox", func(p *ucProvasi) { p.kosan = uretimSHA }},
+		"önceki sürüm":    {"sürüm", func(p *ucProvasi) { p.github["/releases"] = []any{} }},
 		"PR göçü":         {"göç", func(p *ucProvasi) { dosya(p)["filename"] = "drizzle/001.sql" }},
 		"ağaçta göç": {"göç", func(p *ucProvasi) {
 			p.github["/git/trees/"+uretimAgac].(ucNesne)["tree"].([]any)[0].(ucNesne)["path"] = "migrations/001.sql"
@@ -68,6 +70,42 @@ func TestDuranKapininAdi(t *testing.T) {
 		i := Yeni("ghs_sahte")
 		i.tasiyici = tasiyiciIslev(func(*http.Request) (*http.Response, error) { return nil, gizli })
 		if _, err := akis.Hazirla(t.Context(), g, i); err == nil || err.Error() != akis.ErrKanit.Error()+" (duran kapı: kaynak)" {
+			t.Fatalf("ileti %v", err)
+		}
+	})
+
+	t.Run("sandbox main'in ilerisinde", func(t *testing.T) {
+		p := yeniUcProvasi(t)
+		p.kosan = anaSHA
+		if _, err := akis.Hazirla(t.Context(), g, p.okuyucu()); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	// Main'deki bozuk commit sandbox'ı düşürmüşken eski kaynağa dönülebilir. Onaylayan sandbox'ın halini görür. Onay
+	// beklerken sandbox düzelirse onay geçerli kalır.
+	t.Run("geri almada sandbox bozuk", func(t *testing.T) {
+		p := yeniUcProvasi(t)
+		p.github["/branches/production"].(ucNesne)["commit"].(ucNesne)["commit"].(ucNesne)["tree"] = ucNesne{"sha": anaAgac}
+		p.saglikHatasi = gizli
+		x := g
+		x.GeriAl = true
+		c, err := akis.Hazirla(t.Context(), x, p.okuyucu())
+		if err != nil || !strings.Contains(c.OnayMetni, "CI ve imaj kanıtı geçti. Sandbox sağlık denetimi geçmedi (geri almada yalnız bilgi).") {
+			t.Fatalf("%v\n%s", err, c.OnayMetni)
+		}
+		p.saglikHatasi = nil
+		son, err := akis.Dogrula(t.Context(), x, p.okuyucu(), c.Plan, c.Ozet, c.KanitOzeti)
+		if err != nil || !strings.Contains(son.OnayMetni, "CI, imaj kanıtı ve sandbox geçti.") {
+			t.Fatalf("%v\n%s", err, son.OnayMetni)
+		}
+	})
+
+	// Main ilerlemişken production'daki kaynak yeniden istenirse ileti kapının adını değil ne yapılacağını söyler.
+	t.Run("aynı kaynak yeniden", func(t *testing.T) {
+		p := yeniUcProvasi(t)
+		p.github["/branches/production"].(ucNesne)["commit"].(ucNesne)["commit"].(ucNesne)["tree"] = ucNesne{"sha": oncekiAgac}
+		if _, err := akis.Hazirla(t.Context(), g, p.okuyucu()); err == nil || !strings.Contains(err.Error(), "kurtarma sihirbazını çalıştırın") {
 			t.Fatalf("ileti %v", err)
 		}
 	})

@@ -26,6 +26,8 @@ func TestSaltOkuma(t *testing.T) {
 		case r.URL.String() == adres && r.Method == "GET" && yetki == "":
 			kod = 302
 			h.Set("Location", "https://ornek.invalid/")
+		case r.URL.String() == sayfa && r.Method == "GET" && yetki == "":
+			govde = `<script src="/_next/a.js?dpl=` + kaynak + `"></script>`
 		case r.URL.Host == "ghcr.io" && r.URL.Path == "/token" && r.URL.Query().Get("scope") == "repository:skylab-kulubu/skymail-frontend:pull" && r.Method == "GET" && yetki == "":
 			govde = "{\"token\":\"okuma\"}"
 		case r.URL.String() == "https://ghcr.io/v2/skylab-kulubu/skymail-frontend/manifests/sha-aaaaaaa" &&
@@ -46,13 +48,19 @@ func TestSaltOkuma(t *testing.T) {
 	if _, err := i.Saglik(t.Context(), adres+"/"); err == nil {
 		t.Fatal("farklı adres")
 	}
+	if d, err := i.Derleme(t.Context(), sayfa); err != nil || d != kaynak {
+		t.Fatalf("sayfadaki derleme %q, %v", d, err)
+	}
+	if _, err := i.Derleme(t.Context(), adres); err == nil {
+		t.Fatal("farklı sayfa")
+	}
 	if _, err := i.Ozet(t.Context(), imaj+"-diger", "production"); err == nil {
 		t.Fatal("başka ürün")
 	}
-	if _, err := i.Ozet(t.Context(), imaj, "latest"); err == nil {
+	if _, err := i.Ozet(t.Context(), imaj, "main"); err == nil {
 		t.Fatal("sabit olmayan etiket")
 	}
-	if cagrilar != 3 {
+	if cagrilar != 4 {
 		t.Fatalf("istek sayısı %d", cagrilar)
 	}
 }

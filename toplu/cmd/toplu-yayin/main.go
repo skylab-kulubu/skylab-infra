@@ -1,14 +1,18 @@
-// Toplu yayın gölge kipte plan üretir ve web onayından sonra yeniden doğrular.
-// Ürünler ve GitHub kayıtları için yalnız okuma işlemleri vardır.
+// Toplu yayın bir plan üretir, web onayından sonra kanıtları yeniden doğrular. CD_YAZ ürünü sayıyorsa ardından yayımlar.
+// Saymıyorsa (varsayılan) doğrulamadan sonra durur ve hiçbir şey yazmaz.
 package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"os/signal"
 	"regexp"
 	"strconv"
+	"strings"
+	"syscall"
 	"time"
 
 	"github.com/skylab-kulubu/skylab-infra/agent/github"
@@ -17,6 +21,7 @@ import (
 	"github.com/skylab-kulubu/skylab-infra/toplu/akis"
 	"github.com/skylab-kulubu/skylab-infra/toplu/etiket"
 	"github.com/skylab-kulubu/skylab-infra/toplu/kaynak"
+	"github.com/skylab-kulubu/skylab-infra/toplu/yazar"
 )
 
 func main() {
@@ -26,12 +31,16 @@ func main() {
 	}
 	jeton := os.Getenv("GH_TOKEN")
 	gh := &github.Istemci{Sahip: politika.Sahip, Depo: politika.Depo, Jeton: github.SabitJeton(jeton)}
-	ctx, iptal := context.WithTimeout(context.Background(), 15*time.Minute)
-	err := calistir(ctx, os.Args[1], kaynak.Yeni(jeton), gh)
-	iptal()
+	// Koşu iptal edilirse GitHub önce bu sinyalleri gönderir. Yayın açık kaydını ve PR'ını kapatmaya çalışır.
+	ctx, iptal := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer iptal()
+	err := calistir(ctx, os.Args[1], kaynak.Yeni(jeton), gh, yazarKur)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "DUR —", err)
-		fmt.Fprintln(os.Stderr, "Gölge doğrulama yayın yapmadı. Geri alma gerekmiyor.")
+		var y yarimYayin
+		if !errors.As(err, &y) {
+			fmt.Fprintln(os.Stderr, "Yayın yapılmadı. Geri alma gerekmiyor.")
+		}
 		os.Exit(1)
 	}
 }
@@ -41,7 +50,14 @@ var (
 	ozet = regexp.MustCompile("^[0-9a-f]{64}$")
 )
 
-const isAkisi = ".github/workflows/toplu-yayin.yml"
+const (
+	isAkisi = ".github/workflows/toplu-yayin.yml"
+	pilot   = "skymail-frontend"
+	// okumaSuresi plan işinin ve onaydan sonraki doğrulamanın sınırıdır. Yayının beklemelerini akış sınırlar.
+	okumaSuresi = 15 * time.Minute
+	// kurulum yayın uygulamasının (skylab-release) bu kuruluştaki kurulum numarasıdır, gizli değildir.
+	kurulum = "190442864"
+)
 
 func girdi(kip string) (akis.Girdi, error) {
 	var g akis.Girdi
@@ -66,22 +82,32 @@ func girdi(kip string) (akis.Girdi, error) {
 	if err != nil || g.Deneme < 1 {
 		return g, errors.New("deneme numarası geçersiz")
 	}
-	if os.Getenv("URUNLER") != "skymail-frontend" || os.Getenv("YASAK_GOC") != "" {
-		return g, errors.New("gölge kip yalnız skymail-frontend ürününü destekler, yasak_goc boş olmalı")
+	if os.Getenv("URUNLER") != pilot || os.Getenv("YASAK_GOC") != "" {
+		return g, errors.New("yalnız skymail-frontend desteklenir, yasak_goc boş olmalı")
+	}
+	switch os.Getenv("CD_YAZ") {
+	case "":
+	case pilot:
+		g.Gercek = true
+	default:
+		return g, errors.New("CD_YAZ boş ya da skymail-frontend olmalı")
 	}
 	hedef := os.Getenv("KAYNAK_SHA")
 	if hedef != "" && !sha.MatchString(hedef) {
 		return g, errors.New("kaynak_sha tam commit özeti olmalı")
 	}
-	switch os.Getenv("GERI_AL") {
-	case "true":
-		if hedef == "" {
-			return g, errors.New("geri alma için kaynak_sha zorunlu")
+	duzeltme := false
+	for ad, x := range map[string]*bool{"GERI_AL": &g.GeriAl, "DUZELTME": &duzeltme} {
+		switch os.Getenv(ad) {
+		case "true":
+			*x = true
+		case "false":
+		default:
+			return g, errors.New(strings.ToLower(ad) + " yalnız true ya da false olabilir")
 		}
-		g.GeriAl = true
-	case "false":
-	default:
-		return g, errors.New("geri_al yalnız true ya da false olabilir")
+	}
+	if g.GeriAl && hedef == "" {
+		return g, errors.New("geri alma için kaynak_sha zorunlu")
 	}
 	f, err := os.Open("ekip.liste")
 	if err != nil {
@@ -92,18 +118,34 @@ func girdi(kip string) (akis.Girdi, error) {
 	if err != nil {
 		return g, errors.New("ekip.liste okunamadı veya geçersiz")
 	}
-	g.Urunler = []akis.Istek{{Ad: "skymail-frontend", KaynakSHA: hedef}}
+	g.Urunler = []akis.Istek{{Ad: pilot, KaynakSHA: hedef, Duzeltme: duzeltme}}
 	g.AjanSurumu = akis.AjanSurumu
 	g.Simdi = time.Now().UTC()
 	return g, nil
 }
 
-func calistir(ctx context.Context, kip string, o akis.Okuyucu, gh *github.Istemci) error {
+// yazarKur yayın uygulamasının kimliğini ortamdan okur. Anahtar yalnız onaylanan işe verilir.
+func yazarKur() (akis.Yazar, error) {
+	b, err := json.Marshal(map[string]string{"client_id": os.Getenv("YAYIN_CLIENT_ID"), "installation_id": kurulum,
+		"private_key": os.Getenv("YAYIN_ANAHTARI")})
+	if err != nil {
+		return nil, err
+	}
+	k, err := github.KimlikAyristir(b)
+	if err != nil {
+		return nil, err
+	}
+	return yazar.Yeni(k, os.Getenv("GH_TOKEN")), nil
+}
+
+func calistir(ctx context.Context, kip string, o akis.Okuyucu, gh *github.Istemci, yazarKur func() (akis.Yazar, error)) error {
 	g, err := girdi(kip)
 	if err != nil {
 		return err
 	}
 	if kip == "plan" {
+		ctx, iptal := context.WithTimeout(ctx, okumaSuresi)
+		defer iptal()
 		c, err := akis.Hazirla(ctx, g, o)
 		if errors.Is(err, akis.ErrDegisiklikYok) {
 			// Plan ve çıktı yazılmaz. İş yeşil biter, onay işi atlanır.
@@ -129,22 +171,31 @@ func calistir(ctx context.Context, kip string, o akis.Okuyucu, gh *github.Istemc
 		}
 		return nil
 	}
-	return (onayDenetimi{gh: gh, yetkili: politika.OnaylayiciMi}).dogrula(ctx, g, o)
+	return (onayDenetimi{gh: gh, yetkili: politika.OnaylayiciMi, yazarKur: yazarKur}).dogrula(ctx, g, o)
 }
 
 func (d onayDenetimi) dogrula(ctx context.Context, g akis.Girdi, o akis.Okuyucu) error {
+	okuma, iptal := context.WithTimeout(ctx, okumaSuresi)
+	defer iptal()
 	beklenen, kanitOzeti := os.Getenv("PLAN_SHA256"), os.Getenv("KANIT_SHA256")
 	if !ozet.MatchString(beklenen) || !ozet.MatchString(kanitOzeti) {
 		return errors.New("plan veya kanıt özeti eksik ya da geçersiz")
 	}
-	y, err := d.onayliPlan(ctx, g)
+	y, err := d.onayliPlan(okuma, g)
 	if err != nil {
 		return err
 	}
 	g.Simdi = time.Now().UTC()
-	// Aynı gövdeyi yalnız bellek içi prova kullanır. Komut gövdeyi
-	// yayımlamaz ve bir göndericiye aktarmaz.
-	c, _, err := akis.TeslimAdayi(ctx, g, o, y.ham, beklenen, kanitOzeti, time.Now)
+	if g.Gercek {
+		w, err := d.yazarKur()
+		if err != nil {
+			return err
+		}
+		s, err := akis.Yayinla(ctx, g, o, y.ham, beklenen, kanitOzeti, w)
+		return raporla(s, err)
+	}
+	// Gölge koşu dağıtım kaydının gövdesini kurar ama göndermez.
+	c, _, err := akis.TeslimAdayi(okuma, g, o, y.ham, beklenen, kanitOzeti, time.Now)
 	if err != nil {
 		return err
 	}
@@ -165,6 +216,54 @@ func (y *yapit) sonucuYaz(onayMetni string) error {
 		return errors.New("doğrulama özeti yazılamadı")
 	}
 	return nil
+}
+
+// yarimYayin en az bir yazım yapıldıktan sonra duran yayındır. Ne yapılacağını iş özeti söyler.
+type yarimYayin struct{ error }
+
+func (y yarimYayin) Unwrap() error { return y.error }
+
+func raporla(s akis.Sonuc, err error) error {
+	var b strings.Builder
+	if s.Kayit > 0 {
+		fmt.Fprintf(&b, "- Dağıtım kaydı %d, [durumları](https://github.com/%s/deployments)\n", s.Kayit, politika.TamDepo)
+	}
+	if s.PR > 0 {
+		fmt.Fprintf(&b, "- Yayın PR'ı [#%d](https://github.com/%s/%s/pull/%[1]d)\n", s.PR, politika.Sahip, pilot)
+	}
+	if s.Production != "" {
+		fmt.Fprintf(&b, "- Production dalı `%s`\n", s.Production)
+	}
+	if s.Surum != "" {
+		fmt.Fprintf(&b, "- Sürüm [%s](https://github.com/%s/%s/releases/tag/%[1]s)\n", s.Surum, politika.Sahip, pilot)
+	}
+	baslik := "Yayın tamamlandı"
+	if err != nil {
+		baslik = "Yayın durdu"
+		fmt.Fprintf(&b, "\n%s.\n\n%s\n", err, kalan(s))
+		if s.Kayit > 0 {
+			err = yarimYayin{err}
+		}
+	}
+	metin := "### " + baslik + "\n\n" + b.String()
+	// Özet yazılamasa da sonuç değişmez, aynı metin günlüktedir.
+	fmt.Print(metin)
+	_ = yaz(os.Getenv("GITHUB_STEP_SUMMARY"), os.O_APPEND, []byte(metin))
+	return err
+}
+
+// kalan yarıda duran yayında canlının halini ve sıradaki adımı söyler.
+func kalan(s akis.Sonuc) string {
+	switch s.Evre {
+	case akis.EvreBirlesti:
+		return "Production dalı ilerledi ya da ilerlemiş olabilir, sunucu değişmedi ve ajana bildirilmedi. " +
+			"Hat aynı kaynağı ikinci kez yayımlamaz: kurtarma sihirbazını çalıştırın, main'e yeni bir commit birleştirin ya da `geri_al` ile eski bir kaynağa dönün."
+	case akis.EvreTeslim:
+		return "Terfi ajana bildirildi. Sunucudaki sonucu ajan belirler ve dağıtım kaydına yazar: önce oraya bakın."
+	case akis.EvreYayinda:
+		return "Yayın sunucuda doğrulandı, yalnız sürüm adımı eksik. Sürüm etiketini elle tamamlayın."
+	}
+	return "Production dalı ve sunucu değişmedi. Yeni deneme için iş akışını baştan başlatın."
 }
 
 func yaz(yol string, kip int, b []byte) error {

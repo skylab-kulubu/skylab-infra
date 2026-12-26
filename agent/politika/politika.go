@@ -7,6 +7,7 @@ package politika
 
 import (
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -36,6 +37,12 @@ var guvenilirPlanYazarlari = []Kisi{{Login: "yustyy", ID: 72147465}}
 // OnaylayiciMi kişinin (ad ve kimlik numarasıyla) onaylayıcı listesinde olup olmadığını söyler.
 func OnaylayiciMi(login string, id int64) bool {
 	return slices.Contains(onaylayicilar, Kisi{Login: login, ID: id})
+}
+
+// OnaylayiciAdi adın onaylayıcı listesinde geçip geçmediğini söyler. Yalnız onay metnini yazarken kullanılır, yetki
+// vermez: yetki OnaylayiciMi ile, kimlik numarasıyla birlikte denetlenir.
+func OnaylayiciAdi(login string) bool {
+	return slices.ContainsFunc(onaylayicilar, func(k Kisi) bool { return strings.EqualFold(k.Login, login) })
 }
 
 // GuvenilirPlanYazariMi kişinin güvenilir plan yazarları listesinde olup olmadığını söyler.
@@ -87,8 +94,15 @@ type Kural struct {
 	EnSon bool
 }
 
+// İki GitHub App'in hesap adları. Dağıtım durumlarında kimin yazdığı bu adlarla ayrılır.
 const (
-	olusturanToplu   = "skylab-release[bot]"
+	// YayinBot toplu yayının (skylab-release), AjanBot sunucudaki yayın ajanının (skylab-deployer) hesabıdır.
+	YayinBot = "skylab-release[bot]"
+	AjanBot  = "skylab-deployer[bot]"
+)
+
+const (
+	olusturanToplu   = YayinBot
 	olusturanActions = "github-actions[bot]"
 )
 
@@ -154,6 +168,9 @@ const (
 	// EnUzunPlanOmru: onaylanan bir plan en çok bu kadar süre geçerlidir. Daha eski bir onay, o arada değişmiş bir
 	// dünyaya uygulanmasın diye kullanılmaz.
 	EnUzunPlanOmru = 24 * time.Hour
+	// HazirlikOmru: ajanın sunucudaki hazırlık denetimi bundan eskiyse üstüne yeni bir yazım başlamaz. Toplu yayın da
+	// eskimiş bir hazırlığın üstüne terfi bildirmez.
+	HazirlikOmru = 3 * time.Hour
 	// IlkEbeveynSiniri: kaydın commit'i main'in doğrudan geçmişinde (her birleşmenin main tarafı) en çok bu kadar
 	// geride aranır.
 	IlkEbeveynSiniri = 1000
@@ -180,14 +197,21 @@ type Urun struct {
 	// Saglik: dışarıdan çağrılan sağlık adresi; yayından sonra üç kez art arda SaglikKod dönmeli.
 	Saglik    string
 	SaglikKod int
+	// Isaretli: ön yüzün oturumsuz açılan bir sayfası. Next.js her dosya adresine derlemenin adını koyar (dpl=<commit>);
+	// yayından sonra plandaki kaynak commit görünmeli. Boşsa bakılmaz.
+	Isaretli string
+	// CanliOlabilir: ajanın bu ürünü canlı kipte uygulamasına izin verilebilir. Tek başına açmaz; sunucudaki iki anahtar
+	// (-kip canli ve -canli-urunler) da gerekir.
+	CanliOlabilir bool
 }
 
-// katalog: ilk aşamada (pilot) yalnız skymail-frontend. Öbür ürünler hatta girerken eklenir (bilet 14, 15, 23).
+// katalog: ilk aşamada (pilot) yalnız skymail-frontend. Öbür ürünler hatta girerken eklenir.
 var katalog = []Urun{
 	{
 		Ad: "skymail-frontend", Ortam: OrtamProduction, Imaj: "ghcr.io/skylab-kulubu/skymail-frontend",
 		Uygulama: "sky-lab-production-skymail-frontend-iarzm2", Goc: false,
-		Saglik: "https://mail.yildizskylab.com/api/health", SaglikKod: 200,
+		Saglik: "https://mail.yildizskylab.com/api/health", SaglikKod: 200, Isaretli: "https://mail.yildizskylab.com/login",
+		CanliOlabilir: true,
 	},
 }
 

@@ -1,12 +1,13 @@
-name: Toplu yayın · gölge doğrulama
+name: Toplu yayın
 
-# Başlatma ve production onayı yalnız GitHub arayüzündedir.
-# Gölge iş, dağıtım kaydı açmaz ve hiçbir üründe değişiklik yapmaz.
+# Başlatma ve production onayı yalnız GitHub arayüzündedir. İki depo değişkeni de
+# varsayılan kapalıdır: CD_ACIK "true" değilse hiçbir iş koşmaz. CD_YAZ ürünün adını
+# taşımıyorsa koşu gölgedir, onaydan sonra yalnız yeniden doğrular ve hiçbir şey yazmaz.
 on:
   workflow_dispatch:
     inputs:
       urunler:
-        description: Gölge doğrulamanın ürünü
+        description: Yayınlanacak ürün
         type: choice
         options:
           - skymail-frontend
@@ -20,7 +21,11 @@ on:
         type: string
         required: false
       geri_al:
-        description: "Geri alma planını doğrula (kaynak_sha zorunlu)"
+        description: "Önceki bir kaynağa geri al (kaynak_sha zorunlu)"
+        type: boolean
+        default: false
+      duzeltme:
+        description: "Site şu an sağlıksız, bu yayın onu düzeltiyor (kendiliğinden geri dönülmez)"
         type: boolean
         default: false
 
@@ -32,10 +37,12 @@ concurrency:
 
 env:
   CD_ACIK: ${{ vars.CD_ACIK }}
+  CD_YAZ: ${{ vars.CD_YAZ }}
   URUNLER: ${{ inputs.urunler }}
   KAYNAK_SHA: ${{ inputs.kaynak_sha }}
   YASAK_GOC: ${{ inputs.yasak_goc }}
   GERI_AL: ${{ inputs.geri_al }}
+  DUZELTME: ${{ inputs.duzeltme }}
 
 jobs:
   plan:
@@ -85,7 +92,7 @@ jobs:
           tar -xzf "$d/gh.tar.gz" -C "$d" "$ad/bin/gh"
           echo "$d/$ad/bin" >> "$GITHUB_PATH"
 
-      - name: Gölge planı ve onay özeti
+      - name: Plan ve onay özeti
         id: plan
         env:
           GH_TOKEN: ${{ github.token }}
@@ -111,7 +118,8 @@ jobs:
       needs.plan.outputs.plan_sha256 != '' && needs.plan.outputs.kanit_sha256 != '' &&
       needs.plan.outputs.yapit_id != ''
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # Gerçek yayında bütün beklemelerin toplamı 350 dakikayı aşmaz (toplu/akis). GitHub'ın iş sınırı 360'tır.
+    timeout-minutes: 360
     environment:
       name: production
       deployment: false
@@ -122,10 +130,14 @@ jobs:
       - *go
       - *araclar
 
-      - name: Onayı, aynı denemenin arşivini ve güncel kanıtları doğrula
+      - name: Onayı, aynı denemenin arşivini ve güncel kanıtları doğrula, yazma açıksa yayımla
         env:
           GH_TOKEN: ${{ github.token }}
+          # Yayın uygulamasının anahtarı yalnız onaylanmış gerçek yayına verilir.
+          YAYIN_CLIENT_ID: ${{ vars.SKYLAB_RELEASE_APP_CLIENT_ID }}
+          YAYIN_ANAHTARI: ${{ vars.CD_YAZ != '' && secrets.SKYLAB_RELEASE_APP_PRIVATE_KEY || '' }}
           PLAN_SHA256: ${{ needs.plan.outputs.plan_sha256 }}
           KANIT_SHA256: ${{ needs.plan.outputs.kanit_sha256 }}
           YAPIT_ID: ${{ needs.plan.outputs.yapit_id }}
-        run: '"$RUNNER_TEMP/toplu-yayin" dogrula'
+        # exec: iptal sinyali doğrudan komuta gider, o da açık kaydı ve PR'ı kapatır.
+        run: 'exec "$RUNNER_TEMP/toplu-yayin" dogrula'

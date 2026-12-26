@@ -12,9 +12,10 @@ import (
 	"time"
 
 	"github.com/skylab-kulubu/skylab-infra/agent/ghcr"
+	"github.com/skylab-kulubu/skylab-infra/agent/sunucu"
 )
 
-var kaynakEtiketi = regexp.MustCompile("^sha-[0-9a-f]{7}$")
+var okunanEtiket = regexp.MustCompile(`^(production|latest|sha-[0-9a-f]{7}|v[0-9]+(\.[0-9]+){0,2})$`)
 
 // Istemci yalnız pilotun GHCR etiketlerini, imaj kanıtını ve sandbox
 // sağlığını okur. GitHub jetonu yalnız kanıt doğrulayıcısına verilir.
@@ -32,7 +33,7 @@ func (i Istemci) httpIstemcisi() *http.Client {
 }
 
 func (i Istemci) Ozet(ctx context.Context, ad, etiket string) (string, error) {
-	if ad != imaj || (etiket != "production" && !kaynakEtiketi.MatchString(etiket)) {
+	if ad != imaj || !okunanEtiket.MatchString(etiket) {
 		return "", errors.New("beklenmeyen imaj veya etiket")
 	}
 	h := i.httpIstemcisi()
@@ -76,6 +77,13 @@ func (i Istemci) Saglik(ctx context.Context, adres string) (int, error) {
 	}
 	yanit.Body.Close()
 	return yanit.StatusCode, nil
+}
+
+func (i Istemci) Derleme(ctx context.Context, adres string) (string, error) {
+	if adres != sayfa {
+		return "", errors.New("beklenmeyen sandbox adresi")
+	}
+	return sunucu.HTTPSaglik{HTTP: i.httpIstemcisi()}.Derleme(ctx, adres)
 }
 
 // Dogrula ürünün ortak derleme akışındaki imza politikasını uygular.

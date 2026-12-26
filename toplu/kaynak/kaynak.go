@@ -20,6 +20,7 @@ import (
 	"github.com/skylab-kulubu/skylab-infra/toplu/hazirlik"
 	"github.com/skylab-kulubu/skylab-infra/toplu/imaj"
 	"github.com/skylab-kulubu/skylab-infra/toplu/kapi"
+	"github.com/skylab-kulubu/skylab-infra/toplu/surum"
 )
 
 const (
@@ -56,6 +57,13 @@ type okuma struct {
 	kalan int
 }
 
+func (i *Istemci) okuma() *okuma {
+	return &okuma{DisKaynak: i.dis, jeton: i.jeton, kalan: enCokIstek, http: &http.Client{
+		Transport: i.tasiyici, Timeout: 30 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}}
+}
+
 // Oku tek bir pilot ürünü doğrular. Kaynak belirtilmişse hiçbir hatada başka
 // commit'e geçmez. Yalnız kendiliğinden seçimde henüz yeşil olmayanlar atlanır.
 func (i *Istemci) Oku(ctx context.Context, g akis.Girdi) ([]akis.Kanit, error) {
@@ -69,10 +77,7 @@ func (i *Istemci) Oku(ctx context.Context, g akis.Girdi) ([]akis.Kanit, error) {
 	if i == nil || i.dis == nil || strings.TrimSpace(i.jeton) == "" {
 		return nil, errors.New("GitHub okuyucusu yapılandırılmadı")
 	}
-	o := &okuma{DisKaynak: i.dis, jeton: i.jeton, kalan: enCokIstek, http: &http.Client{
-		Transport: i.tasiyici, Timeout: 30 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}}
+	o := i.okuma()
 	main, err := o.dal(ctx, politika.AnaDal)
 	if err != nil {
 		return nil, kapi.Kaynak.Hata(err)
@@ -94,16 +99,21 @@ func (i *Istemci) Oku(ctx context.Context, g akis.Girdi) ([]akis.Kanit, error) {
 	if err != nil {
 		return nil, kapi.Kaynak.Hata(err)
 	}
+	var ileri []string // Main'e adaydan sonra girenler.
+	for _, c := range gecmis[:bas] {
+		ileri = append(ileri, c.SHA)
+	}
 	var kanit imaj.Sonuc
 	for ; bas < son; bas++ {
 		h.KaynakSHA = gecmis[bas].SHA
-		kanit, err = imaj.Denetle(ctx, o, h.KaynakSHA)
+		kanit, err = imaj.Denetle(ctx, o, h.KaynakSHA, g.GeriAl, ileri...)
 		if err == nil {
 			break
 		}
 		if istenen != "" || !errors.Is(err, imaj.ErrCI) {
 			return nil, err
 		}
+		ileri = append(ileri, h.KaynakSHA)
 	}
 	if err != nil {
 		return nil, err
@@ -124,11 +134,22 @@ func (i *Istemci) Oku(ctx context.Context, g akis.Girdi) ([]akis.Kanit, error) {
 	if err != nil {
 		return nil, err
 	}
-	return []akis.Kanit{{
+	k := akis.Kanit{
 		Urun: plan.Urun{Ad: pilot, KaynakSHA: kaynak.SHA, Agac: kaynak.Agac, OncekiProduction: prod.SHA,
 			HedefOzet: kanit.HedefOzet, OncekiOzet: kanit.OncekiOzet},
 		Kapsam: kapsam.PRlar, Girmeyen: kapsam.Girmeyen, Gocler: kapsam.Gocler, UyariSayisi: kapsam.UyariSayisi,
-	}}, nil
+		SandboxSorunu: kanit.SandboxSorunu,
+	}
+	if !g.GeriAl {
+		s, err := surum.Bul(ctx, o.al, depo, k.Urun)
+		if err != nil {
+			return nil, kapi.Surum.Hata(err)
+		}
+		if k.Surum = s.String(); !s.Var {
+			k.SurumNotu = s.Not(surum.BirlesinceBelli)
+		}
+	}
+	return []akis.Kanit{k}, nil
 }
 
 // PR kitaplığının istekleri de bu sınırdan geçer. Hatalara yanıt gövdesi,

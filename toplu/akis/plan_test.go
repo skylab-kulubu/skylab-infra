@@ -26,6 +26,13 @@ func istek() Girdi {
 	}
 }
 
+// gercekIstek onaydan sonra yazan koşudur.
+func gercekIstek() Girdi {
+	g := istek()
+	g.Gercek = true
+	return g
+}
+
 func ornek(Girdi) ([]Kanit, error) {
 	u := plan.Urun{
 		Ad: "skymail-frontend", KaynakSHA: strings.Repeat("a", 40), Agac: strings.Repeat("b", 40),
@@ -34,7 +41,7 @@ func ornek(Girdi) ([]Kanit, error) {
 	}
 	return []Kanit{{
 		Urun: u, Kapsam: []PR{{No: 32, Yazar: "katkici", Birlestiren: "ekip", SHA: u.KaynakSHA, BasSHA: strings.Repeat("f", 40), KanitOzeti: strings.Repeat("2", 64)}},
-		Girmeyen: []int{33}, UyariSayisi: 1,
+		Girmeyen: []int{33}, UyariSayisi: 1, Surum: "v1.2.0", SurumNotu: "### Yeni\n\n- örnek (#32)\n",
 	}}, nil
 }
 
@@ -154,6 +161,8 @@ func TestKanitDegisirseDurur(t *testing.T) {
 		"PR başı":         func(k *Kanit) { k.Kapsam[0].BasSHA = strings.Repeat("1", 40) },
 		"PR yayın satırı": func(k *Kanit) { k.Kapsam[0].KanitOzeti = strings.Repeat("3", 64) },
 		"uyarı":           func(k *Kanit) { k.UyariSayisi++ },
+		"sürüm":           func(k *Kanit) { k.Surum = "v1.3.0" },
+		"sürüm notu":      func(k *Kanit) { k.SurumNotu += "- sonradan\n" },
 		"kimlik":          func(k *Kanit) { k.Kapsam[0].Birlestiren = "gizli\n## GEÇTİ" },
 		"göç":             func(k *Kanit) { k.Gocler = []Goc{{}} },
 		"PR yok":          func(k *Kanit) { k.Kapsam = nil },
@@ -190,7 +199,8 @@ func TestDurmaNedeni(t *testing.T) {
 		"sarılı kapı":    {fmt.Errorf("ghs_sahte: %w", kapi.Goc.Hata(gizli)), ErrKanit, ErrKanit.Error() + " (duran kapı: göç)"},
 		"liste dışı":     {kapi.Kapi(99).Hata(gizli), ErrKanit, ErrKanit.Error()},
 		"kapısız":        {gizli, ErrKanit, ErrKanit.Error()},
-		"değişiklik yok": {fmt.Errorf("ghs_sahte: %w", ErrDegisiklikYok), ErrDegisiklikYok, "Ana dal ile canlı aynı, yayınlanacak değişiklik yok."},
+		"değişiklik yok": {fmt.Errorf("ghs_sahte: %w", ErrDegisiklikYok), ErrDegisiklikYok, ErrDegisiklikYok.Error()},
+		"aynı kaynak":    {fmt.Errorf("ghs_sahte: %w", errAyniKaynak), errAyniKaynak, errAyniKaynak.Error()},
 	} {
 		t.Run(ad, func(t *testing.T) {
 			o := okuma(func(Girdi) ([]Kanit, error) { return nil, v.hata })
@@ -219,6 +229,28 @@ func TestSonradanBirlesenPRKapsamaGirmez(t *testing.T) {
 	}
 }
 
+// Sandbox'ın hali yalnız geri almada bilgidir. Olağan yayında sorun bildiren kanıt plan olamaz.
+func TestSandboxSorunuYalnizGeriAlmada(t *testing.T) {
+	const sorun = "sağlık denetimi geçmedi"
+	o := okuma(func(g Girdi) ([]Kanit, error) {
+		k, err := ornek(g)
+		k[0].SandboxSorunu = sorun
+		return k, err
+	})
+	g := istek()
+	if _, err := Hazirla(t.Context(), g, o); !errors.Is(err, ErrKanit) {
+		t.Fatalf("olağan yayın: %v", err)
+	}
+	g.GeriAl, g.Urunler[0].KaynakSHA = true, strings.Repeat("a", 40)
+	c, err := Hazirla(t.Context(), g, o)
+	if err != nil || !strings.Contains(c.OnayMetni, "Sandbox "+sorun) || strings.Contains(c.OnayMetni, "sandbox geçti") {
+		t.Fatalf("%v\n%s", err, c.OnayMetni)
+	}
+	if c.KanitOzeti != hazir(t, g).KanitOzeti {
+		t.Fatal("sandbox'ın hali onaya bağlandı")
+	}
+}
+
 func TestGeriAlmaAyriOnayGerektirir(t *testing.T) {
 	g := istek()
 	g.Urunler[0].KaynakSHA = strings.Repeat("a", 40)
@@ -230,6 +262,105 @@ func TestGeriAlmaAyriOnayGerektirir(t *testing.T) {
 	}
 	if _, err := Dogrula(t.Context(), g, okuma(ornek), geri.Plan, geri.Ozet, geri.KanitOzeti); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Onaylayan, onayın canlıya çıkacağını okur. Gölge koşunun onayı gerçek yayına, gerçeğinki gölgeye geçmez.
+func TestGercekYayinOnayMetni(t *testing.T) {
+	golge, gercek := hazir(t, istek()), hazir(t, gercekIstek())
+	if !bytes.Equal(golge.Plan, gercek.Plan) || golge.KanitOzeti == gercek.KanitOzeti {
+		t.Fatal("kip plana karıştı ya da onaya bağlanmadı")
+	}
+	const canli = "Onay verilince bu plan canlıya çıkar"
+	if strings.Contains(golge.OnayMetni, canli) || !strings.Contains(gercek.OnayMetni, canli) ||
+		strings.Contains(strings.ToLower(gercek.OnayMetni), "gölge") || strings.Contains(gercek.OnayMetni, "dağıtım yapmaz") {
+		t.Fatalf("onay metni kipi yanlış anlatıyor:\n%s", gercek.OnayMetni)
+	}
+	if _, err := Dogrula(t.Context(), gercekIstek(), okuma(ornek), golge.Plan, golge.Ozet, golge.KanitOzeti); !errors.Is(err, errDegisti) {
+		t.Fatalf("gölge onayıyla gerçek yayın: %v", err)
+	}
+	if _, err := Yayinla(t.Context(), istek(), okuma(ornek), golge.Plan, golge.Ozet, golge.KanitOzeti, yeniProva()); !errors.Is(err, errGirdi) {
+		t.Fatalf("gölge koşu yazdı: %v", err)
+	}
+}
+
+func TestBaskasininDegisikligi(t *testing.T) {
+	for _, d := range []struct{ yazar, birlestiren, beklenen string }{
+		{"yustyy", "YUSTYY", "**Başkasının değişikliği** yok\n"},
+		{"dependabot[bot]", "yustyy", "**Başkasının değişikliği** yok\n"},
+		{"katkici", "yustyy", "**Başkasının değişikliği** #7 (`katkici`, birleştiren `yustyy`). Yayından önce sahibine sorun.\n"},
+		{"yustyy", "katkici", "**Başkasının değişikliği** #7 (`yustyy`, birleştiren `katkici`). Yayından önce sahibine sorun.\n"},
+	} {
+		if s := baskasininkiler([]PR{{No: 7, Yazar: d.yazar, Birlestiren: d.birlestiren}}); s != d.beklenen {
+			t.Errorf("%s/%s: %q", d.yazar, d.birlestiren, s)
+		}
+	}
+}
+
+// Düzeltme işareti yalnız başlatan kişinin seçiminden gelir, plana ve onay metnine geçer, onaydan sonra değişemez.
+func TestDuzeltmeIsareti(t *testing.T) {
+	g := istek()
+	olagan := hazir(t, g)
+	if bytes.Contains(olagan.Plan, []byte("duzeltme")) || strings.Contains(olagan.OnayMetni, "Düzeltme") {
+		t.Fatal("işaretsiz planda düzeltme izi var")
+	}
+	isaretli := func(x Girdi) ([]Kanit, error) {
+		k, err := ornek(x)
+		k[0].Urun.Duzeltme = true
+		return k, err
+	}
+	if c, err := Hazirla(t.Context(), g, okuma(isaretli)); err != nil || !bytes.Equal(c.Plan, olagan.Plan) {
+		t.Fatal("işaret kaynaktan alındı")
+	}
+	g.Urunler[0].Duzeltme = true
+	c := hazir(t, g)
+	p, err := plan.Ayristir(c.Plan)
+	if err != nil || !p.Urunler[0].Duzeltme || c.KanitOzeti == olagan.KanitOzeti ||
+		!strings.Contains(c.OnayMetni, "**Düzeltme yayını: site şu an sağlıksız.**") {
+		t.Fatalf("işaret plana ya da onay metnine geçmedi: %v", err)
+	}
+	if _, err := Dogrula(t.Context(), g, okuma(ornek), c.Plan, c.Ozet, c.KanitOzeti); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Dogrula(t.Context(), istek(), okuma(ornek), c.Plan, c.Ozet, c.KanitOzeti); err == nil {
+		t.Fatal("işaretsiz koşu işaretli planı kabul etti")
+	}
+	if _, err := Dogrula(t.Context(), g, okuma(ornek), olagan.Plan, olagan.Ozet, olagan.KanitOzeti); err == nil {
+		t.Fatal("işaretli koşu işaretsiz planı kabul etti")
+	}
+}
+
+// Onaylayan sürümü ve notun tam metnini görür. Geri alma ya da zaten açılmış sürüm not göstermez.
+func TestOnayMetnindeSurum(t *testing.T) {
+	surum := func(geriAl bool, no, not string) string {
+		g := istek()
+		if g.GeriAl = geriAl; geriAl {
+			g.Urunler[0].KaynakSHA = strings.Repeat("a", 40)
+		}
+		c, err := Hazirla(t.Context(), g, okuma(func(x Girdi) ([]Kanit, error) {
+			k, err := ornek(x)
+			k[0].Surum, k[0].SurumNotu = no, not
+			return k, err
+		}))
+		if err != nil {
+			return err.Error()
+		}
+		_, s, _ := strings.Cut(c.OnayMetni, "**Sürüm** · ")
+		s, _, _ = strings.Cut(s, "\n\n**Beklenen kesinti**")
+		return s
+	}
+	for _, d := range []struct {
+		geriAl        bool
+		no, not, want string
+	}{
+		{false, "v1.2.0", "### Yeni\n\n- örnek (#32)\n", "Yayın doğrulanınca `v1.2.0` açılır. Notun tam metni:\n\n```text\n### Yeni\n\n- örnek (#32)\n```"},
+		{false, "v1.1.0", "", "Kaynağın sürümü zaten açık: `v1.1.0`."},
+		{true, "", "", "Geri alma yeni sürüm açmaz."},
+		{false, "", "", ErrKanit.Error()},
+	} {
+		if s := surum(d.geriAl, d.no, d.not); s != d.want {
+			t.Errorf("%+v: %q", d, s)
+		}
 	}
 }
 

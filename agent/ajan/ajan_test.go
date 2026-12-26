@@ -75,14 +75,24 @@ func topluDunya(t *testing.T, gh *sahtegithub.Sunucu) {
 		"workflow_run": map[string]any{"id": kosuNo, "head_sha": sha},
 	}}}
 	gh.Commitler = []any{sahtegithub.Commit(sha, sahtegithub.SHA(0xa0)), sahtegithub.Commit(sahtegithub.SHA(0xa0))}
+	topluPlan(t, gh, nil)
+}
+
+// topluPlan onaylı planı ve onu gösteren kaydı koyar. degistir planın tek ürününü değiştirir.
+func topluPlan(t *testing.T, gh *sahtegithub.Sunucu, degistir func(urun map[string]any)) {
+	t.Helper()
+	u := map[string]any{
+		"ad": "skymail-frontend", "kaynak_sha": sahtegithub.SHA(0xc3), "agac": sahtegithub.SHA(0xc4),
+		"hedef_ozet": hedef, "onceki_ozet": onceki, "onceki_production": sahtegithub.SHA(0xc5),
+	}
+	if degistir != nil {
+		degistir(u)
+	}
 	p, _ := json.Marshal(map[string]any{
 		"surum": 1, "tur": "toplu", "ortam": "production", "kosu": kosuNo, "deneme": 1, "kaynak_commit": sha,
 		"ajan_surumu": ajanSurumu, "olusturma": z(4), "son_gecerlilik": saat0.Add(8 * time.Hour).Format(time.RFC3339),
-		"urunler": []any{map[string]any{
-			"ad": "skymail-frontend", "kaynak_sha": sahtegithub.SHA(0xc3), "agac": sahtegithub.SHA(0xc4),
-			"hedef_ozet": hedef, "onceki_ozet": onceki, "onceki_production": sahtegithub.SHA(0xc5),
-		}},
-		"sonra": []any{map[string]any{"urun": "skymail-frontend", "denetim": "dis-saglik", "saat": 6}},
+		"urunler": []any{u},
+		"sonra":   []any{map[string]any{"urun": "skymail-frontend", "denetim": "dis-saglik", "saat": 6}},
 	})
 	gh.Zip[77] = sahtegithub.Zip(t, []string{"plan.json"}, map[string][]byte{"plan.json": p})
 	yuk, _ := json.Marshal(map[string]any{"surum": 1, "kosu": kosuNo, "deneme": 1, "plan_sha256": plan.Ozet(p)})
@@ -209,6 +219,11 @@ func (s saglikYonlendir) Kod(ctx context.Context, _ string) (int, error) {
 	return sunucu.HTTPSaglik{}.Kod(ctx, s.adres)
 }
 
+// Derleme: sayfa her zaman yayının kaynağından.
+func (saglikYonlendir) Derleme(context.Context, string) (string, error) {
+	return sahtegithub.SHA(0xc3), nil
+}
+
 func kur(t *testing.T) (*Ajan, *sahtegithub.Sunucu, *sunucuDunyasi, *bytes.Buffer, *time.Time) {
 	t.Helper()
 	gh := sahtegithub.Yeni(t)
@@ -237,7 +252,7 @@ func kur(t *testing.T) (*Ajan, *sahtegithub.Sunucu, *sunucuDunyasi, *bytes.Buffe
 		ProcLocks:   pl,
 		Dokploy:     dokp,
 		Denetci: &sunucu.Denetci{Dokploy: dokp, Docker: &docker.Istemci{Taban: dk.URL}, GHCR: &ghcr.Istemci{Taban: gc.URL},
-			Saglik: saglikYonlendir{sg.URL}, Iz: sabitIz("Yayın: main production'a — skymail-frontend (toplu 8 Aralık)")},
+			Saglik: saglikYonlendir{sg.URL}, Isaret: saglikYonlendir{}, Iz: sabitIz("Yayın: main production'a — skymail-frontend (toplu 8 Aralık)")},
 		Tam:   &rapor.TamGunluk{Dizin: filepath.Join(t.TempDir(), "log")},
 		Cikti: &cikti,
 		Saat:  saat,

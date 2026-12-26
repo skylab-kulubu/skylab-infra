@@ -51,6 +51,9 @@ type Urun struct {
 	// ürün deposunun production dalının başı (arada başka bir yayın girmediğini anlamak için).
 	OncekiOzet       string `json:"onceki_ozet"`
 	OncekiProduction string `json:"onceki_production"`
+	// Duzeltme: site yayından önce zaten sağlıksız ve onaylayıcı bunu bilerek onayladı. Ajan yayından önceki sağlığı
+	// yalnız bilgi olarak yazar ve yayın tutmazsa kendiliğinden geri dönmez: eski imaj da bozuktu. Alan yoksa yanlıştır.
+	Duzeltme bool `json:"duzeltme,omitempty"`
 }
 
 // Sonra, yayından Saat saat sonra yeniden koşulacak salt okur bir denetimdir (ör. ilk gerçek trafikten sonra sağlık;

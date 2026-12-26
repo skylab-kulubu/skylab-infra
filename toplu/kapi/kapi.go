@@ -17,11 +17,12 @@ const (
 	Imza
 	Sandbox
 	Goc
+	Surum
 )
 
 var adlar = map[Kapi]string{
 	Kaynak: "kaynak", Kapsam: "kapsam", Etiket: "etiket", Test: "test",
-	Imaj: "imaj", Imza: "imza", Sandbox: "sandbox", Goc: "göç",
+	Imaj: "imaj", Imza: "imza", Sandbox: "sandbox", Goc: "göç", Surum: "sürüm",
 }
 
 type hata struct {

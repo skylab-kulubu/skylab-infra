@@ -11,6 +11,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"slices"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -60,6 +62,36 @@ func TestGolgeYedekHedefi(t *testing.T) {
 				t.Errorf("yalnız %q hatası bekleniyordu", ornek.hata)
 			}
 		})
+	}
+}
+
+// Canlı kip iki anahtarın ikisini de ister ve ikisi de varsayılan kapalıdır. Eksik ya da yanlış ayarda ajan başlamaz.
+func TestKipAnahtarlari(t *testing.T) {
+	for _, o := range []struct {
+		komut, kip, urunler, hata string
+		acik                      []string
+	}{
+		{"calis", "golge", "", "", nil},
+		{"calis", "canli", "skymail-frontend", "", []string{"skymail-frontend"}},
+		{"bir-kez", "canli", " skymail-frontend , skymail-frontend,", "", []string{"skymail-frontend"}},
+		{"calis", "canli", "", "gölge", nil},
+		{"calis", "canli", " , ", "gölge", nil},
+		{"calis", "golge", "skymail-frontend", "gölge", nil},
+		{"calis", "canli", "core-backend", "açılamayan", nil},
+		{"calis", "canli", "skymail-frontend,core-backend", "açılamayan", nil},
+		{"calis", "", "", "golge ya da canli", nil},
+		{"calis", "CANLI", "skymail-frontend", "golge ya da canli", nil},
+		{"dokploy-olc", "canli", "skymail-frontend", "ölçüm", nil},
+	} {
+		acik, err := kipDenetle(o.komut, o.kip, o.urunler)
+		if !slices.Equal(acik, o.acik) || (err == nil) != (o.hata == "") || err != nil && !strings.Contains(err.Error(), o.hata) {
+			t.Errorf("%+v: %v %v", o, acik, err)
+		}
+	}
+	for _, u := range []string{"skynotify-frontend", "core-frontend", "account-center", "keycloak"} {
+		if _, err := kipDenetle("calis", "canli", u); err == nil {
+			t.Errorf("%s canlı kipe açılabiliyor", u)
+		}
 	}
 }
 

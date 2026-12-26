@@ -13,6 +13,7 @@ import (
 
 	"github.com/skylab-kulubu/skylab-infra/agent/plan"
 	"github.com/skylab-kulubu/skylab-infra/agent/politika"
+	"github.com/skylab-kulubu/skylab-infra/toplu/etiket"
 	"github.com/skylab-kulubu/skylab-infra/toplu/hazirlik"
 	"github.com/skylab-kulubu/skylab-infra/toplu/kapi"
 )
@@ -23,8 +24,9 @@ var (
 	ErrKanit = errors.New("ürünün kapsamı, testleri, imaj kanıtı veya sandbox doğrulanamadı")
 	// ErrDegisiklikYok bir arıza değildir, plan işi bu durumda başarıyla biter.
 	ErrDegisiklikYok = hazirlik.ErrDegisiklikYok
+	errAyniKaynak    = hazirlik.ErrAyniKaynak
 
-	errGirdi   = errors.New("koşu veya gölge pilot girdileri geçersiz")
+	errGirdi   = errors.New("koşu veya yayın girdileri geçersiz")
 	errPlan    = errors.New("işin kimliği, planın özeti veya geçerlilik süresi uyuşmuyor")
 	errDegisti = errors.New("onaylanan plan veya kapsam değişti, yeni plan gerekiyor")
 
@@ -129,8 +131,10 @@ func hesapla(ctx context.Context, g Girdi, o Okuyucu, ortam string, zaman time.T
 		return Cikti{}, ErrKanit
 	}
 	kanitlar, err := o.Oku(ctx, g)
-	if errors.Is(err, ErrDegisiklikYok) {
-		return Cikti{}, ErrDegisiklikYok
+	for _, bilinen := range []error{ErrDegisiklikYok, errAyniKaynak} {
+		if errors.Is(err, bilinen) {
+			return Cikti{}, bilinen
+		}
 	}
 	if ad := kapi.Adi(err); ad != "" {
 		return Cikti{}, fmt.Errorf("%w (duran kapı: %s)", ErrKanit, ad)
@@ -143,8 +147,12 @@ func hesapla(ctx context.Context, g Girdi, o Okuyucu, ortam string, zaman time.T
 		Kosu: g.Kosu, Deneme: g.Deneme, KaynakCommit: g.KaynakCommit, AjanSurumu: g.AjanSurumu,
 		Olusturma: zaman, SonGecerlilik: zaman.Add(politika.EnUzunPlanOmru),
 	}
-	for i, k := range kanitlar {
-		if !g.Urunler[i].eslesir(k.Urun) || !k.gecerli() {
+	kanitlar = slices.Clone(kanitlar)
+	for i := range kanitlar {
+		// Düzeltme işareti kaynaklardan okunmaz, yayını başlatan kişinin seçimidir.
+		kanitlar[i].Urun.Duzeltme = g.Urunler[i].Duzeltme
+		k := kanitlar[i]
+		if !g.Urunler[i].eslesir(k.Urun) || !k.gecerli() || !g.GeriAl && (k.Surum == "" || k.SandboxSorunu != "") {
 			return Cikti{}, ErrKanit
 		}
 		p.Urunler = append(p.Urunler, k.Urun)
@@ -156,46 +164,58 @@ func hesapla(ctx context.Context, g Girdi, o Okuyucu, ortam string, zaman time.T
 	if _, err := plan.Ayristir(ham); err != nil {
 		return Cikti{}, errPlan
 	}
-	c := Cikti{Plan: ham, Ozet: plan.Ozet(ham), Ortam: ortam}
-	// Ajanın plan biçimi ek alanları reddeder. Kapsam, geri alma kipi ve
-	// etiket denetiminin ekip listesi aynı işte ikinci bir özetle bağlanır.
-	// Kaynak sınırından sonra birleşen PR'lar bilgi amaçlıdır.
+	c := Cikti{Plan: ham, Ozet: plan.Ozet(ham), Ortam: ortam, Kanitlar: kanitlar}
+	// Ajanın plan biçimi ek alanları reddeder. Kapsam, geri alma kipi,
+	// yayının gerçek olup olmadığı ve etiket denetiminin ekip listesi aynı işte ikinci bir özetle bağlanır.
+	// Kaynak sınırından sonra birleşen PR'lar ve geri almada sandbox'ın hali bilgi amaçlıdır.
 	bagli := slices.Clone(kanitlar)
 	for i := range bagli {
-		bagli[i].Girmeyen = nil
+		bagli[i].Girmeyen, bagli[i].SandboxSorunu = nil, ""
 	}
 	kanit, err := json.Marshal(struct {
 		Plan     string
 		GeriAl   bool
+		Gercek   bool `json:",omitempty"`
 		Ekip     []string
 		Kanitlar []Kanit
-	}{c.Ozet, g.GeriAl, g.Ekip, bagli})
+	}{c.Ozet, g.GeriAl, g.Gercek, g.Ekip, bagli})
 	if err != nil {
 		return Cikti{}, ErrKanit
 	}
 	c.KanitOzeti = plan.Ozet(kanit)
-	c.OnayMetni = onayMetni(c, p, g.GeriAl, kanitlar)
+	c.OnayMetni = onayMetni(c, p, g, kanitlar)
 	return c, nil
 }
 
-func onayMetni(c Cikti, p plan.Plan, geriAl bool, kanitlar []Kanit) string {
+func onayMetni(c Cikti, p plan.Plan, g Girdi, kanitlar []Kanit) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Plan SHA-256 `%s`\n\nKanıt SHA-256 `%s`\n\n", c.Ozet, c.KanitOzeti)
-	fmt.Fprintf(&b, "## Toplu yayın · gölge pilot\n\nKoşu %d, deneme %d, ortam `%s`, ajan `%s`. Plan %s anına kadar geçerli.\n\n",
-		p.Kosu, p.Deneme, p.Ortam, p.AjanSurumu, p.SonGecerlilik.Format(time.RFC3339))
-	if geriAl {
+	kip := " · gölge pilot"
+	if g.Gercek {
+		kip = ""
+	}
+	fmt.Fprintf(&b, "## Toplu yayın%s\n\nKoşu %d, deneme %d, ortam `%s`, ajan `%s`. Plan %s anına kadar geçerli.\n\n",
+		kip, p.Kosu, p.Deneme, p.Ortam, p.AjanSurumu, p.SonGecerlilik.Format(time.RFC3339))
+	if g.Gercek {
+		b.WriteString("**Onay verilince bu plan canlıya çıkar.** Production dalı ilerler, test edilmiş imaj terfi eder, sunucu yeni imaja geçer.\n\n")
+	}
+	if g.GeriAl {
 		b.WriteString("**Geri alma yayını.** Hedef önceki bir kaynak ağacıdır.\n\n")
 	}
 	for _, k := range kanitlar {
 		u := k.Urun
 		fmt.Fprintf(&b, "### %s\n\nKaynak `%s`, ağaç `%s`.\n\nProduction başı `%s`.\n\nİmaj `%s` → `%s`.\n\n",
 			u.Ad, u.KaynakSHA, u.Agac, u.OncekiProduction, u.OncekiOzet, u.HedefOzet)
+		if u.Duzeltme {
+			b.WriteString("**Düzeltme yayını: site şu an sağlıksız.** Yayından önceki sağlık denetimi yalnız bilgi olarak yazılır, yayını durdurmaz. " +
+				"Yayın tutmazsa önceki imaja kendiliğinden dönülmez, bir kişinin bakması gerekir. Ajan siteyi sağlıklı bulursa yayını başlatmaz.\n\n")
+		}
 		b.WriteString("**Kapsam**\n\n")
 		for _, pr := range k.Kapsam {
 			fmt.Fprintf(&b, "- [#%d](https://github.com/%s/%s/pull/%d) · Yazar `%s` · Birleştiren `%s` · `%.12s`\n",
 				pr.No, politika.Sahip, u.Ad, pr.No, pr.Yazar, pr.Birlestiren, pr.SHA)
 		}
-		b.WriteString("\n**Girmeyen PR'lar**")
+		b.WriteString("\n" + baskasininkiler(k.Kapsam) + "\n**Girmeyen PR'lar**")
 		if len(k.Girmeyen) == 0 {
 			b.WriteString(" yok")
 		}
@@ -203,9 +223,45 @@ func onayMetni(c Cikti, p plan.Plan, geriAl bool, kanitlar []Kanit) string {
 			fmt.Fprintf(&b, " #%d", no)
 		}
 		b.WriteString("\n\n**Göçler ve lint** · Göç yok, lint gerekmiyor.\n\n")
-		fmt.Fprintf(&b, "**Kapı sonuçları** · Kaynak geçmişi, kapsam, etiketler, bağımlılıklar, CI, imaj kanıtı ve sandbox geçti. Uyarı sayısı %d.\n\n", k.UyariSayisi)
+		sandbox := ", imaj kanıtı ve sandbox geçti."
+		if k.SandboxSorunu != "" {
+			sandbox = " ve imaj kanıtı geçti. Sandbox " + k.SandboxSorunu + " (geri almada yalnız bilgi)."
+		}
+		fmt.Fprintf(&b, "**Kapı sonuçları** · Kaynak geçmişi, kapsam, etiketler, bağımlılıklar, CI%s Uyarı sayısı %d.\n\n", sandbox, k.UyariSayisi)
+	}
+	for _, k := range kanitlar {
+		switch {
+		case g.GeriAl:
+			b.WriteString("**Sürüm** · Geri alma yeni sürüm açmaz.\n\n")
+		case k.SurumNotu == "":
+			fmt.Fprintf(&b, "**Sürüm** · Kaynağın sürümü zaten açık: `%s`.\n\n", k.Surum)
+		default: // Her satırı "- ", "### " ya da sabit bir metinle başladığından not kod bloğunu kapatamaz.
+			fmt.Fprintf(&b, "**Sürüm** · Yayın doğrulanınca `%s` açılır. Notun tam metni:\n\n```text\n%s```\n\n", k.Surum, k.SurumNotu)
+		}
+	}
+	if g.Gercek {
+		b.WriteString("**Beklenen kesinti** · Yeni kopya sağlıklı olunca eskisi kapanır, kesinti beklenmez.\n\n")
+		b.WriteString("**Geri alma planı** · Yeni imaj sunucuda tutmazsa ajan önceki özete döner (düzeltme yayınında dönmez). Sonradan geri almak için iş akışı `geri_al` ile çalıştırılır.\n")
+		return b.String()
 	}
 	b.WriteString("**Beklenen kesinti** · Gölge doğrulama ürünlere yazmaz ve kesinti oluşturmaz.\n\n")
 	b.WriteString("**Geri alma planı** · Bu koşu dağıtım yapmaz. Gerçek yayında doğrulama başarısızsa önceki imaj özeti ve sağlık durumu doğrulanır.\n")
 	return b.String()
+}
+
+// baskasininkiler onaylayana, kendisinin yazmadığı ya da birleştirmediği değişiklikleri söyler. İzinli botların PR'ları
+// yazar yönünden sayılmaz.
+func baskasininkiler(kapsam []PR) string {
+	var b strings.Builder
+	for _, pr := range kapsam {
+		bot := slices.ContainsFunc(etiket.VarsayilanBotlar, func(ad string) bool { return strings.EqualFold(ad, pr.Yazar) })
+		if (bot || politika.OnaylayiciAdi(pr.Yazar)) && politika.OnaylayiciAdi(pr.Birlestiren) {
+			continue
+		}
+		fmt.Fprintf(&b, " #%d (`%s`, birleştiren `%s`)", pr.No, pr.Yazar, pr.Birlestiren)
+	}
+	if b.Len() == 0 {
+		return "**Başkasının değişikliği** yok\n"
+	}
+	return "**Başkasının değişikliği**" + b.String() + ". Yayından önce sahibine sorun.\n"
 }
