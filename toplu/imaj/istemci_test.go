@@ -15,7 +15,7 @@ func (t tasima) RoundTrip(r *http.Request) (*http.Response, error) { return t(r)
 
 func TestSaltOkuma(t *testing.T) {
 	const adres = "https://sandbox-mail.yildizskylab.com/api/health"
-	i := Istemci{Jeton: "deneme"}
+	i := Istemci{Urun: urunu, Jeton: "deneme"}
 	var cagrilar int
 	i.tasiyici = tasima(func(r *http.Request) (*http.Response, error) {
 		cagrilar++
@@ -26,7 +26,7 @@ func TestSaltOkuma(t *testing.T) {
 		case r.URL.String() == adres && r.Method == "GET" && yetki == "":
 			kod = 302
 			h.Set("Location", "https://ornek.invalid/")
-		case r.URL.String() == sayfa && r.Method == "GET" && yetki == "":
+		case r.URL.String() == urunu.SandboxSayfa && r.Method == "GET" && yetki == "":
 			govde = `<script src="/_next/a.js?dpl=` + kaynak + `"></script>`
 		case r.URL.Host == "ghcr.io" && r.URL.Path == "/token" && r.URL.Query().Get("scope") == "repository:skylab-kulubu/skymail-frontend:pull" && r.Method == "GET" && yetki == "":
 			govde = "{\"token\":\"okuma\"}"
@@ -39,7 +39,7 @@ func TestSaltOkuma(t *testing.T) {
 		}
 		return &http.Response{StatusCode: kod, Header: h, Body: io.NopCloser(strings.NewReader(govde))}, nil
 	})
-	if d, err := i.Ozet(t.Context(), imaj, "sha-aaaaaaa"); err != nil || d != hedef {
+	if d, err := i.Ozet(t.Context(), urunu.Imaj(), "sha-aaaaaaa"); err != nil || d != hedef {
 		t.Fatalf("%s, %v", d, err)
 	}
 	if kod, err := i.Saglik(t.Context(), adres); err != nil || kod != 302 {
@@ -48,16 +48,16 @@ func TestSaltOkuma(t *testing.T) {
 	if _, err := i.Saglik(t.Context(), adres+"/"); err == nil {
 		t.Fatal("farklı adres")
 	}
-	if d, err := i.Derleme(t.Context(), sayfa); err != nil || d != kaynak {
+	if d, err := i.Derleme(t.Context(), urunu.SandboxSayfa); err != nil || d != kaynak {
 		t.Fatalf("sayfadaki derleme %q, %v", d, err)
 	}
 	if _, err := i.Derleme(t.Context(), adres); err == nil {
 		t.Fatal("farklı sayfa")
 	}
-	if _, err := i.Ozet(t.Context(), imaj+"-diger", "production"); err == nil {
+	if _, err := i.Ozet(t.Context(), urunu.Imaj()+"-diger", "production"); err == nil {
 		t.Fatal("başka ürün")
 	}
-	if _, err := i.Ozet(t.Context(), imaj, "main"); err == nil {
+	if _, err := i.Ozet(t.Context(), urunu.Imaj(), "main"); err == nil {
 		t.Fatal("sabit olmayan etiket")
 	}
 	if cagrilar != 4 {
@@ -77,7 +77,7 @@ func TestDizinBasliklari(t *testing.T) {
 		{"çift özet", "application/vnd.oci.image.index.v1+json", false, true, false},
 	} {
 		t.Run(tt.ad, func(t *testing.T) {
-			i := Istemci{tasiyici: tasima(func(r *http.Request) (*http.Response, error) {
+			i := Istemci{Urun: urunu, tasiyici: tasima(func(r *http.Request) (*http.Response, error) {
 				h := make(http.Header)
 				if r.Method == "HEAD" {
 					h.Set("Docker-Content-Digest", hedef)
@@ -93,7 +93,7 @@ func TestDizinBasliklari(t *testing.T) {
 				}
 				return &http.Response{StatusCode: 200, Header: h, Body: io.NopCloser(strings.NewReader("{\"token\":\"okuma\"}"))}, nil
 			})}
-			d, err := i.Ozet(t.Context(), imaj, "production")
+			d, err := i.Ozet(t.Context(), urunu.Imaj(), "production")
 			if (err == nil) != tt.uygun || (tt.uygun && d != hedef) {
 				t.Fatalf("özet %q hata %v", d, err)
 			}
@@ -126,7 +126,7 @@ printf '%s' '[` + dogrulanmisKayit + `]'
 	if err := os.WriteFile(filepath.Join(dizin, "gh"), []byte(komut), 0700); err != nil {
 		t.Fatal(err)
 	}
-	i := Istemci{Jeton: "deneme"}
+	i := Istemci{Urun: urunu, Jeton: "deneme"}
 	if err := i.Dogrula(t.Context(), kaynak, hedef); err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +137,7 @@ printf '%s' '[` + dogrulanmisKayit + `]'
 			t.Fatal("yanlış imza parametreleri kabul edildi")
 		}
 	}
-	if err := (Istemci{}).Dogrula(t.Context(), kaynak, hedef); err == nil {
+	if err := (Istemci{Urun: urunu}).Dogrula(t.Context(), kaynak, hedef); err == nil {
 		t.Fatal("jetonsuz doğrulama")
 	}
 	for _, sonuc := range []string{"exit 0", "printf '%s' '[]'", "printf '%s' '[" + dogrulanmisKayit + "]'; exit 1"} {

@@ -93,7 +93,7 @@ func (p *ucProvasi) Saglik(_ context.Context, adres string) (int, error) {
 func (p *ucProvasi) Derleme(context.Context, string) (string, error) { return p.kosan, nil }
 
 func (p *ucProvasi) okuyucu() akis.Okuyucu {
-	i := Yeni("deneme")
+	i := Yeni("deneme", urunu)
 	i.tasiyici, i.dis = p, p
 	return i
 }

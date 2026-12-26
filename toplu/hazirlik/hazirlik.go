@@ -15,6 +15,7 @@ import (
 	"github.com/skylab-kulubu/skylab-infra/toplu/ghpr"
 	"github.com/skylab-kulubu/skylab-infra/toplu/kapi"
 	"github.com/skylab-kulubu/skylab-infra/toplu/prsatir"
+	"github.com/skylab-kulubu/skylab-infra/toplu/urun"
 )
 
 type Girdi struct {
@@ -122,8 +123,8 @@ func gecerliSHA(s string) bool {
 // Aralik PR bilgisi okunacak [bas, son) dilimini verir. Production'a squash
 // ile çıkıldığından taban, aynı ağacı taşıyan en yeni main commit'idir.
 func Aralik(g Girdi) (bas, son int, err error) {
-	if g.Depo != "skymail-frontend" || len(g.YasakGoc) > 0 {
-		return 0, 0, errors.New("gölge pilot yalnız göçsüz skymail-frontend için çalışır, yasak_goc desteklenmiyor")
+	if _, ok := urun.Bul(g.Depo); !ok || len(g.YasakGoc) > 0 {
+		return 0, 0, errors.New("ürün toplu yayının tablosunda olmalı, yasak_goc desteklenmiyor")
 	}
 	if !gecerliSHA(g.ProductionAgac) {
 		return 0, 0, errors.New("production ağacı gerekli, ilk yayın desteklenmiyor")

@@ -1,7 +1,7 @@
 # Toplu yayın
 
-[Toplu yayın iş akışı](../.github/workflows/toplu-yayin.yml) yalnız
-`skymail-frontend` için bir plan hazırlar. İnsan onayından sonra aynı kaynağı
+[Toplu yayın iş akışı](../.github/workflows/toplu-yayin.yml) seçilen tek bir
+ürün için bir plan hazırlar. Bugün yalnız `skymail-frontend` seçilebilir. İnsan onayından sonra aynı kaynağı
 yeniden denetler. Yazma açıksa ardından [yayımlar](#gerçek-yayın), kapalıysa
 (gölge) dağıtım kaydının taslağını bellekte kurup durur.
 
@@ -13,9 +13,12 @@ kurallarını değiştirmez.
 | `CD_ACIK` | `CD_YAZ` | Sonuç |
 |---|---|---|
 | `true` değil | ne olursa olsun | Hiçbir iş koşmaz, plan ve onay yoktur. |
-| `true` | yok veya boş | Gölge: plan, onay ve yeniden doğrulama. GitHub'a ve sunucuya hiçbir şey yazılmaz, uygulama anahtarı işe verilmez. |
-| `true` | `skymail-frontend` | Onaydan sonra gerçek yayın. |
-| `true` | başka bir değer | Plan işi durur. |
+| `true` | seçilen ürünü saymıyor (ya da boş) | Gölge: plan, onay ve yeniden doğrulama. GitHub'a ve sunucuya hiçbir şey yazılmaz, uygulama anahtarı işe verilmez. |
+| `true` | seçilen ürünü sayıyor | Onaydan sonra gerçek yayın. |
+| `true` | tabloda olmayan bir ad da taşıyor | Plan işi durur. |
+
+`CD_YAZ` yazması açık ürünlerin boşlukla ayrılmış adlarıdır, örneğin
+`skymail-frontend`. Hatta yeni giren bir ürün adı oraya yazılana kadar gölgedir.
 
 Kip onaya bağlıdır. Onay metni gerçek yayında "Onay verilince bu plan canlıya
 çıkar" der ve kip ikinci SHA-256 değerine girer. Değişken onay beklenirken
@@ -31,7 +34,7 @@ kişi GitHub arayüzünden verir.
 
 | Girdi | Anlamı |
 |---|---|
-| `urunler` | Yalnız `skymail-frontend` kabul edilir. |
+| `urunler` | [Ürün tablosundan](urun/urun.go) tek bir ad. |
 | `kaynak_sha` | İsteğe bağlı, 40 küçük onaltılık karakter. Boşsa main'in ilk ebeveyn zincirindeki uygun son kaynak aranır. Açık hedef verilmişse başka bir commit seçilmez. |
 | `yasak_goc` | Boş bırakılır. Göçsüz üründe bir göç ya da dolu bir yasak listesi denemeyi durdurur. |
 | `geri_al` | Varsayılan kapalıdır. Açıkken daha eski bir kaynak için tam SHA zorunludur. O kaynağın ağacı ve imajı yeniden yayımlanır, sürüm etiketi açılmaz. Sandbox'ın şu anki hali yalnız bilgi olarak onay metnine yazılır, geri almayı durdurmaz. |
@@ -131,6 +134,18 @@ Hattaki ürünün production dalına elle PR birleştirilmez. Birleştirilirse
 production ağacı main'in geçmişinde bulunmaz ve plan `kaynak` kapısında durur.
 Acil düzeltme de main'e girer ve hatla çıkar. Yine de doğrudan birleştirme
 gerekirse ürün `CD_YAZ` değişkeninden çıkarılır ve hattın dışında yayımlanır.
+
+## Ürün tablosu
+
+Ürünün GitHub ve sandbox tarafı [`toplu/urun`](urun/urun.go) tablosundadır: dal
+korumasının istediği iş, sandbox'ın sağlık adresi ve derleme işaretli sayfası.
+Production'daki yerini [ajanın kataloğu](../agent/politika/politika.go) söyler. Ad
+iki tabloda ve iş akışının `urunler` seçeneklerinde aynıdır.
+
+`skymail-frontend` planının, kanıt özetinin ve onay metninin tamamı
+`toplu/kaynak/testdata` altında sabittir. Yeni bir ürün eklemek onları
+değiştirmemeli. Ajan sürümü ya da onay metni bilerek değiştiyse dosyalar
+`go test ./toplu/kaynak -run Altin -altin-yaz` ile yeniden yazılır.
 
 ## Planın bütünlüğü
 

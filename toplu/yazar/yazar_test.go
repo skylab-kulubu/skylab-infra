@@ -16,6 +16,7 @@ import (
 	"github.com/skylab-kulubu/skylab-infra/agent/github"
 	"github.com/skylab-kulubu/skylab-infra/agent/politika"
 	"github.com/skylab-kulubu/skylab-infra/toplu/akis"
+	"github.com/skylab-kulubu/skylab-infra/toplu/urun"
 )
 
 type nesne = map[string]any
@@ -26,6 +27,8 @@ var (
 	adaySHA   = strings.Repeat("b", 40)
 	squashSHA = strings.Repeat("c", 40)
 )
+
+var urunu, _ = urun.Bul("skymail-frontend")
 
 const dal = "release/toplu-7-1-1"
 
@@ -71,7 +74,7 @@ func (g *sahteGitHub) RoundTrip(r *http.Request) (*http.Response, error) {
 	if err := r.Context().Err(); err != nil {
 		return nil, err
 	}
-	depo, belirtec := politika.Sahip+"/"+pilot, "urun"
+	depo, belirtec := politika.Sahip+"/"+urunu.Ad, "urun"
 	if strings.Contains(r.URL.Path, "/deployments") {
 		depo, belirtec = politika.TamDepo, "platform"
 	}
@@ -143,7 +146,7 @@ func (g *sahteGitHub) isle(r *http.Request, ad string, b nesne) (int, any) {
 		g.dallar[b["ref"].(string)] = b["sha"].(string)
 		return 201, nesne{}
 	case "POST /pulls":
-		depo := nesne{"full_name": politika.Sahip + "/" + pilot}
+		depo := nesne{"full_name": politika.Sahip + "/" + urunu.Ad}
 		g.pr = nesne{"number": 41, "state": "open", "merged": false, "title": b["title"], "mergeable_state": "clean",
 			"head": nesne{"ref": b["head"], "sha": adaySHA, "repo": depo}, "base": nesne{"ref": b["base"], "sha": g.uretim, "repo": depo}}
 		return 201, g.pr
@@ -193,7 +196,8 @@ func deneme(t *testing.T) (*Yazar, *sahteGitHub) {
 	h := &http.Client{Transport: g}
 	return &Yazar{DisKaynak: g,
 		platform: api{http: h, depo: politika.TamDepo, jeton: github.SabitJeton("platform")},
-		urun:     api{http: h, depo: politika.Sahip + "/" + pilot, jeton: github.SabitJeton("urun")},
+		urun:     api{http: h, depo: politika.Sahip + "/" + urunu.Ad, jeton: github.SabitJeton("urun")},
+		hedef:    urunu,
 		simdi:    time.Now,
 		uyu:      func(ctx context.Context, _ time.Duration) error { return ctx.Err() },
 	}, g
@@ -474,8 +478,8 @@ func TestDagitimYazimlari(t *testing.T) {
 
 // Gerçek kurucu iki depoya iki ayrı ve dar belirteç bağlar.
 func TestYeniDarBelirtecler(t *testing.T) {
-	y := Yeni(github.Kimlik{}, "is")
-	for depo, a := range map[string]api{politika.Depo: y.platform, pilot: y.urun} {
+	y := Yeni(github.Kimlik{}, "is", urunu)
+	for depo, a := range map[string]api{politika.Depo: y.platform, urunu.Ad: y.urun} {
 		u := a.jeton.(*github.Uygulama)
 		if a.depo != politika.Sahip+"/"+depo || !slices.Equal(u.Depolar, []string{depo}) || a.http.CheckRedirect(nil, nil) != http.ErrUseLastResponse {
 			t.Fatalf("%s: %v", depo, u.Depolar)

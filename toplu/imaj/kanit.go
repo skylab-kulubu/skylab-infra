@@ -3,6 +3,8 @@ package imaj
 import (
 	"bytes"
 	"encoding/json"
+
+	"github.com/skylab-kulubu/skylab-infra/toplu/urun"
 )
 
 const imzalayan = "skylab-kulubu/e-skylab/.github/workflows/ghcr-yayin.yml"
@@ -10,7 +12,7 @@ const imzalayan = "skylab-kulubu/e-skylab/.github/workflows/ghcr-yayin.yml"
 // gh 2.100.0 --signer-workflow yolun başını eşler ve imajı özetten
 // doğrular. Tam imzalayan ve imaj adı aynı verificationResult içinde olmalı.
 // https://github.com/cli/cli/blob/v2.100.0/pkg/cmd/attestation/verify/policy.go#L149-L168
-func kanitGecerli(ham []byte, kaynakSHA, ozet string) bool {
+func kanitGecerli(ham []byte, u urun.Urun, kaynakSHA, ozet string) bool {
 	var kayitlar []json.RawMessage
 	if json.Unmarshal(ham, &kayitlar) != nil {
 		return false
@@ -32,14 +34,14 @@ func kanitGecerli(ham []byte, kaynakSHA, ozet string) bool {
 			if ad == "" || len(ozetler) == 0 {
 				return false
 			}
-			if ad == imaj {
+			if ad == u.Imaj() {
 				if aday || "sha256:"+ozetler.dize("sha256") != ozet {
 					return false
 				}
 				aday = true
 			}
 		}
-		if aday && bildirim.dize("predicateType") == "https://slsa.dev/provenance/v1" && sertifika.uygun(kaynakSHA) {
+		if aday && bildirim.dize("predicateType") == "https://slsa.dev/provenance/v1" && sertifika.uygun(u, kaynakSHA) {
 			eslesti = true
 		}
 	}
@@ -48,10 +50,10 @@ func kanitGecerli(ham []byte, kaynakSHA, ozet string) bool {
 
 // Ürün ortak iş akışını tam SHA ile çağırır. Sürüm değişebilir, ancak
 // sertifikadaki iki kimlik de o imzalayanın tam commit'ini göstermeli.
-func (s alanlar) uygun(kaynakSHA string) bool {
+func (s alanlar) uygun(u urun.Urun, kaynakSHA string) bool {
 	sha := s.dize("buildSignerDigest")
 	kimlik := "https://github.com/" + imzalayan + "@" + sha
-	const kaynakDepo = "https://github.com/" + depo
+	kaynakDepo := "https://github.com/" + u.Depo()
 	return gecerliSHA(sha) &&
 		s.dize("subjectAlternativeName") == kimlik && s.dize("buildSignerURI") == kimlik &&
 		s.dize("buildConfigURI") == kaynakDepo+"/"+ghcrYolu+"@refs/heads/main" &&

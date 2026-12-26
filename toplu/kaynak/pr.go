@@ -35,7 +35,7 @@ func (o *okuma) pr(ctx context.Context, c *hazirlik.Commit) error {
 	}
 	p := &prOkumasi{o: o, c: c, dosyalar: map[string]bool{}, kapi: kapi.Kapsam}
 	i := ghpr.Istemci{HTTP: &http.Client{Transport: p}}
-	b, err := i.Oku(ctx, politika.Sahip, pilot, c.No, hazirlik.GocMu)
+	b, err := i.Oku(ctx, politika.Sahip, o.urun.Ad, c.No, hazirlik.GocMu)
 	if err != nil || p.beklenen != len(p.dosyalar) || c.BirlesmeSHA != c.SHA {
 		return p.kapi.Hata(fmt.Errorf("#%d için birleşme, etiketler veya göçsüz dosya listesi doğrulanamadı", c.No))
 	}
@@ -44,17 +44,17 @@ func (o *okuma) pr(ctx context.Context, c *hazirlik.Commit) error {
 }
 
 func (p *prOkumasi) RoundTrip(req *http.Request) (*http.Response, error) {
-	pr := fmt.Sprintf("%s/pulls/%d", depoYolu, p.c.No)
-	olaylar := fmt.Sprintf("%s/issues/%d/events", depoYolu, p.c.No)
+	pr := fmt.Sprintf("%s/pulls/%d", p.o.depoYolu(), p.c.No)
+	olaylar := fmt.Sprintf("%s/issues/%d/events", p.o.depoYolu(), p.c.No)
 	yol := req.URL.Path
 	p.kapi = kapi.Kapsam
 	if yol == olaylar {
 		p.kapi = kapi.Etiket
 	}
 	if yol != pr && yol != pr+"/files" && yol != olaylar {
-		// ghpr ancak göç bulursa commit ayrıntılarını ister. Pilot göç kabul etmez.
+		// ghpr ancak göç bulursa commit ayrıntılarını ister. Göçsüz ürün göç kabul etmez.
 		p.kapi = kapi.Goc
-		return nil, errors.New("göçsüz pilotta ek PR okuması yapılamaz")
+		return nil, errors.New("göçsüz üründe ek PR okuması yapılamaz")
 	}
 	b, err := p.o.getir(req)
 	if err != nil {
@@ -74,7 +74,7 @@ func (p *prOkumasi) RoundTrip(req *http.Request) (*http.Response, error) {
 			} `json:"labels"`
 			Govde json.RawMessage `json:"body"`
 		}
-		if json.Unmarshal(b, &meta) != nil || meta.No != p.c.No || meta.Taban.Depo.TamAd != depo || meta.Birlesme != p.c.SHA ||
+		if json.Unmarshal(b, &meta) != nil || meta.No != p.c.No || meta.Taban.Depo.TamAd != p.o.urun.Depo() || meta.Birlesme != p.c.SHA ||
 			meta.DosyaSayisi <= 0 || meta.DosyaSayisi >= 3000 || meta.Etiketler == nil || len(meta.Govde) == 0 {
 			return nil, errors.New("PR bilgisi eksik veya farklı")
 		}
