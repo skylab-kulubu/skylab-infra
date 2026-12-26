@@ -942,7 +942,7 @@ func TestYarimKalir(t *testing.T) {
 		d := yeni(t)
 		d.kotu, d.kotuluk = hedef, "sagliksiz"
 		u, p := urun, pl
-		u.Goc = &politika.Goc{}
+		u.Goc = true
 		p.Gocler = &plan.Gocler{ProductionSon: "20261201120000", Yeni: []plan.Goc{{Surum: "20261202120000"}}}
 		s, _ := d.kosPlan(u, p)
 		d.bek(s, Yarim, true, alanHedef, hedef)

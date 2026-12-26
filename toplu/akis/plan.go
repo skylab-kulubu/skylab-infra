@@ -92,7 +92,7 @@ func (g Girdi) ortam() (string, error) {
 	goruldu := make(map[string]bool)
 	for _, u := range g.Urunler {
 		p, ok := politika.UrunBul(u.Ad)
-		if !ok || p.Goc != nil || goruldu[u.Ad] || (ortam != "" && ortam != p.Ortam) ||
+		if !ok || p.Goc || goruldu[u.Ad] || (ortam != "" && ortam != p.Ortam) ||
 			((g.GeriAl || u.KaynakSHA != "") && !sha.MatchString(u.KaynakSHA)) {
 			return "", errGirdi
 		}

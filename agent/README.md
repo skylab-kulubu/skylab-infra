@@ -112,7 +112,8 @@ yazılır: ağ hatası metni sunucunun yerel adresini taşıyabilir.
 
   `yeni` boşsa yayın göç taşımaz. `kilit` dosyanın kilit başlığındaki tablolardır; yoksa ajan veritabanının tamamına
   bakar. `agir` göç, kilit kurallarından gerekçeyle muaf tutulmuş ya da o denetimden geçmemiştir. `yasak` bu yayında
-  gitmemesi gereken göçlerdir. `dogrulama` göçün `<sürüm>.verify.sql` dosyasının metnidir ve zorunludur.
+  gitmemesi gereken göçlerdir. `dogrulama` göçün `<sürüm>.verify.sql` dosyasının metnidir ve zorunludur; blok yorum,
+  ters bölü ve satır sonu ile sekme dışında denetim karakteri taşıyamaz.
 - Ürünün Dokploy uygulaması, imajı, sağlık adresi ve veritabanı plandan değil, ajanın gömülü kataloğundan gelir.
   Katalogda canlı kipe açılabilen tek ürün `skymail-frontend`; ilk göçlü ürün `skynotify-backend` kapalıdır. Öbürleri
   hatta girdikçe eklenir.
@@ -220,9 +221,10 @@ Toplu yayın kaydı için adımlar:
    sağlıklı olsun; son denetimler geçsin. Dokploy meşgulse ya da siteye o an bağlanılamıyorsa kilit bırakılır, sonra
    yeniden denenir. Site kötü yanıt veriyorsa da öyle, ama en çok 5 dakika: imaj terfi etmiştir, tek bir yanlış yanıt
    yüzünden sunucuya yazılmadan kalmasın. Beş dakika aralıksız kötüyse ajan yazmadan durur.
-5. **Geri dönüş**: denetim tutmazsa ürün hazırlıkta koşan özete döner ve o da doğrulanır; yayın düşmüş sayılır. Göç
-   taşıyan yayın kendiliğinden geri dönmez: ajan durur ve elle geri alma adımlarını yazar. Araya başka bir yayın girdiyse geri de dönülmez. Yayının özeti önceden de koşuyorsa
-   dönülecek yer yoktur; ajan durur. Görevler zaten eski özette ve sağlıklıysa, servis tanımı da o özete sabitse yalnız
+5. **Geri dönüş**: denetim tutmazsa ürün hazırlıkta koşan özete döner ve o da doğrulanır; yayın düşmüş sayılır. Araya
+   başka bir yayın girdiyse geri dönülmez. Yayının özeti önceden de koşuyorsa dönülecek yer yoktur; ajan durur. Göç
+   taşıyan yayında da durur ve elle geri alma adımlarını yazar. Veritabanı olan üründe planda göç olmaması yetmez: göç
+   kaydı dönüşten hemen önce okunur, yayından önceki sürümde ve temiz değilse ajan dönmez. Görevler zaten eski özette ve sağlıklıysa, servis tanımı da o özete sabitse yalnız
    imaj alanı döner. Tanım hâlâ `:production` diyorsa (Swarm kendisi geri dönmüş ya da dağıtım düşmüş olabilir) eski özet
    yeniden dağıtılır: yoksa sonradan yeniden başlayan bir görev düşen imajla gelirdi.
 6. **Sonuç**: kayda bir `success` ya da `failure`, commit'e bir check run, düşmüşse platform sorumlusuna posta. GitHub'a

@@ -161,8 +161,11 @@ func Ayristir(ham []byte) (*Plan, error) {
 		if !reOzet.MatchString(u.HedefOzet) || !reOzet.MatchString(u.OncekiOzet) {
 			return nil, hata("ürün özeti sha256:<64> değil")
 		}
-		if (k.Goc != nil) != (u.Gocler != nil) {
+		if k.Goc != (u.Gocler != nil) {
 			return nil, hata("göç bilgisi yalnız veritabanı olan üründe ve onda her zaman bulunur")
+		}
+		if k.Goc && k.Veritabani.Duzen != politika.GocAcilista {
+			return nil, &Hata{Urun: true, Ileti: "ajan ürünün göç düzenini koşturamıyor"}
 		}
 		if err := u.Gocler.denetle(); err != nil {
 			return nil, hata("%v", err)

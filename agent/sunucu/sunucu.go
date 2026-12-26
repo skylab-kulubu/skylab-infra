@@ -34,6 +34,7 @@ import (
 	"github.com/skylab-kulubu/skylab-infra/agent/plan"
 	"github.com/skylab-kulubu/skylab-infra/agent/politika"
 	"github.com/skylab-kulubu/skylab-infra/agent/rapor"
+	"github.com/skylab-kulubu/skylab-infra/agent/veritabani"
 )
 
 // Dokploy, Docker, GHCR, Saglik ve Iz denetimlerin okuduğu kaynaklardır (testte sahte).
@@ -627,29 +628,43 @@ func (h HTTPSaglik) al(ctx context.Context, adres string) (*http.Response, error
 	return res, err
 }
 
-// GeriAlma, doğrulama düşerse ne yapılacağıdır. Yayın göç taşımıyorsa ajan kendisi önceki özete döner (imaj alanı +
+// GeriAlma, doğrulama düşerse ne yapılacağıdır. Şema yayından önceki haldeyse ajan kendisi önceki özete döner (imaj alanı +
 // dağıtım + doğrulama). Göç taşıyan yayında durur ve adımları yazar: göç yarıda kalmışsa önceki imaj da açılmaz, hangi
 // adımın gerektiğine veritabanına bakan bir kişi karar verir. Göçler hiçbir durumda geri alınmaz: her göç bir önceki imajı
 // çalışır bırakmak zorundadır ve önceki imaj kendisinden yeni şemayla açılır.
-func GeriAlma(u politika.Urun, p plan.Urun) (otomatik bool, satirlar []rapor.Satir) {
+//
+// kayit, veritabanı olan üründe dönüşten hemen önce okunan göç kaydıdır; nil okunmadı demektir. Planda göç olmaması yetmez:
+// önceki bir yayının yarıda kalmış göçünü de yeni imaj başlatmış olabilir.
+func GeriAlma(u politika.Urun, p plan.Urun, kayit *veritabani.GocKaydi) (otomatik bool, satirlar []rapor.Satir) {
 	satir := func(ileti string, a ...any) {
 		satirlar = append(satirlar, rapor.Yeni("geri-alma", u.Ad, rapor.Bilgi, fmt.Sprintf(ileti, a...)))
 	}
+	semaAyni := !u.Goc || p.Gocler != nil && !p.Gocler.Var() && kayit != nil && kayit.Temiz(p.Gocler.ProductionSon)
+	donulur := false
 	switch {
 	case p.OncekiOzet == p.HedefOzet:
 		satir("elle: yayından önce de aynı özet koşuyordu; dönülecek başka bir özet yok")
 	case p.Duzeltme:
 		satir("elle: düzeltme yayını; site yayından önce de sağlıksızdı, eski imaja dönmek onu düzeltmez")
-	case u.Goc == nil, p.Gocler != nil && !p.Gocler.Var():
+	case semaAyni:
 		satir("otomatik: imaj alanı yayın öncesi özete (%s), dağıtım, doğrulama", rapor.KisaOzet(p.OncekiOzet))
 		return true, satirlar
-	default:
+	case p.Gocler.Var():
 		satir("elle: yayın veritabanı göçü taşıyor, ajan kendiliğinden geri dönmez; adımlar sırayla:")
-		satir("1. göç kaydına bakılır (schema_migrations); dirty ise önceki imaj da açılmaz, önce kayıt onarılır")
-		satir("2. Dokploy'da %s imaj alanı yayın öncesi özete (%s) yazılır, kaydedilir ve dağıtılır", u.Ad, rapor.KisaOzet(p.OncekiOzet))
+		donulur = true
+	default:
+		satir("elle: yayın göç taşımıyor ama göç kaydı okunamadı ya da yayın öncesindeki sürümde ve temiz değil; adımlar sırayla:")
+		donulur = true
+	}
+	if !semaAyni {
+		satir("önce göç kaydına bakılır (schema_migrations); dirty ise hiçbir imaj açılmaz, kayıt ürün deposundaki göç belgesine göre onarılır")
+		satir("onarım aynı gün, gece sır yenilemesinden önce biter: yenileme servisi yeniden başlatır, dirty kayıtla açılmaz")
+	}
+	if donulur {
+		satir("sonra Dokploy'da %s imaj alanı yayın öncesi özete (%s) yazılır, kaydedilir ve dağıtılır", u.Ad, rapor.KisaOzet(p.OncekiOzet))
 		satir("imaj alanına production etiketi yazılmaz: o etiket artık yeni imajı gösterir")
 		satir("göçler geri alınmaz, down koşulmaz, yedekten dönülmez; önceki imaj yeni şemayla açılır")
-		satir("3. ürün düzelince production dalı için toplu yayın geri_al ile çalıştırılır")
+		satir("ürün düzelince production dalı için toplu yayın geri_al ile çalıştırılır")
 	}
 	return false, satirlar
 }
