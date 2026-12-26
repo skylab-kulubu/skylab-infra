@@ -370,12 +370,8 @@ func (a *Ajan) canliHazirlik(ctx context.Context, k *gunluk.Kayit, b gunluk.Bilg
 	for _, pu := range p.Urunler {
 		u, _ := politika.UrunBul(pu.Ad)
 		s := a.Denetci.Hazirlik(ctx, u, pu, false)
-		if s.Gecici && u.Goc {
-			a.tam("[%d] hazırlık: %s", k.ID, rapor.Ozet(s.Satirlar))
-			return okunamadi("hazırlık denetimi okunamadı ya da veritabanı meşgul")
-		}
 		if s.Gecici {
-			return okunamadi("hazırlık denetimi okunamadı")
+			return okunamadi("hazırlık denetimi tamamlanamadı: " + s.Bekleten())
 		}
 		a.yaz(k.ID, s.Satirlar...)
 		if !s.Gecti {

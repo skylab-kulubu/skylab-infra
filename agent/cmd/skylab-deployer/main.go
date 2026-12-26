@@ -224,7 +224,8 @@ func calistir(ctx context.Context, komut string, a ayar, cikti io.Writer) error 
 			Iz: sunucu.GitHubIz{}, SaglikAraligi: 5 * time.Second,
 			Goc: &sunucu.GocKaynaklari{
 				Veritabani: vt, Dokploy: dp, Docker: dk, BosAlan: sunucu.BosAlan, DokumHazir: dokum.Hazir,
-				KilitBos: func() bool { return kilit.TutuluMu(kilit.OrtakKilit, kilit.ProcLocks) == kilit.Bos },
+				DokumDizini: filepath.Dir(dokum.Dizin), // dizini ilk döküm açar
+				KilitBos:    func() bool { return kilit.TutuluMu(kilit.OrtakKilit, kilit.ProcLocks) == kilit.Bos },
 			}},
 		Motorlar:       motorlar,
 		Icerik:         ic,

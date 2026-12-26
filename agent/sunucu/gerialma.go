@@ -33,7 +33,12 @@ func (d *Denetci) GeriAlmaKomutlari(ctx context.Context, u politika.Urun, p plan
 	yaz("2) ÖNCEKİ İMAJ")
 	yaz("   Dokploy, %s, Docker Image alanı tam olarak şu olur (production etiketi yazılmaz, o yeni imajı gösterir):", u.Ad)
 	yaz("     %s@%s", u.Imaj, p.OncekiOzet)
-	yaz("   Kaydedilir, sonra Deploy. Göçler geri alınmaz: önceki imaj yeni şemayla açılır.")
+	yaz("   Kaydedilir, sonra Deploy. Göçler geri alınmaz.")
+	if p.Gocler != nil && p.Gocler.OncekiAcilir {
+		yaz("   Önceki imajın yeni şemayla açıldığı yayından önce kaynağından doğrulandı.")
+	} else {
+		yaz("   Önceki imajın yeni şemayla açılıp açılmadığı doğrulanmadı: önce ürün deposundaki göç belgesine bakılır.")
+	}
 	yaz("   Denetim (beklenen yanıt: %d):", u.SaglikKod)
 	yaz("     curl -sS -o /dev/null -w '%%{http_code}\\n' '%s'", u.Saglik)
 	yaz("")
@@ -78,26 +83,30 @@ func (d *Denetci) onarim(ctx context.Context, u politika.Urun, p plan.Urun) []st
 		return sor("Göç kaydı okunamadı.")
 	case k.KilitTutan > 0:
 		return sor(fmt.Sprintf("Kayıt %s ve göç hâlâ sürüyor. Bitmeden hiçbir şey yapılmaz; iki dakika sonra yeniden bakılır.", k.Surum))
-	case !k.Kirli && k.Surum == p.Gocler.ProductionSon:
-		return []string{"Kayıt " + k.Surum + " ve temiz: yayının göçleri uygulanmamış, şema yayından önceki gibi. Onarım gerekmez."}
 	case !k.Kirli:
-		return []string{"Kayıt " + k.Surum + " ve temiz: göçler bu sürüme kadar uygulanmış ve öyle kalır. Onarım gerekmez."}
+		kalan, err := p.Gocler.Kalan(k.Surum)
+		if err != nil {
+			return sor(fmt.Sprintf("Kayıt %s ve temiz ama plana uymuyor: %v.", k.Surum, err))
+		}
+		return []string{"Kayıt " + k.Surum + " ve temiz: göçler bu sürüme kadar uygulanmış ve öyle kalır.",
+			fmt.Sprintf("Yayının uygulanmamış göçü: %d. Onarım gerekmez.", len(kalan))}
 	}
-	n := slices.IndexFunc(p.Gocler.Yeni, func(x plan.Goc) bool { return x.Surum == k.Surum })
+	liste := slices.DeleteFunc(p.Gocler.Liste(), func(x plan.Goc) bool { return x.KaynaktaYok })
+	n := slices.IndexFunc(liste, func(x plan.Goc) bool { return x.Surum == k.Surum })
 	if n < 0 {
 		return sor("Göç " + k.Surum + " yarıda kalmış (dirty) ama bu yayının göçlerinden değil.")
 	}
 	x, err := d.Goc.Veritabani.Indeksler(ctx, vt.Ad)
-	bitmis, derr := d.Goc.Veritabani.Dogrula(ctx, vt.Ad, p.Gocler.Yeni[n].Dogrulama)
+	bitmis, derr := d.Goc.Veritabani.Dogrula(ctx, vt.Ad, liste[n].Dogrulama)
 	switch {
 	case err != nil || derr != nil:
 		return sor("Göç " + k.Surum + " yarıda kalmış (dirty); ne kadarının uygulandığı okunamadı.")
 	case x.Kurulan > 0:
 		return sor(fmt.Sprintf("Göç %s yarıda kalmış (dirty) ama %d indeks kurulumu hâlâ sürüyor. Bitmeden hiçbir şey yapılmaz.", k.Surum, x.Kurulan))
 	}
-	hedef := p.Gocler.ProductionSon
+	hedef := p.Gocler.EnGeri()
 	if n > 0 {
-		hedef = p.Gocler.Yeni[n-1].Surum
+		hedef = liste[n-1].Surum
 	}
 	l := []string{"Göç " + k.Surum + " yarıda kalmış (dirty). Onarılmadan hiçbir imaj açılmaz; aynı gün, gece sır yenilemesinden önce biter:",
 		"yenileme servisi yeniden başlatır."}

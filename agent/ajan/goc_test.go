@@ -96,7 +96,7 @@ func yeniGoclu(t *testing.T, yeniler ...string) *gocluDunya {
 	}
 	topluPlan(t, w.gh, func(u map[string]any) {
 		u["ad"] = w.urun.Ad
-		gocler := map[string]any{"production_son": eskiGoc}
+		gocler := map[string]any{"production_son": eskiGoc, "onceki_acilir": true}
 		if l != nil {
 			gocler["yeni"] = l
 		}
@@ -160,7 +160,7 @@ func TestGocluHazirlikDurur(t *testing.T) {
 		"yarıda kalmış göç": {func(g *gocluDunya) { g.goc.Kirli = true }, "hazırlık denetimi tutmadı: skynotify-backend", 0},
 		"döküm alınamıyor":  {func(g *gocluDunya) { g.dokHata = errors.New("döküm: pg_dump düştü") }, "yayın öncesi döküm 3 denemede alınamadı", 0},
 		"dökümcü yok":       {func(g *gocluDunya) { g.a.Canli.Dokum = nil }, "yayın öncesi döküm alınamıyor: dökümcü yok", 0},
-		"veritabanı meşgul": {func(g *gocluDunya) { g.mesgul = 1 }, "hazırlık denetimi okunamadı ya da veritabanı meşgul", time.Hour},
+		"veritabanı meşgul": {func(g *gocluDunya) { g.mesgul = 1 }, "hazırlık denetimi tamamlanamadı: göçü bekletecek iş var: 1 uzun açık işlem, tablolarda 0 eski kilit", time.Hour},
 	} {
 		t.Run(ad, func(t *testing.T) {
 			g := yeniGoclu(t, yeniGoc)
