@@ -228,7 +228,7 @@ func (i *is) iptal(ctx context.Context, y gunluk.Yarim, neden string) (Sonuc, er
 	if err := i.don(y, gunluk.YonIptal); err != nil {
 		return i.son(Yarim, "başlamayan dağıtım iptal edilemedi: "+err.Error())
 	}
-	i.bitis = i.simdi().Add(i.Sureler.Yon)
+	i.bitis = i.simdi().Add(i.Sureler.Dogrulama)
 	err := i.okuyana(ctx, func() error {
 		a, err := i.uygulama(ctx)
 		if err != nil {
