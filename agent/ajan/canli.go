@@ -26,7 +26,8 @@ type Canli struct {
 	Urunler []string
 	GitHub  Bildirim
 	Dokploy uygula.Dokploy
-	Sureler uygula.Sureler
+	// Sureler ürünün yazım süreleridir (uygula.UrunSureleri).
+	Sureler func(politika.Urun) uygula.Sureler
 	Uyari   rapor.Uyari
 	// SahipDosyasi ve Bekleme ortak yayın kilidinin sahip satırı ve bekleme sınırlarıdır.
 	SahipDosyasi string
@@ -49,6 +50,8 @@ const (
 	// Sonucun GitHub'a, check run'a ve postaya ulaştırılması için en uzun denemeler.
 	durumDenemesi   = 24 * time.Hour
 	bildirimDenemes = time.Hour
+	// baslamaDenemesi: Dokploy istenen dağıtımı bu kadar kez başlatmazsa ajan durur.
+	baslamaDenemesi = 3
 )
 
 // Günlükteki adım adları.
@@ -58,6 +61,8 @@ const (
 	adimTerfi     = "terfi"
 	adimUygula    = "uygula-"
 	adimUrunSonuc = "sonuc-"
+	adimKosan     = "kosan-" // hazırlıkta koşan özet: geri dönülecek yer
+	adimIptal     = "iptal-" // Dokploy'un başlatmadığı dağıtım
 	adimSonuc     = "sonuc"
 )
 
@@ -154,10 +159,20 @@ func (a *Ajan) durmaNedeni(k *gunluk.Kayit, p *plan.Plan, err error) string {
 	if ek := yarimMi(k, neden); ek != neden {
 		return ek
 	}
-	if !slices.ContainsFunc(p.Urunler, func(u plan.Urun) bool { return urunSonucu(k, u.Ad) != "" }) {
-		return neden + "; production'a yazılmadı"
+	var yazilmayan []string
+	for _, u := range p.Urunler {
+		if urunSonucu(k, u.Ad) == "" {
+			yazilmayan = append(yazilmayan, u.Ad)
+		}
 	}
-	return neden
+	terfi, terr := a.gecti(k, adimTerfi)
+	switch {
+	case len(yazilmayan) == 0:
+		return neden
+	case terfi || terr != nil:
+		return neden + "; terfi edilen imaj sunucuya yazılmadı (" + strings.Join(yazilmayan, ", ") + "), kurtarma gerekir"
+	}
+	return neden + "; production'a yazılmadı"
 }
 
 // yarimMi yarım yayın işareti yerindeyse nedene bunu ekler.
@@ -224,16 +239,19 @@ func (a *Ajan) canliAdimlari(k *gunluk.Kayit, b gunluk.Bilgi, p *plan.Plan) []ad
 				if g, err := a.gecti(k, adimUygula+u.Ad); err != nil || !g {
 					return false, err
 				}
-				beklenen := pu
+				ozet, err := pu.HedefOzet, error(nil)
 				if urunSonucu(k, u.Ad) == urunGeriAlindi {
-					beklenen.HedefOzet = pu.OncekiOzet
+					ozet, err = kosanOzet(k, pu)
 				}
-				yerinde, err := a.Denetci.HedefteMi(ctx, u, beklenen)
+				baska := false
+				if err == nil {
+					baska, err = a.Denetci.BaskaOzette(ctx, u, ozet)
+				}
 				if err != nil {
 					a.tam("[%d] koşan özet: %v", k.ID, err)
 					return false, &adim.Bekle{Neden: "koşan özet okunamadı; yeniden denenecek"}
 				}
-				return yerinde, nil
+				return !baska, nil
 			}})
 	}
 	return append(adimlar, adim.Adim{Ad: "sonra", Kos: func(context.Context) (string, error) {
@@ -245,6 +263,16 @@ func (a *Ajan) canliAdimlari(k *gunluk.Kayit, b gunluk.Bilgi, p *plan.Plan) []ad
 		}
 		return fmt.Sprintf("%d sonra denetimi zamanlandı", len(t)), k.SonraEkle(a.simdi(), t)
 	}})
+}
+
+// kosanOzet hazırlıkta koştuğu görülen özettir: yayın tutmazsa ürün buna döner. Plandaki yayın öncesi özetten yalnız
+// önceki bir yayın terfi edip sunucuda kalmadıysa ayrılır.
+func kosanOzet(k *gunluk.Kayit, pu plan.Urun) (string, error) {
+	h, var_, err := k.SonAdim(adimKosan + pu.Ad)
+	if err == nil && (!var_ || h.Kanit == "") {
+		err = errors.New("hazırlıkta koşan özet günlükte yok")
+	}
+	return h.Kanit, err
 }
 
 func (a *Ajan) gecti(k *gunluk.Kayit, ad string) (bool, error) {
@@ -344,6 +372,10 @@ func (a *Ajan) canliHazirlik(ctx context.Context, k *gunluk.Kayit, b gunluk.Bilg
 		if !s.Gecti {
 			return &durma{"hazırlık denetimi tutmadı: " + u.Ad}
 		}
+		if err := k.AdimYaz(adimKosan+u.Ad, gunluk.SonucGecti, s.Kosan); err != nil {
+			a.tam("[%d] koşan özet günlüğe yazılamadı: %v", k.ID, err)
+			return &durma{"günlük yazılamadı"}
+		}
 	}
 	return nil
 }
@@ -398,11 +430,14 @@ func (i kayitIsareti) YarimSil() error {
 		return err
 	}
 	if var_ {
-		sonuc, kanit := gunluk.SonucGecti, urunYayinda
-		if y.Yon == gunluk.YonGeri {
+		ad, sonuc, kanit := adimUrunSonuc, gunluk.SonucGecti, urunYayinda
+		switch y.Yon {
+		case gunluk.YonGeri:
 			sonuc, kanit = gunluk.SonucKaldi, urunGeriAlindi
+		case gunluk.YonIptal: // ürünün sonucu değil; yalnız denemeler sayılır
+			ad, sonuc, kanit = adimIptal, gunluk.SonucAtlandi, "Dokploy dağıtımı başlatmadı; koşan görevler değişmedi"
 		}
-		if err := i.AdimYaz(adimUrunSonuc+i.urun, sonuc, kanit); err != nil {
+		if err := i.AdimYaz(ad+i.urun, sonuc, kanit); err != nil {
 			return err
 		}
 	}
@@ -416,21 +451,31 @@ func (a *Ajan) urunuUygula(ctx context.Context, k *gunluk.Kayit, b gunluk.Bilgi,
 	if s := urunSonucu(k, u.Ad); s != "" {
 		return s, isaret.Kayit.YarimSil()
 	}
+	var err error
+	if pu.OncekiOzet, err = kosanOzet(k, pu); err != nil {
+		a.tam("[%d] %s: %v", k.ID, u.Ad, err)
+		return "", &durma{"günlük okunamadı"}
+	}
 	var s uygula.Sonuc
-	err := a.evre(ctx, k, b, u.Ad, false, func(ctx context.Context) error {
+	onceden := ""
+	err = a.evre(ctx, k, b, u.Ad, false, func(ctx context.Context) error {
+		// Kilit beklenirken sonuç yazılmış olabilir.
+		if onceden = urunSonucu(k, u.Ad); onceden != "" {
+			return isaret.Kayit.YarimSil()
+		}
 		// Süre yalnız ilk yazım için sorulur; başlamış bir yazım süresi dolsa da sonuna götürülür.
 		if _, basladi, err := k.YarimOku(); err == nil && !basladi && !a.simdi().Before(a.sonAn(k, p)) {
 			return &durma{"hazırlığın ya da planın süresi doldu"}
 		}
-		y := &uygula.Uygulayici{Dokploy: a.Canli.Dokploy, Denetci: a.Denetci, Sureler: a.Canli.Sureler, Uyu: a.Canli.Uyu, Saat: a.simdi,
+		y := &uygula.Uygulayici{Dokploy: a.Canli.Dokploy, Denetci: a.Denetci, Sureler: a.Canli.Sureler(u), Uyu: a.Canli.Uyu, Saat: a.simdi,
 			Yaz:     func(x ...rapor.Satir) { a.yaz(k.ID, x...) },
 			Ayrinti: func(f string, x ...any) { a.tam("[%d] %s: %s", k.ID, u.Ad, fmt.Sprintf(f, x...)) }}
 		var err error
 		s, err = y.Kos(ctx, isaret, u, pu, p.Kosu)
 		return err
 	})
-	if err != nil {
-		return "", err
+	if err != nil || onceden != "" {
+		return onceden, err
 	}
 	switch s.Tur {
 	case uygula.Yayinda, uygula.GeriAlindi:
@@ -439,10 +484,25 @@ func (a *Ajan) urunuUygula(ctx context.Context, k *gunluk.Kayit, b gunluk.Bilgi,
 			return s.Neden, &durma{"ürünün sonucu günlüğe yazılamadı"}
 		}
 		return s.Neden, nil
+	case uygula.Baslamadi:
+		if n, err := denemeler(k, adimIptal+u.Ad); err != nil || n >= baslamaDenemesi {
+			return "", &durma{fmt.Sprintf("Dokploy istenen dağıtımı %d denemede başlatmadı", n)}
+		}
+		return "", &adim.Bekle{Neden: s.Neden + "; yeniden denenecek"}
 	case uygula.Bekle:
 		return "", &adim.Bekle{Neden: s.Neden + "; yeniden denenecek"}
 	}
 	return s.Neden, &durma{s.Neden}
+}
+
+func denemeler(k *gunluk.Kayit, ad string) (n int, err error) {
+	l, err := k.Adimlar()
+	for _, s := range l {
+		if s.Adim == ad {
+			n++
+		}
+	}
+	return n, err
 }
 
 // kapat sonucu bildirir ve kaydı kapatır: dağıtım durumu (bir kez), check run, durduysa platform sorumlusuna posta. Her
@@ -541,7 +601,7 @@ func gunlukOzeti(k *gunluk.Kayit) []rapor.Satir {
 	sira := []string{}
 	son := map[string]gunluk.AdimKaydi{}
 	for _, s := range l {
-		if s.Adim == adimSonuc || strings.HasPrefix(s.Adim, adimUrunSonuc) || strings.HasPrefix(s.Adim, "bildirim-") {
+		if s.Adim == adimSonuc || strings.HasPrefix(s.Adim, adimUrunSonuc) || strings.HasPrefix(s.Adim, adimKosan) || strings.HasPrefix(s.Adim, "bildirim-") {
 			continue
 		}
 		if _, var_ := son[s.Adim]; !var_ {

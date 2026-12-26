@@ -23,7 +23,12 @@ type sahte struct {
 	n                                       int
 	uygulamaHatasi                          error
 	dagitimOkuma                            int
+	prod                                    string                 // GHCR :production; boşsa ozet
+	gorevler                                []docker.Gorev         // boşsa ozet'te iki görev
+	sayfa                                   func() (string, error) // nil ise kaynakSHA
 }
+
+var kaynakSHA = strings.Repeat("c", 40)
 
 func (s *sahte) UygulamaBul(_ context.Context, ad string) (dokploy.Uygulama, error) {
 	if s.uygulamaHatasi != nil {
@@ -39,15 +44,29 @@ func (s *sahte) Servis(context.Context, string) (docker.Servis, error) {
 	return docker.Servis{Imaj: "ghcr.io/skylab-kulubu/skymail-frontend@" + s.ozet, Guncelleme: s.guncelleme}, s.dockerHatasi
 }
 func (s *sahte) KosanGorevler(context.Context, string, string) ([]docker.Gorev, error) {
+	if s.gorevler != nil {
+		return s.gorevler, nil
+	}
 	return []docker.Gorev{{Ozet: s.ozet, Saglik: s.saglik}, {Ozet: s.ozet, Saglik: "healthy"}}, nil
 }
-func (s *sahte) Ozet(context.Context, string, string) (string, error) { return s.ozet, s.ghcrHatasi }
+func (s *sahte) Ozet(context.Context, string, string) (string, error) {
+	if s.prod != "" {
+		return s.prod, s.ghcrHatasi
+	}
+	return s.ozet, s.ghcrHatasi
+}
 func (s *sahte) Kod(context.Context, string) (int, error) {
 	if s.n >= len(s.kodlar) {
 		return 0, errors.New("dial tcp 192.0.2.1:443")
 	}
 	s.n++
 	return s.kodlar[s.n-1], nil
+}
+func (s *sahte) Derleme(context.Context, string) (string, error) {
+	if s.sayfa != nil {
+		return s.sayfa()
+	}
+	return kaynakSHA, nil
 }
 func (s *sahte) ProductionKonusu(context.Context, string) (string, error) {
 	return "x (toplu 7)", s.izHatasi
@@ -58,11 +77,11 @@ func metin(r Sonuc) string { return rapor.Ozet(r.Satirlar) }
 func TestDogrulamaDusenDenetimler(t *testing.T) {
 	u, _ := politika.UrunBul("skymail-frontend")
 	h := "sha256:" + strings.Repeat("d", 64)
-	p := plan.Urun{HedefOzet: h, OncekiOzet: "sha256:" + strings.Repeat("e", 64)}
+	p := plan.Urun{KaynakSHA: kaynakSHA, HedefOzet: h, OncekiOzet: "sha256:" + strings.Repeat("e", 64)}
 	iyi := func() *sahte {
 		return &sahte{ozet: h, alan: u.Imaj + "@" + h, guncelleme: "completed", dagitim: "done", saglik: "healthy", kodlar: []int{200, 200, 200}}
 	}
-	d := func(s *sahte) *Denetci { return &Denetci{Dokploy: s, Docker: s, GHCR: s, Saglik: s, Iz: s} }
+	d := func(s *sahte) *Denetci { return &Denetci{Dokploy: s, Docker: s, GHCR: s, Saglik: s, Isaret: s, Iz: s} }
 	if r := d(iyi()).Dogrulama(context.Background(), u, p, 7, false); !r.Gecti {
 		t.Fatalf("geçerli: %+v", r.Satirlar)
 	}
@@ -135,7 +154,7 @@ func TestDogrulamaDusenDenetimler(t *testing.T) {
 func TestDokployKaydiYokVeDusmus(t *testing.T) {
 	u, _ := politika.UrunBul("skymail-frontend")
 	h := "sha256:" + strings.Repeat("d", 64)
-	p := plan.Urun{HedefOzet: h, OncekiOzet: "sha256:" + strings.Repeat("e", 64)}
+	p := plan.Urun{KaynakSHA: kaynakSHA, HedefOzet: h, OncekiOzet: "sha256:" + strings.Repeat("e", 64)}
 	for _, tc := range []struct {
 		yok, golge, gecti bool
 		ileti             string
@@ -146,7 +165,7 @@ func TestDokployKaydiYokVeDusmus(t *testing.T) {
 		{false, false, false, "son Dokploy dağıtımı düşmüş\n"},
 	} {
 		s := &sahte{ozet: h, alan: u.Imaj + "@" + h, guncelleme: "completed", dagitim: "error", dagitimYok: tc.yok, saglik: "healthy", kodlar: []int{200, 200, 200}}
-		r := (&Denetci{Dokploy: s, Docker: s, GHCR: s, Saglik: s, Iz: s}).Dogrulama(t.Context(), u, p, 7, tc.golge)
+		r := (&Denetci{Dokploy: s, Docker: s, GHCR: s, Saglik: s, Isaret: s, Iz: s}).Dogrulama(t.Context(), u, p, 7, tc.golge)
 		if r.Gecti != tc.gecti || !strings.Contains(metin(r), tc.ileti) {
 			t.Errorf("%+v: geçti=%v\n%s", tc, r.Gecti, metin(r))
 		}
@@ -157,11 +176,11 @@ func TestDokployKaydiYokVeDusmus(t *testing.T) {
 func TestCanlidaOkunamayanKaynak(t *testing.T) {
 	u, _ := politika.UrunBul("skymail-frontend")
 	h, e := "sha256:"+strings.Repeat("d", 64), "sha256:"+strings.Repeat("e", 64)
-	p := plan.Urun{HedefOzet: h, OncekiOzet: e}
+	p := plan.Urun{KaynakSHA: kaynakSHA, HedefOzet: h, OncekiOzet: e}
 	iyi := func(ozet string) *sahte {
 		return &sahte{ozet: ozet, alan: u.Imaj + "@" + ozet, guncelleme: "completed", dagitim: "done", saglik: "healthy", kodlar: []int{200, 200, 200}}
 	}
-	d := func(s *sahte) *Denetci { return &Denetci{Dokploy: s, Docker: s, GHCR: s, Saglik: s, Iz: s} }
+	d := func(s *sahte) *Denetci { return &Denetci{Dokploy: s, Docker: s, GHCR: s, Saglik: s, Isaret: s, Iz: s} }
 	ag := errors.New("dial tcp 192.0.2.1:443")
 
 	// Dışarıdaki kesinti (GHCR, GitHub): yazımdan önce doğrulanmıştı, yalnız bilgi. Gölgede GHCR okunamazsa düşer.
@@ -264,5 +283,101 @@ func TestDerlemeIsareti(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Önceki yayın terfi edip sunucuda kalmadıysa :production ile koşan özet ayrılır; sonraki yayın yine de çıkabilir ve
+// koşan özete geri döner.
+func TestHazirlikKosanOzet(t *testing.T) {
+	u, _ := politika.UrunBul("skymail-frontend")
+	eski, dusen, yeni := "sha256:"+strings.Repeat("e", 64), "sha256:"+strings.Repeat("f", 64), "sha256:"+strings.Repeat("d", 64)
+	iki := func(a, b string) []docker.Gorev {
+		return []docker.Gorev{{Ozet: a, Saglik: "healthy"}, {Ozet: b, Saglik: "healthy"}}
+	}
+	for ad, tc := range map[string]struct {
+		s      sahte
+		hedef  string
+		gecti  bool
+		gecici bool
+		kosan  string
+	}{
+		"olağan":                      {sahte{ozet: eski, prod: eski, alan: u.Imaj + ":production"}, yeni, true, false, eski},
+		"geri alınmış yayından sonra": {sahte{ozet: eski, prod: dusen, alan: u.Imaj + "@" + eski}, yeni, true, false, eski},
+		"terfi olmuş, yazılmamış":     {sahte{ozet: eski, prod: dusen, alan: u.Imaj + ":production"}, yeni, true, false, eski},
+		"geri alma yayını":            {sahte{ozet: eski, prod: dusen, alan: u.Imaj + "@" + eski}, eski, true, false, eski},
+		"imaj alanı düşen özette":     {sahte{ozet: eski, prod: dusen, alan: u.Imaj + "@" + dusen}, yeni, false, false, eski},
+		"görevler iki ayrı özette":    {sahte{prod: dusen, alan: u.Imaj + ":production", gorevler: iki(eski, dusen)}, yeni, false, false, ""},
+		"özeti okunamayan görev":      {sahte{prod: eski, alan: u.Imaj + ":production", gorevler: iki(eski, "")}, yeni, false, false, ""},
+		"görev yeniden başlıyor": {sahte{prod: eski, alan: u.Imaj + ":production",
+			gorevler: []docker.Gorev{{Ozet: eski, Saglik: "healthy"}, {Saglik: docker.KapYok}}}, yeni, false, true, eski},
+		"görev yok":          {sahte{prod: eski, alan: u.Imaj + ":production", gorevler: []docker.Gorev{}}, yeni, false, false, ""},
+		"araya yayın girmiş": {sahte{ozet: eski, prod: yeni, alan: u.Imaj + ":production"}, yeni, false, false, eski},
+	} {
+		s := tc.s
+		s.saglik, s.kodlar = "healthy", []int{200, 200, 200}
+		onceki := dusen
+		if ad == "olağan" || s.prod == eski {
+			onceki = eski
+		}
+		d := &Denetci{Dokploy: &s, Docker: &s, GHCR: &s, Saglik: &s, Isaret: &s}
+		r := d.Hazirlik(t.Context(), u, plan.Urun{OncekiOzet: onceki, HedefOzet: tc.hedef}, false)
+		if r.Gecti != tc.gecti || r.Gecici != tc.gecici || r.Kosan != tc.kosan {
+			t.Errorf("%s: geçti=%v geçici=%v koşan=%s\n%s", ad, r.Gecti, r.Gecici, r.Kosan, metin(r))
+		}
+	}
+	// Dönülecek özet yayının kendisiyse geri dönüş otomatik değildir.
+	if otomatik, satir := GeriAlma(u, plan.Urun{Ad: u.Ad, OncekiOzet: yeni, HedefOzet: yeni}); otomatik || rapor.Temiz(satir.Ileti) != nil {
+		t.Errorf("otomatik=%v %q", otomatik, satir.Ileti)
+	}
+}
+
+// Siteye bağlanılamaması sitenin yanlış yanıt vermesinden ayrıdır: canlıda ilki geçici, ikincisi düşüştür. Yayından önce
+// sayfada herhangi bir derlemenin işareti yeter.
+func TestDisOnceBaglanti(t *testing.T) {
+	u, _ := politika.UrunBul("skymail-frontend")
+	iyi := []int{200, 200, 200}
+	sayfa := func(isaret string, err error) func() (string, error) {
+		return func() (string, error) { return isaret, err }
+	}
+	for ad, tc := range map[string]struct {
+		kodlar        []int
+		sayfa         func() (string, error)
+		gecti, gecici bool
+	}{
+		"sağlıklı":               {iyi, nil, true, false},
+		"bağlanılamıyor":         {nil, nil, false, true},
+		"üçüncüde bağlanılamadı": {[]int{200, 200}, nil, false, true},
+		"503":                    {[]int{503, 503, 503, 503, 503, 503, 503, 503, 503}, nil, false, false},
+		"sayfada işaret yok":     {iyi, sayfa("", nil), false, false},
+		"sayfa 500":              {iyi, sayfa("", &YanitHatasi{500}), false, false},
+		"sayfaya bağlanılamıyor": {iyi, sayfa("", errors.New("dial tcp 192.0.2.1:443")), false, true},
+	} {
+		s := &sahte{kodlar: tc.kodlar, sayfa: tc.sayfa}
+		r := (&Denetci{Saglik: s, Isaret: s}).YazimOncesi(t.Context(), u)
+		if r.Gecti != tc.gecti || r.Gecici != tc.gecici {
+			t.Errorf("%s: geçti=%v geçici=%v", ad, r.Gecti, r.Gecici)
+		}
+		for _, x := range r.Satirlar {
+			if rapor.Temiz(x.Ileti) != nil {
+				t.Errorf("%s: izinsiz ileti %q", ad, x.Ileti)
+			}
+		}
+	}
+	// Denetçisi olmayan denetim geçmiş sayılmaz.
+	for _, d := range []*Denetci{{}, {Saglik: &sahte{kodlar: iyi}}} {
+		if r := d.YazimOncesi(t.Context(), u); r.Gecti || r.Gecici {
+			t.Error("denetçisiz geçti")
+		}
+	}
+}
+
+// Geri dönüşte yeniden dağıtım istenmemiş olabilir: son Dokploy kaydı düşen yayınındır, Swarm kendisi dönmüştür.
+func TestGeriDonusDagitimsiz(t *testing.T) {
+	u, _ := politika.UrunBul("skymail-frontend")
+	e := "sha256:" + strings.Repeat("e", 64)
+	s := &sahte{ozet: e, alan: u.Imaj + "@" + e, guncelleme: "rollback_completed", dagitim: "error", saglik: "healthy", kodlar: []int{200, 200, 200}}
+	d := &Denetci{Dokploy: s, Docker: s, GHCR: s, Saglik: s, Isaret: s}
+	if r := d.GeriDonusDogrulama(t.Context(), u, plan.Urun{HedefOzet: "sha256:" + strings.Repeat("d", 64), OncekiOzet: e}); !r.Gecti {
+		t.Errorf("%s", metin(r))
 	}
 }
