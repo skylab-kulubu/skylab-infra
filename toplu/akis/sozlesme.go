@@ -56,4 +56,5 @@ type Cikti struct {
 	KanitOzeti string
 	OnayMetni  string
 	Ortam      string
+	Kanitlar   []Kanit
 }

@@ -31,6 +31,8 @@ var (
 	ErrCI = errors.New("main denetimleri henüz başarılı değil")
 	// ErrKosuYok yalnız okunabilen listede terfi koşusu bulunamadığında döner.
 	ErrKosuYok = errors.New("production için GHCR koşusu yok")
+	// ErrHenuz terfinin daha bitmediğini ya da o an okunamadığını söyler. Çağıran bekleyip yeniden sorabilir.
+	ErrHenuz = errors.New("terfi henüz doğrulanamadı")
 )
 
 // DisKaynak, GitHub Actions dışındaki salt okur denetimlerdir.
@@ -193,6 +195,9 @@ func sonKosu(kosular []Kosu, sha, dal, ad, yol string) (Kosu, error) {
 		if dal == "main" {
 			return Kosu{}, fmt.Errorf("%w (%s)", ErrCI, ad)
 		}
+		if son.Durum != "completed" {
+			return Kosu{}, fmt.Errorf("%w: production imaj koşusu sürüyor", ErrHenuz)
+		}
 		return Kosu{}, errors.New("production imaj koşusu başarıyla tamamlanmadı")
 	}
 	return son, nil
@@ -225,7 +230,7 @@ func adayiKarsilastir(ctx context.Context, o Okuyucu, kaynakSHA, hedefOzet strin
 	}
 	ozet, err := ozetOku(ctx, o, "sha-"+kaynakSHA[:7])
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrHenuz, err)
 	}
 	if ozet != hedefOzet {
 		return errors.New("adayın özeti onaylanan plandan farklı")
@@ -247,6 +252,7 @@ func TerfiOncesi(ctx context.Context, o Okuyucu, kaynakSHA, hedefOzet string) er
 
 // Terfi yalnız tamamlanmış bir terfinin kanıtını okur. Koşu yoksa ya
 // da yeniden derleme yapıldıysa etiketi doğru görünse de kabul etmez.
+// ErrKosuYok ve ErrHenuz dışındaki hatalar kesindir, beklemek sonucu değiştirmez.
 func Terfi(ctx context.Context, o Okuyucu, kaynakSHA, productionSHA, hedefOzet string) error {
 	if !gecerliSHA(productionSHA) {
 		return errors.New("production tam SHA olmalı")
@@ -256,7 +262,7 @@ func Terfi(ctx context.Context, o Okuyucu, kaynakSHA, productionSHA, hedefOzet s
 	}
 	kosular, err := o.Kosular(ctx, productionSHA)
 	if err != nil {
-		return errors.New("production imaj koşusu okunamadı")
+		return fmt.Errorf("%w: production imaj koşusu okunamadı", ErrHenuz)
 	}
 	k, err := sonKosu(kosular, productionSHA, "production", "GHCR", ghcrYolu)
 	if err != nil {
@@ -267,10 +273,10 @@ func Terfi(ctx context.Context, o Okuyucu, kaynakSHA, productionSHA, hedefOzet s
 	}
 	ozet, err := ozetOku(ctx, o, "production")
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrHenuz, err)
 	}
 	if ozet != hedefOzet {
-		return errors.New("production etiketi onaylı imajı göstermiyor")
+		return fmt.Errorf("%w: production etiketi onaylı imajı göstermiyor", ErrHenuz)
 	}
 	return nil
 }

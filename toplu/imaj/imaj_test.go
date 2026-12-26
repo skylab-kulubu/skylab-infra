@@ -3,6 +3,7 @@ package imaj
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -186,15 +187,21 @@ func TestTerfi(t *testing.T) {
 	if err := denetle(s); !errors.Is(err, ErrKosuYok) {
 		t.Fatalf("koşu yok: %v", err)
 	}
+	// Bitmemiş ya da o an okunamayan terfi beklenir, yanlış terfi beklenmez.
+	henuz := []string{"API okunamadı", "koşu sürüyor", "koşu sırada", "production özeti okunamadı", "production özeti değişti", "kaynak özeti okunamadı"}
 	for ad, degistir := range map[string]func(*sahte){
-		"API okunamadı":    func(s *sahte) { s.kosular = nil; s.kosuHatasi = okumaHatasi },
-		"boş kayıt":        func(s *sahte) { s.kosular = []Kosu{{}} },
-		"başka commit":     func(s *sahte) { s.kosular[0].SHA = kaynak },
-		"main":             func(s *sahte) { s.kosular[0].Dal = "main" },
-		"başarısız koşu":   func(s *sahte) { s.kosular[0].Sonuc = "failure" },
-		"derleme başarılı": func(s *sahte) { s.kosular[0].Isler[0].Sonuc = "success" },
-		"derleme işi yok":  func(s *sahte) { s.kosular[0].Isler = s.kosular[0].Isler[1:] },
-		"atlanan başka iş": func(s *sahte) { s.kosular[0].Isler[0].Ad = "ön derleme" },
+		"API okunamadı":              func(s *sahte) { s.kosular = nil; s.kosuHatasi = okumaHatasi },
+		"koşu sürüyor":               func(s *sahte) { s.kosular[0].Durum, s.kosular[0].Sonuc = "in_progress", "" },
+		"koşu sırada":                func(s *sahte) { s.kosular[0].Durum, s.kosular[0].Sonuc = "queued", "" },
+		"production özeti okunamadı": func(s *sahte) { delete(s.ozetler, "production") },
+		"kaynak özeti okunamadı":     func(s *sahte) { delete(s.ozetler, "sha-aaaaaaa") },
+		"boş kayıt":                  func(s *sahte) { s.kosular = []Kosu{{}} },
+		"başka commit":               func(s *sahte) { s.kosular[0].SHA = kaynak },
+		"main":                       func(s *sahte) { s.kosular[0].Dal = "main" },
+		"başarısız koşu":             func(s *sahte) { s.kosular[0].Sonuc = "failure" },
+		"derleme başarılı":           func(s *sahte) { s.kosular[0].Isler[0].Sonuc = "success" },
+		"derleme işi yok":            func(s *sahte) { s.kosular[0].Isler = s.kosular[0].Isler[1:] },
+		"atlanan başka iş":           func(s *sahte) { s.kosular[0].Isler[0].Ad = "ön derleme" },
 		"matrisin bir kolu derledi": func(s *sahte) {
 			k := &s.kosular[0]
 			k.Isler = append(k.Isler, Is{Ad: "imaj / derle (linux/amd64)", Sonuc: "success"})
@@ -212,8 +219,12 @@ func TestTerfi(t *testing.T) {
 		t.Run(ad, func(t *testing.T) {
 			s := terfiOrnegi()
 			degistir(s)
-			if err := denetle(s); err == nil || errors.Is(err, ErrKosuYok) || strings.Contains(err.Error(), okumaHatasi.Error()) {
+			err := denetle(s)
+			if err == nil || errors.Is(err, ErrKosuYok) || strings.Contains(err.Error(), okumaHatasi.Error()) {
 				t.Fatalf("hata %v", err)
+			}
+			if errors.Is(err, ErrHenuz) != slices.Contains(henuz, ad) {
+				t.Fatalf("bekleme sınıfı yanlış: %v", err)
 			}
 		})
 	}

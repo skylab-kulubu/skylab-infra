@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"slices"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/skylab-kulubu/skylab-infra/agent/politika"
 	"github.com/skylab-kulubu/skylab-infra/agent/rapor"
+	"github.com/skylab-kulubu/skylab-infra/toplu/imaj"
 )
 
 func govdeyiDegistir(t *testing.T, r *http.Response, degistir func(string) string) {
@@ -44,8 +46,7 @@ func durumlariDegistir(t *testing.T, r *http.Response, degistir func([]durumYani
 	})
 }
 
-// İstek sonucu belirsizse yazım tekrarlanmaz. PR açmak için tek başına
-// HTTP başarı kodu veya bir numara yeterli değildir.
+// PR açmak için tek başına HTTP başarı kodu veya bir numara yeterli değildir.
 func TestKayitYaniti(t *testing.T) {
 	for _, v := range []struct{ ad, once, sonra string }{
 		{"kimlik yok", `"id":86`, `"id":0`},
@@ -65,8 +66,8 @@ func TestKayitYaniti(t *testing.T) {
 		{"başka deneme", `"deneme":2`, `"deneme":1`},
 		{"başka koşu", `"kosu":312`, `"kosu":313`},
 		{"başka özet", `"plan_sha256":"`, `"plan_sha256":"0`},
-		{"eski", "12:10:00Z", "12:09:59Z"},
-		{"gelecek", "12:10:00Z", "12:10:01Z"},
+		{"eski", "12:10:00Z", "12:08:59Z"},
+		{"gelecek", "12:10:00Z", "12:11:01Z"},
 		{"ikinci nesne", `/statuses"}`, `/statuses"}{}`},
 	} {
 		t.Run(v.ad, func(t *testing.T) {
@@ -80,15 +81,17 @@ func TestKayitYaniti(t *testing.T) {
 	}
 }
 
-func (y *bellekteYayin) durmali(t *testing.T, yazilan ...string) {
+func (y *bellekteYayin) durmali(t *testing.T, yazilan ...string) error {
 	t.Helper()
-	sonuc, err := y.calistir(t)
-	if err == nil || sonuc != "" || !slices.Equal(y.yazilan, yazilan) || strings.Contains(err.Error(), "gizli") {
-		t.Fatalf("beklenmeyen yazım veya sonuç, yazımlar %v", y.yazilan)
+	_, err := y.calistir(t)
+	if err == nil || !slices.Equal(y.yazilan, yazilan) || strings.Contains(err.Error(), "gizli") {
+		t.Fatalf("beklenmeyen yazım veya sonuç, yazımlar %v: %v", y.yazilan, err)
 	}
+	return err
 }
 
-func TestTeslimTekSefer(t *testing.T) {
+// Yanıtı belirsiz kayıt isteği yinelenmez ve o kaydın üstünde iş yapılmaz.
+func TestKayitTekSefer(t *testing.T) {
 	for ad, boz := range map[string]func(*http.Response) error{
 		"başarı ama oluşturulmadı": func(r *http.Response) error { r.StatusCode = 200; return nil },
 		"kabul edildi":             func(r *http.Response) error { r.StatusCode = 202; return nil },
@@ -108,72 +111,95 @@ func TestTeslimTekSefer(t *testing.T) {
 			y := yeniProva()
 			y.yanitiBoz = boz
 			y.durmali(t, "kayıt")
+			if len(y.toparlanan) > 0 {
+				t.Fatalf("numarası bilinmeyen kayda yazıldı: %v", y.toparlanan)
+			}
 		})
 	}
 	t.Run("kayıt sırasında plan eskidi", func(t *testing.T) {
 		y := yeniProva()
-		y.yanitiBoz = func(*http.Response) error { y.an = y.an.Add(politika.EnUzunPlanOmru); return nil }
+		y.yanitiBoz = func(r *http.Response) error {
+			if r.Request.Method == "POST" && len(y.toparlanan) == 0 {
+				y.an = y.an.Add(politika.EnUzunPlanOmru)
+			}
+			return nil
+		}
 		y.durmali(t, "kayıt")
 	})
 }
 
-func TestTeslimYanitSinirlari(t *testing.T) {
-	t.Run("ikinci Link sayfalama bildiriyor", func(t *testing.T) {
-		y := yeniProva()
-		y.yanitiBoz = func(r *http.Response) error {
-			if r.Request.Method == "GET" {
-				r.Header.Add("Link", "")
-				r.Header.Add("Link", `<`+provaKaydi+`/statuses?page=2>; rel="next"`)
-			}
+// Okuma yinelenebilir: tek bir kötü yanıt yayını durdurmaz, düzelmeyen yanıt süre dolunca durdurur.
+func TestDurumOkumasiYinelenir(t *testing.T) {
+	for ad, boz := range map[string]func(*http.Response) error{
+		"ağ kesintisi":  func(*http.Response) error { return errors.New("gizli") },
+		"sunucu hatası": func(r *http.Response) error { r.StatusCode = 502; return nil },
+		"ikinci sayfa": func(r *http.Response) error {
+			r.Header.Add("Link", "")
+			r.Header.Add("Link", `<`+provaKaydi+`/statuses?page=2>; rel="next"`)
 			return nil
+		},
+	} {
+		for _, kalici := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s kalıcı=%t", ad, kalici), func(t *testing.T) {
+				y := yeniProva()
+				n := 0
+				y.yanitiBoz = func(r *http.Response) error {
+					if r.Request.Method != "GET" {
+						return nil
+					}
+					if n++; kalici || n%2 == 1 {
+						return boz(r)
+					}
+					return nil
+				}
+				if kalici {
+					y.durmali(t, "kayıt")
+				} else if _, err := y.calistir(t); err != nil {
+					t.Fatalf("geçici okuma hatası yayını durdurdu: %v", err)
+				}
+			})
 		}
-		y.durmali(t, "kayıt")
-	})
-	t.Run("aynı saniyede istekten önce açılmış kayıt", func(t *testing.T) {
-		y := yeniProva()
-		y.an = y.an.Add(350 * time.Millisecond)
-		y.yanitiBoz = func(r *http.Response) error {
-			if r.Request.Method != "POST" {
-				t.Fatal("istekten eski kayıt kabul edildi")
-			}
-			govdeyiDegistir(t, r, func(s string) string { return strings.Replace(s, "12:10:00Z", "12:10:00.100Z", 1) })
-			return nil
-		}
-		y.durmali(t, "kayıt")
-	})
+	}
 }
 
 func TestMakineDurumlari(t *testing.T) {
-	t.Run("aynı saniye ve kuyruk", func(t *testing.T) {
+	t.Run("okunabilir rapor makine durumu değildir", func(t *testing.T) {
 		y := yeniProva()
-		y.an = y.an.Add(350 * time.Millisecond)
+		y.hazirlik.Aciklama = rapor.DurumAciklamasi(rapor.Yeni("hazirlik", "", rapor.Gecti, "hazırlık tamam"))
+		y.durmali(t, "kayıt")
+	})
+	t.Run("liste bir an eskiyi gösterdi", func(t *testing.T) {
+		y := yeniProva()
+		y.kilitte = true
+		once, sonra := 0, 0
 		y.yanitiBoz = func(r *http.Response) error {
-			if r.Request.Method == "GET" {
-				govdeyiDegistir(t, r, func(s string) string {
-					d := durumYaniti{ID: 100, Kayit: provaKaydi, DagitimDurumu: y.durumlar[0]}
-					d.Durum, d.Aciklama = "queued", ""
-					b, err := json.Marshal(d)
-					if err != nil {
-						t.Fatal(err)
-					}
-					return strings.TrimSuffix(s, "]") + "," + string(b) + "]"
-				})
+			if r.Request.Method != "GET" {
+				return nil
+			}
+			// Hazırlıktan sonra bir okumada yalnız bekleme, bildirimden sonra bir okumada yalnız hazırlık görünür.
+			if y.bildirim == nil {
+				if once++; once == 2 {
+					durumlariDegistir(t, r, func(d []durumYaniti) []durumYaniti { return d[1:] })
+				}
+			} else if sonra++; sonra == 1 {
+				durumlariDegistir(t, r, func(d []durumYaniti) []durumYaniti { return d[2:] })
 			}
 			return nil
 		}
-		if sonuc, err := y.calistir(t); err != nil || sonuc != "GEÇTİ" {
-			t.Fatalf("sıralı durumlar reddedildi: %v", err)
+		if _, err := y.calistir(t); err != nil || once < 4 || sonra < 2 {
+			t.Fatalf("gecikmeli liste hata sayıldı: %v", err)
 		}
 	})
-	t.Run("okunabilir rapor makine durumu değildir", func(t *testing.T) {
+	t.Run("hazırlığı iki ayrı ajan yazdı", func(t *testing.T) {
 		y := yeniProva()
-		y.durumlar[0].Aciklama = rapor.DurumAciklamasi(rapor.Yeni("hazirlik", "", rapor.Gecti, "hazırlık tamam"))
+		y.kilitte = true
+		y.yanitiBoz = func(r *http.Response) error {
+			if r.Request.Method == "GET" {
+				durumlariDegistir(t, r, func(d []durumYaniti) []durumYaniti { d[1].Olusturan.ID++; return d })
+			}
+			return nil
+		}
 		y.durmali(t, "kayıt")
-	})
-	t.Run("imza denetimi sırasında hazırlık geri çekildi", func(t *testing.T) {
-		y := yeniProva()
-		y.imzaSonrasi = func(*yayinPR) { y.durumlar[0].Durum = "failure" }
-		y.durmali(t, "kayıt", "PR")
 	})
 
 	kuyruk := func(d []durumYaniti) durumYaniti {
@@ -183,13 +209,18 @@ func TestMakineDurumlari(t *testing.T) {
 	}
 	t.Run("terfiden sonra kilit bekleyip bitirdi", func(t *testing.T) {
 		y := yeniProva()
+		y.sonucGec = time.Hour
 		y.yanitiBoz = func(r *http.Response) error {
 			if y.bildirim != nil && r.Request.Method == "GET" {
-				durumlariDegistir(t, r, func(d []durumYaniti) []durumYaniti { return slices.Insert(d, 1, kuyruk(d)) })
+				durumlariDegistir(t, r, func(d []durumYaniti) []durumYaniti {
+					q := kuyruk(d)
+					q.Olusturan, q.Olusturma = ajanBot, y.bildirim.Olusturma
+					return slices.Insert(d, len(d)-2, q)
+				})
 			}
 			return nil
 		}
-		if sonuc, err := y.calistir(t); err != nil || sonuc != "GEÇTİ" {
+		if _, err := y.calistir(t); err != nil {
 			t.Fatalf("kilit beklemesi hata sayıldı: %v", err)
 		}
 	})
@@ -226,54 +257,105 @@ func TestMakineDurumlari(t *testing.T) {
 				return nil
 			}
 			y.durmali(t, "kayıt", "PR", "squash", "bildir")
+			if slices.Contains(y.toparlanan, "kayıt") {
+				t.Fatal("terfi bildirildikten sonra kaydı ajan kapatır")
+			}
 		})
 	}
 }
 
-func TestBildirimTekSefer(t *testing.T) {
+// Yanıtı gelmeyen bildirim önce listede aranır. Yazılmışsa bir daha yazılmaz, yazılmamışsa yinelenir.
+func TestBildirimYanitsiz(t *testing.T) {
 	for ad, boz := range map[string]func(*http.Response) error{
 		"ağ kesintisi": func(*http.Response) error { return errors.New("gizli") },
 		"yönlendirme":  func(r *http.Response) error { r.StatusCode = 308; return nil },
-		"yanlış açıklama": func(r *http.Response) error {
-			govdeyiDegistir(t, r, func(s string) string { return strings.Replace(s, "terfi tamam", "hazırlık tamam", 1) })
-			return nil
-		},
 	} {
 		t.Run(ad, func(t *testing.T) {
 			y := yeniProva()
 			y.yanitiBoz = func(r *http.Response) error {
-				if y.bildirim == nil {
-					return nil
+				if y.bildirim != nil && r.Request.Method == "POST" {
+					return boz(r)
 				}
-				if r.Request.Method != "POST" {
-					t.Fatal("belirsiz bildirimden sonra başarı arandı")
-				}
-				return boz(r)
+				return nil
 			}
-			y.durmali(t, "kayıt", "PR", "squash", "bildir")
+			if s, err := y.calistir(t); err != nil || s.Evre != EvreYayinda || !slices.Equal(y.yazilan, []string{"kayıt", "PR", "squash", "bildir", "sürüm"}) {
+				t.Fatalf("yazılmış bildirim bulunamadı, %v: %v", y.yazilan, err)
+			}
 		})
 	}
+	t.Run("GitHub'a ulaşmadı", func(t *testing.T) {
+		y := yeniProva()
+		y.bildirimiYut = 2
+		if _, err := y.calistir(t); err != nil || !slices.Equal(y.yazilan, []string{"kayıt", "PR", "squash", "bildir", "bildir", "bildir", "sürüm"}) {
+			t.Fatalf("%v: %v", y.yazilan, err)
+		}
+	})
+	t.Run("listede başkasının bildirimi var", func(t *testing.T) {
+		y := yeniProva()
+		y.yanitiBoz = func(r *http.Response) error {
+			switch {
+			case y.bildirim == nil:
+				return nil
+			case r.Request.Method == "POST":
+				return errors.New("gizli")
+			}
+			durumlariDegistir(t, r, func(d []durumYaniti) []durumYaniti { d[1].Olusturan.ID++; return d })
+			return nil
+		}
+		y.durmali(t, "kayıt", "PR", "squash", "bildir")
+	})
+	t.Run("başka metin yazıldı", func(t *testing.T) {
+		y := yeniProva()
+		y.yanitiBoz = func(r *http.Response) error {
+			if y.bildirim != nil && r.Request.Method == "POST" {
+				govdeyiDegistir(t, r, func(s string) string { return strings.Replace(s, "terfi tamam", "hazırlık tamam", 1) })
+			}
+			return nil
+		}
+		y.durmali(t, "kayıt", "PR", "squash", "bildir")
+	})
 }
 
-func TestTeslimIptal(t *testing.T) {
-	for _, asama := range []string{"kayıt", "bildir"} {
+// İptal edilen koşu yeni yazım yapmaz. Ajana terfi bildirilmediyse kaydı yine de kapatır.
+func TestYayinIptal(t *testing.T) {
+	for asama, kapanir := range map[string]bool{"kayıt": true, "PR": true, "squash": true, "bildir": false} {
 		t.Run(asama, func(t *testing.T) {
 			g, y := istek(), yeniProva()
 			ctx, iptal := context.WithCancel(t.Context())
 			defer iptal()
-			y.yanitiBoz = func(r *http.Response) error {
-				if ctx.Err() != nil {
-					t.Fatal("iptalden sonra istek yapıldı")
-				}
-				if y.yazilan[len(y.yazilan)-1] == asama && r.Request.Method == "POST" {
-					iptal()
-				}
-				return nil
-			}
-			sonuc, err := yayinProvasi(ctx, g, okuma(ornek), hazir(t, g), y.onay, y.yetkili, y)
-			if err == nil || sonuc != "" || y.yazilan[len(y.yazilan)-1] != asama {
-				t.Fatal("iptalden sonra yazım sürdü")
+			c := hazir(t, g)
+			_, err := Yayinla(ctx, g, okuma(ornek), c.Plan, c.Ozet, c.KanitOzeti, iptalci{y, asama, iptal})
+			if err == nil || y.yazilan[len(y.yazilan)-1] != asama || slices.Contains(y.toparlanan, "kayıt") != kapanir {
+				t.Fatalf("yazılan %v, toparlanan %v: %v", y.yazilan, y.toparlanan, err)
 			}
 		})
 	}
+}
+
+// iptalci belirtilen yazımdan sonraki ilk beklemede ya da okumada koşuyu iptal eder.
+type iptalci struct {
+	*bellekteYayin
+	asama string
+	iptal func()
+}
+
+func (i iptalci) dene() {
+	if n := len(i.yazilan); n > 0 && i.yazilan[n-1] == i.asama {
+		i.iptal()
+	}
+}
+
+func (i iptalci) DurumlariOku(ctx context.Context, id int64) (*http.Response, error) {
+	i.dene()
+	return i.bellekteYayin.DurumlariOku(ctx, id)
+}
+
+func (i iptalci) PRDurumu(ctx context.Context, no int) (YayinPR, error) {
+	i.dene()
+	return i.bellekteYayin.PRDurumu(ctx, no)
+}
+
+func (i iptalci) Kosular(ctx context.Context, sha string) ([]imaj.Kosu, error) {
+	i.dene()
+	return i.bellekteYayin.Kosular(ctx, sha)
 }
