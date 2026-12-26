@@ -183,9 +183,11 @@ Toplu yayın kaydı için adımlar:
 2. **Kapılar**: ortak kilidin ve çakışan işlerin durumu (gölge kipte kilit alınmaz, beklenmez; "canlı kipte beklerdi"
    diye yazılır) ve Dokploy API'sinin ajanın anahtarını kabul etmesi.
 3. **Hazırlık**, ürün başına: GHCR'daki `:production` özeti plandaki yayın öncesi özetle aynı (arada başka bir yayın
-   girmemiş); Dokploy uygulaması var, kaynağı docker, kayıt defteri kimliği boş; imaj alanı `:production` ya da yayın
-   öncesi özet; koşan görevler yayın öncesi özette ve sağlıklı. Ajan kaydı en geç bir yoklama (30 sn) sonra alır;
-   sihirbaz o arada terfi ettirdiyse yayın öncesi durum artık okunamaz, hazırlık "sihirbaz önde" bilgisiyle geçer.
+   girmemiş); Dokploy uygulaması var, kaynağı docker, kayıt defteri kimliği boş; koşan görevler tek bir özette ve
+   sağlıklı; imaj alanı `:production` ya da o özet. Koşan özet `:production`'dan farklıysa (önceki yayın terfi edip geri
+   alınmış ya da sunucuya hiç yazılmamış) hazırlık bunu yazar ve geçer: düzeltme yayını da geri alma yayını da
+   çıkabilmeli. Ajan kaydı en geç bir yoklama (30 sn) sonra alır; sihirbaz o arada terfi ettirdiyse yayın öncesi durum
+   artık okunamaz, hazırlık "sihirbaz önde" bilgisiyle geçer.
 4. **Uygulama**: gölge kipte koşmaz, günlüğe "gölge kip: yazılmadı" geçer.
 5. **Doğrulama**, ürün başına: ajan koşan görevlerin plandaki hedef özete geçmesini bekler (yayını sihirbaz yapıyor;
    planın süresi dolarsa düşer). Swarm güncellemesi sürüyor, yeni görevin sağlık denetimi başlıyor ya da Dokploy

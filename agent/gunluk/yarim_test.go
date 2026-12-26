@@ -29,6 +29,11 @@ func TestYarim(t *testing.T) {
 	if k.YarimYaz(Yarim{Urun: "u", Yon: "yana", Ozet: "o"}) == nil {
 		t.Fatal("bilinmeyen yön yazıldı")
 	}
+	for _, yon := range []string{YonGeri, YonIptal} {
+		if err := k.YarimYaz(Yarim{Urun: "u", Yon: yon, Ozet: "o"}); err != nil {
+			t.Fatalf("%s: %v", yon, err)
+		}
+	}
 	for _, k := range kayitlar[:2] {
 		if err := k.YarimYaz(Yarim{Urun: "u", Yon: YonIleri, Ozet: "o", DagitimIstendi: true, OncekiDagitim: "x"}); err != nil {
 			t.Fatal(err)
