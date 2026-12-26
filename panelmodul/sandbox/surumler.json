@@ -1,0 +1,9 @@
+[
+  {
+    "id": "notify",
+    "version": "sha-bbce115",
+    "entry": "/_mf/notify/sha-bbce115/remoteEntry.js",
+    "integrity": "sha384-8b5uQ6a9oyzH8Q18Nt00DKmxAeFYm2oaRo3m+R2ic95ubUPu1bvRLcULSuTrtLYb",
+    "digest": "sha256:7dd1a0c51211a163c8f91538f07a06b9a4a5e6a0cb13f76eeaa7f645ecf1c02a"
+  }
+]

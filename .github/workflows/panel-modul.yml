@@ -1,0 +1,117 @@
+name: Panel modülleri
+
+# Yönetim panelinin çalışma anında yüklediği modüllerin barındırması ve kaydı (panelmodul/README.md).
+#   deneme   PR'da ve main'de: üretilen servisler gerçek imajlarla, sunucudaki Traefik sürümü ve geri dönüş sürümüyle
+#            kurulur; sunma, 404'ler, terfi, geri alma ve elle değişikliğin görünmesi denenir.
+#   kanit    PR'da ve main'de: surumler.json'daki her imaj SkyNotify'ın main'inde, adındaki commit'ten derlenmiş ve satırı
+#            imajın içindekiyle aynı olmalı. Elle yazılmış bir özet burada kalır.
+#   terfi    Yayımlanmış bir Release'ten sürümün, kaynak kanıtının ve özetin bulunması denenir; bir şey yazılmaz.
+#   canli    Her gün ve elle: canlı adresteki modüller ve sunucudaki kayıt depodakiyle aynı mı? Sandbox kurulunca depo
+#            değişkeni PANEL_MODUL_SANDBOX "true" yapılır; o zamana kadar atlanır.
+# Kuralların denetimi (panelmodul testleri) Go iş akışında koşar.
+on:
+  pull_request:
+    branches: [main]
+    paths: ["panelmodul/**", "ci/panel-modul-*.sh", ".github/workflows/panel-modul.yml"]
+  push:
+    branches: [main]
+    paths: ["panelmodul/**", "ci/panel-modul-*.sh", ".github/workflows/panel-modul.yml"]
+  schedule:
+    - cron: '52 5 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: panel-modul-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  deneme:
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - surum: 3.8.2
+            imaj: traefik:v3.8.2@sha256:941d9c397e4e3a22376d0c7d188c441375f42ff6314330a67ab9ea5a21c32968
+          - surum: 3.6.7
+            imaj: traefik:v3.6.7@sha256:a9890c898f379c1905ee5b28342f6b408dc863f08db2dab20e46c267d1ff463a
+    name: Traefik ${{ matrix.surum }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Kurulum, terfi, geri alma
+        env:
+          IMAJ: ${{ matrix.imaj }}
+        run: ci/panel-modul-deneme.sh "$IMAJ"
+
+  kanit:
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Barındırılan imajların kaynak kanıtı
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ci/panel-modul-kanit.sh hepsi
+
+  terfi:
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      # Yalnız koşucudaki kopya değişir.
+      - name: Yayımlanmış bir Release'ten kayıt satırı
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          printf '{"modules": []}\n' >panelmodul/sandbox/modules.sandbox.json
+          printf '[]\n' >panelmodul/sandbox/surumler.json
+          ci/panel-modul-terfi.sh v1.4.0
+          go run ./panelmodul/cmd/panel-modul denetle
+          jq -e '.modules == [{id: "notify", version: "sha-428c916", entry: "/_mf/notify/sha-428c916/remoteEntry.js",
+            integrity: "sha384-WciujFyUp3Kg9KMPoY2BN+B7+ti27GK5lctt3Go6ggcAbzbtaLQFAO6FMkIM+9JN"}]' panelmodul/sandbox/modules.sandbox.json
+
+  canli:
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && vars.PANEL_MODUL_SANDBOX == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Sandbox
+        run: ci/panel-modul-denetimi.sh sandbox

@@ -4,6 +4,7 @@ SKY LAB'in yayın hattı ve platform ayarları. [Onaylı yayın tasarımına](ht
 
 - [**Toplu yayın**](toplu/README.md) varsayılan olarak kapalıdır. Elle başlatıldığında yalnız `skymail-frontend` için plan hazırlar. GitHub arayüzünde `production` onayı verildiğinde planı yeniden doğrular. Dağıtım yapmaz.
 - **Yayın ajanı (`skylab-deployer`):** sunucuda çalışır, onaylı kayıtları ve istenen durumu bu depodan çeker.
+- [**Panel modülleri**](panelmodul/README.md): yönetim panelinin çalışma anında yüklediği modüllerin barındırılması ve kaydı. Bugün yalnız sandbox.
 - **İstenen durum:** Dokploy ve Cloudflare (OpenTofu), sunucu dosyaları (Ansible), RabbitMQ tanımları.
 
 ## Kod
@@ -17,6 +18,7 @@ Go modülü `github.com/skylab-kulubu/skylab-infra` (sürüm `go.mod`'da; `Go` i
 ## Denetimler
 
 - **İlişkilendirme dosyaları** (`ci/iliskilendirme-denetimi.sh`, her gün): mobil uygulamanın bağlantıları açabilmesi için `yildizskylab.com`, `skyl.app` ve `app.yildizskylab.com`'un `/.well-known/apple-app-site-association` dosyası 200, `application/json`, yönlendirmesiz ve beklenen appID'yle dönmeli; düşerse iş kırmızı. `assetlinks.json` için Android imza parmak izleri betikte tanımlanana kadar yalnız uyarı verilir.
+- **Panel modülleri** (`ci/panel-modul-denetimi.sh`, her gün): sunucudaki modül kaydı ve sunulan dosyalar depodakiyle aynı olmalı. Sandbox kurulunca depo değişkeni `PANEL_MODUL_SANDBOX=true` ile başlar.
 
 ## Kurallar
 
