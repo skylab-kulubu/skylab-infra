@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/skylab-kulubu/skylab-infra/agent/plan"
 	"github.com/skylab-kulubu/skylab-infra/agent/politika"
 	"github.com/skylab-kulubu/skylab-infra/toplu/akis"
 	"github.com/skylab-kulubu/skylab-infra/toplu/surum"
@@ -29,13 +28,18 @@ var _ akis.Yazar = (*Yazar)(nil)
 
 // Surum yayınlanan main commit'ine sürüm etiketini ve Release'i açar. Release ürünün sürüm akışını başlatır, o da var
 // olan imaja sürüm etiketlerini ekler. Akış bitince etiketlerin yayınlanan imajı gösterdiği denetlenir. Release
-// açıldıktan sonraki hatada sürümün adı da döner.
-func (y *Yazar) Surum(ctx context.Context, u plan.Urun, production string) (string, error) {
+// açıldıktan sonraki hatada sürümün adı da döner. Yayın sürerken başka bir sürüm açıldıysa ad ya da not onaydakinden
+// farklı çıkar ve Release açılmaz.
+func (y *Yazar) Surum(ctx context.Context, k akis.Kanit, production string) (string, error) {
+	u := k.Urun
 	a, err := surum.Bul(ctx, y.oku, y.urun.depo, u)
 	if err != nil {
 		return "", err
 	}
 	ad := a.String()
+	if ad != k.Surum || !a.Var && a.Not(surum.BirlesinceBelli) != k.SurumNotu {
+		return "", errors.New("sürüm ya da notu onaylanandan farklı, Release açılmadı")
+	}
 	if a.Var {
 		return ad, y.imajEtiketleri(ctx, a, u.HedefOzet)
 	}

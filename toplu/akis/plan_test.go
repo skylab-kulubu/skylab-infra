@@ -229,6 +229,28 @@ func TestSonradanBirlesenPRKapsamaGirmez(t *testing.T) {
 	}
 }
 
+// Sandbox'ın hali yalnız geri almada bilgidir. Olağan yayında sorun bildiren kanıt plan olamaz.
+func TestSandboxSorunuYalnizGeriAlmada(t *testing.T) {
+	const sorun = "sağlık denetimi geçmedi"
+	o := okuma(func(g Girdi) ([]Kanit, error) {
+		k, err := ornek(g)
+		k[0].SandboxSorunu = sorun
+		return k, err
+	})
+	g := istek()
+	if _, err := Hazirla(t.Context(), g, o); !errors.Is(err, ErrKanit) {
+		t.Fatalf("olağan yayın: %v", err)
+	}
+	g.GeriAl, g.Urunler[0].KaynakSHA = true, strings.Repeat("a", 40)
+	c, err := Hazirla(t.Context(), g, o)
+	if err != nil || !strings.Contains(c.OnayMetni, "Sandbox "+sorun) || strings.Contains(c.OnayMetni, "sandbox geçti") {
+		t.Fatalf("%v\n%s", err, c.OnayMetni)
+	}
+	if c.KanitOzeti != hazir(t, g).KanitOzeti {
+		t.Fatal("sandbox'ın hali onaya bağlandı")
+	}
+}
+
 func TestGeriAlmaAyriOnayGerektirir(t *testing.T) {
 	g := istek()
 	g.Urunler[0].KaynakSHA = strings.Repeat("a", 40)

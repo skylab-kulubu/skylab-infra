@@ -95,9 +95,10 @@ func TestYayinUctanUca(t *testing.T) {
 		y.kosular = kaynak.Yeni("urun").UretimKosulari
 		eski, yeni := "sha256:"+strings.Repeat("d", 64), "sha256:"+strings.Repeat("c", 64)
 		g.etiket = map[string]string{"production": eski, "sha-" + sha(5)[:7]: yeni}
-		k := kanitlar{{Urun: plan.Urun{Ad: pilot, KaynakSHA: sha(5), Agac: hedefAgac, HedefOzet: yeni, OncekiOzet: eski, OncekiProduction: uretimUcu},
+		u := plan.Urun{Ad: pilot, KaynakSHA: sha(5), Agac: hedefAgac, HedefOzet: yeni, OncekiOzet: eski, OncekiProduction: uretimUcu}
+		k := kanitlar{{Urun: u,
 			Kapsam: []akis.PR{{No: 8, Yazar: "ekip", Birlestiren: "ekip", SHA: sha(5), BasSHA: sha(7), KanitOzeti: strings.Repeat("2", 64)}},
-			Surum:  "v1.1.4", SurumNotu: "- örnek (#8)\n"}}
+			Surum:  "v1.1.4", SurumNotu: onayli(u, "v1.1.3", "v1.1.4", onayliDegisiklikler).SurumNotu}}
 		girdi := akis.Girdi{Kosu: 312, Deneme: 2, KaynakCommit: strings.Repeat("1", 40), AjanSurumu: akis.AjanSurumu,
 			Urunler: []akis.Istek{{Ad: pilot}}, Ekip: []string{"ekip"}, Gercek: true, Simdi: saat}
 		c, err := akis.Hazirla(t.Context(), girdi, k)

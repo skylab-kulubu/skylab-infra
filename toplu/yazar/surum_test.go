@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/skylab-kulubu/skylab-infra/agent/plan"
+	"github.com/skylab-kulubu/skylab-infra/toplu/akis"
 )
 
 func sha(n int) string { return fmt.Sprintf("%040x", n) }
@@ -16,6 +17,17 @@ func sha(n int) string { return fmt.Sprintf("%040x", n) }
 const yayinOzeti = "sha256:yeni"
 
 var yayinlanan = plan.Urun{Ad: pilot, KaynakSHA: sha(5), Agac: hedefAgac, HedefOzet: yayinOzeti}
+
+const onayliDegisiklikler = "### Düzeltme\n\n- ilk (#7)\n- **liste:** boş kutu (#8)\n\n"
+
+// onayli onay metninde görünen sürüm ve nottur.
+func onayli(u plan.Urun, onceki, ad, degisiklikler string) akis.Kanit {
+	return akis.Kanit{Urun: u, Surum: ad, SurumNotu: fmt.Sprintf("production <birleşince belli olur> (ağaç %s) = main %s\n"+
+		"production özeti: ghcr.io/skylab-kulubu/skymail-frontend@%s\n\n%sÖnceki sürüm: %s · https://github.com/skylab-kulubu/skymail-frontend/compare/%[5]s...%[6]s\n",
+		u.Agac, u.KaynakSHA, u.HedefOzet, degisiklikler, onceki, ad)}
+}
+
+var onay = onayli(yayinlanan, "v1.1.3", "v1.1.4", onayliDegisiklikler)
 
 func mainCommiti(n int, mesaj string) nesne {
 	return nesne{"sha": sha(n), "commit": nesne{"message": mesaj}, "parents": []any{nesne{"sha": sha(n - 1)}}}
@@ -64,7 +76,7 @@ func surumDenemesi(t *testing.T) (*Yazar, *sahteGitHub) {
 
 func TestSurum(t *testing.T) {
 	y, g := surumDenemesi(t)
-	ad, err := y.Surum(t.Context(), yayinlanan, uretimUcu)
+	ad, err := y.Surum(t.Context(), onay, uretimUcu)
 	if err != nil || ad != "v1.1.4" {
 		t.Fatalf("%q %v", ad, err)
 	}
@@ -86,11 +98,11 @@ func TestSurumZatenVar(t *testing.T) {
 	u := yayinlanan
 	u.KaynakSHA = sha(3)
 	g.etiket["v1.1.3"], g.etiket["v1.1"], g.etiket["v1"], g.etiket["latest"] = yayinOzeti, yayinOzeti, yayinOzeti, yayinOzeti
-	if ad, err := y.Surum(t.Context(), u, uretimUcu); err != nil || ad != "v1.1.3" || len(g.yollar) != 0 {
+	if ad, err := y.Surum(t.Context(), akis.Kanit{Urun: u, Surum: "v1.1.3"}, uretimUcu); err != nil || ad != "v1.1.3" || len(g.yollar) != 0 {
 		t.Fatalf("%q %v %v", ad, err, g.yollar)
 	}
 	g.etiket["v1.1.3"] = "sha256:eski"
-	if ad, err := y.Surum(t.Context(), u, uretimUcu); err == nil || ad != "v1.1.3" {
+	if ad, err := y.Surum(t.Context(), akis.Kanit{Urun: u, Surum: "v1.1.3"}, uretimUcu); err == nil || ad != "v1.1.3" {
 		t.Fatalf("%q %v", ad, err)
 	}
 }
@@ -104,12 +116,43 @@ func TestSurumAcilDuzeltmedenSonra(t *testing.T) {
 			nesne{"ref": "refs/tags/v1.1.4", "object": nesne{"type": "tag", "sha": sha(98)}})
 		g.okunan["/commits/v1.1.4"] = nesne{"sha": sha(99)} // Açıklamalı etiket.
 		g.okunan["/compare/main..."+sha(99)] = nesne{"status": durum}
-		ad, err := y.Surum(t.Context(), yayinlanan, uretimUcu)
+		ad, err := y.Surum(t.Context(), onayli(yayinlanan, "v1.1.4", "v1.1.5", onayliDegisiklikler), uretimUcu)
 		if olur != (err == nil && ad == "v1.1.5") || !olur && len(g.yollar) != 0 {
 			t.Fatalf("%q: %q %v", durum, ad, err)
 		}
 		if not, _ := g.govde["POST /releases"]["body"].(string); olur && (!strings.Contains(not, "compare/v1.1.4...v1.1.5") || strings.Contains(not, "#6")) {
 			t.Fatalf("not:\n%s", not)
+		}
+	}
+}
+
+// Yayın sürerken önceki sürümler ya da kaynağın durumu değiştiyse onaylanandan başka bir sürüm açılmaz.
+func TestSurumOnaydakindenFarkli(t *testing.T) {
+	etiketli := func(g *sahteGitHub, ad string, n int) {
+		g.okunan["/releases"] = append(g.okunan["/releases"].([]any), nesne{"tag_name": ad})
+		g.okunan["/commits/"+ad] = nesne{"sha": sha(n)}
+		for _, e := range []string{ad, "v1.1", "v1.2", "v1", "latest"} {
+			g.etiket[e] = yayinOzeti
+		}
+	}
+	baskaNot := onayli(yayinlanan, "v1.1.3", "v1.1.4", "### Düzeltme\n\n- ilk (#7)\n\n")
+	for ad, d := range map[string]struct {
+		boz  func(*sahteGitHub)
+		k    akis.Kanit
+		var_ bool // Kaynağın sürümü onaydaki adla zaten açık.
+	}{
+		"araya sürüm girdi":             {func(g *sahteGitHub) { etiketli(g, "v1.1.4", 4) }, onay, false},
+		"kaynak başka adla etiketlendi": {func(g *sahteGitHub) { etiketli(g, "v1.2.0", 5) }, onay, false},
+		"yalnız not farklı":             {func(*sahteGitHub) {}, baskaNot, false},
+		"yalnız ad farklı":              {func(*sahteGitHub) {}, akis.Kanit{Urun: yayinlanan, Surum: "v1.2.0", SurumNotu: onay.SurumNotu}, false},
+		"açık sürüm silinmiş":           {func(*sahteGitHub) {}, akis.Kanit{Urun: yayinlanan, Surum: "v1.1.4"}, false},
+		"aynı sürüm elle açılmış":       {func(g *sahteGitHub) { etiketli(g, "v1.1.4", 5) }, onay, true},
+	} {
+		y, g := surumDenemesi(t)
+		d.boz(g)
+		s, err := y.Surum(t.Context(), d.k, uretimUcu)
+		if temiz(t, err); len(g.yollar) != 0 || (err == nil) != d.var_ || err != nil && (s != "" || !strings.Contains(err.Error(), "onaylanandan farklı")) {
+			t.Errorf("%s: %q %v, yazımlar %v", ad, s, err, g.yollar)
 		}
 	}
 }
@@ -209,7 +252,7 @@ func TestSurumDurur(t *testing.T) {
 				}
 				return ctx.Err()
 			}
-			s, err := y.Surum(ctx, yayinlanan, uretimUcu)
+			s, err := y.Surum(ctx, onay, uretimUcu)
 			temiz(t, err)
 			if err == nil || !strings.Contains(err.Error(), d.neden) || (s == "v1.1.4") != d.acildi || !d.acildi && s != "" {
 				t.Fatalf("%q %v", s, err)
@@ -230,7 +273,7 @@ func TestSurumKosusuGizli(t *testing.T) {
 			return false
 		}
 		y.uyu = func(context.Context, time.Duration) error { return context.DeadlineExceeded }
-		if ad, err := y.Surum(t.Context(), yayinlanan, uretimUcu); ad != "v1.1.4" || (err == nil) != olur || !olur && !strings.Contains(err.Error(), "başarısız") {
+		if ad, err := y.Surum(t.Context(), onay, uretimUcu); ad != "v1.1.4" || (err == nil) != olur || !olur && !strings.Contains(err.Error(), "başarısız") {
 			t.Fatalf("%s: %q %v", sonuc, ad, err)
 		}
 	}
@@ -248,7 +291,7 @@ func TestSurumKosusuSonListedeYok(t *testing.T) {
 		return false
 	}
 	y.uyu = func(context.Context, time.Duration) error { return context.DeadlineExceeded }
-	if ad, err := y.Surum(t.Context(), yayinlanan, uretimUcu); err != nil || ad != "v1.1.4" {
+	if ad, err := y.Surum(t.Context(), onay, uretimUcu); err != nil || ad != "v1.1.4" {
 		t.Fatalf("%q %v", ad, err)
 	}
 }
@@ -256,7 +299,7 @@ func TestSurumKosusuSonListedeYok(t *testing.T) {
 func TestSurumYanitiKayboldu(t *testing.T) {
 	y, g := surumDenemesi(t)
 	g.kaybet = func(ad string) bool { return ad == "POST /releases" }
-	if ad, err := y.Surum(t.Context(), yayinlanan, uretimUcu); err != nil || ad != "v1.1.4" {
+	if ad, err := y.Surum(t.Context(), onay, uretimUcu); err != nil || ad != "v1.1.4" {
 		t.Fatalf("%q %v", ad, err)
 	}
 }

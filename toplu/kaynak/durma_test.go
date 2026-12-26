@@ -82,6 +82,25 @@ func TestDuranKapininAdi(t *testing.T) {
 		}
 	})
 
+	// Main'deki bozuk commit sandbox'ı düşürmüşken eski kaynağa dönülebilir. Onaylayan sandbox'ın halini görür. Onay
+	// beklerken sandbox düzelirse onay geçerli kalır.
+	t.Run("geri almada sandbox bozuk", func(t *testing.T) {
+		p := yeniUcProvasi(t)
+		p.github["/branches/production"].(ucNesne)["commit"].(ucNesne)["commit"].(ucNesne)["tree"] = ucNesne{"sha": anaAgac}
+		p.saglikHatasi = gizli
+		x := g
+		x.GeriAl = true
+		c, err := akis.Hazirla(t.Context(), x, p.okuyucu())
+		if err != nil || !strings.Contains(c.OnayMetni, "CI ve imaj kanıtı geçti. Sandbox sağlık denetimi geçmedi (geri almada yalnız bilgi).") {
+			t.Fatalf("%v\n%s", err, c.OnayMetni)
+		}
+		p.saglikHatasi = nil
+		son, err := akis.Dogrula(t.Context(), x, p.okuyucu(), c.Plan, c.Ozet, c.KanitOzeti)
+		if err != nil || !strings.Contains(son.OnayMetni, "CI, imaj kanıtı ve sandbox geçti.") {
+			t.Fatalf("%v\n%s", err, son.OnayMetni)
+		}
+	})
+
 	// Main ilerlemişken production'daki kaynak yeniden istenirse ileti kapının adını değil ne yapılacağını söyler.
 	t.Run("aynı kaynak yeniden", func(t *testing.T) {
 		p := yeniUcProvasi(t)

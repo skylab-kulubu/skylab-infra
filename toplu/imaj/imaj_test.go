@@ -83,20 +83,51 @@ func TestSandboxKaynagiCalistiriyor(t *testing.T) {
 	for _, kosan := range []string{kaynak, yeni, dahaYeni} {
 		s := ornek()
 		s.kosan = kosan
-		if _, err := Denetle(t.Context(), s, kaynak, dahaYeni, yeni); err != nil {
+		if _, err := Denetle(t.Context(), s, kaynak, false, dahaYeni, yeni); err != nil {
 			t.Fatalf("%.7s: %v", kosan, err)
 		}
 	}
 	s := ornek()
 	s.kosan = strings.Repeat("9", 40)
-	if _, err := Denetle(t.Context(), s, kaynak, dahaYeni, yeni); kapi.Bul(err) != kapi.Sandbox {
+	if _, err := Denetle(t.Context(), s, kaynak, false, dahaYeni, yeni); kapi.Bul(err) != kapi.Sandbox {
 		t.Fatalf("eski sandbox kabul edildi: %v", err)
+	}
+}
+
+// Geri almada sandbox'ın şu anki hali yayını durdurmaz, yalnız bildirilir. Kaynağın kendi kanıtları yine aranır.
+func TestGeriAlmadaSandboxBilgi(t *testing.T) {
+	const saglik, eski = "sağlık denetimi geçmedi", "kaynağı ya da main'de ondan sonrasını çalıştırmıyor"
+	for ad, d := range map[string]struct {
+		boz   func(*sahte)
+		sorun string
+	}{
+		"sağlıklı":           {func(*sahte) {}, ""},
+		"sağlık 503":         {func(s *sahte) { s.saglik = 503 }, saglik},
+		"eski kopya":         {func(s *sahte) { s.kosan = strings.Repeat("9", 40) }, eski},
+		"sayfa açılmıyor":    {func(s *sahte) { s.kosan = "hata" }, eski},
+		"sağlık da sayfa da": {func(s *sahte) { s.saglik, s.kosan = 503, "hata" }, saglik},
+	} {
+		s := ornek()
+		d.boz(s)
+		if got, err := Denetle(t.Context(), s, kaynak, true); err != nil || got != (Sonuc{hedef, onceki, d.sorun}) {
+			t.Errorf("%s: %v %v", ad, got, err)
+		}
+	}
+	for ad, boz := range map[string]func(*sahte){
+		"kaynağın sandbox işi": func(s *sahte) { s.kosular[1].Isler[1].Sonuc = "failure" },
+		"imza":                 func(s *sahte) { s.imzaHatasi = okumaHatasi },
+	} {
+		s := ornek()
+		boz(s)
+		if _, err := Denetle(t.Context(), s, kaynak, true); err == nil {
+			t.Errorf("%s: geri alma geçti", ad)
+		}
 	}
 }
 
 func TestKaynakVeTerfiOncesi(t *testing.T) {
 	s := ornek()
-	got, err := Denetle(t.Context(), s, kaynak)
+	got, err := Denetle(t.Context(), s, kaynak, false)
 	if err != nil || got != (Sonuc{HedefOzet: hedef, OncekiOzet: onceki}) {
 		t.Fatalf("plan özeti %v, hata %v", got, err)
 	}
@@ -120,7 +151,7 @@ func TestKaynakVeTerfiOncesi(t *testing.T) {
 func TestGecersizKimlik(t *testing.T) {
 	for _, sha := range []string{"", kaynak[:7], strings.Repeat("0", 40), strings.ToUpper(kaynak)} {
 		s := ornek()
-		if _, err := Denetle(t.Context(), s, sha); err == nil || errors.Is(err, ErrCI) {
+		if _, err := Denetle(t.Context(), s, sha, false); err == nil || errors.Is(err, ErrCI) {
 			t.Fatal("geçersiz kaynak SHA kabul edildi")
 		}
 		if err := TerfiOncesi(t.Context(), s, sha, hedef); err == nil {
@@ -185,7 +216,7 @@ func TestKaynakReddedilir(t *testing.T) {
 		t.Run(tt.ad, func(t *testing.T) {
 			s := ornek()
 			tt.degistir(s)
-			got, err := Denetle(t.Context(), s, kaynak)
+			got, err := Denetle(t.Context(), s, kaynak, false)
 			if err == nil || got != (Sonuc{}) || errors.Is(err, ErrCI) != tt.ci || strings.Contains(err.Error(), okumaHatasi.Error()) {
 				t.Fatalf("sonuç %v, hata %v", got, err)
 			}

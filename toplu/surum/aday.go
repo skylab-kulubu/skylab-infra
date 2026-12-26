@@ -70,6 +70,9 @@ func Bul(ctx context.Context, o Oku, depo string, u plan.Urun) (Aday, error) {
 	return a, nil
 }
 
+// BirlesinceBelli onay metnindeki notta, yayın PR'ı birleşmeden bilinmeyen production commit'inin yerini tutar.
+const BirlesinceBelli = "<birleşince belli olur>"
+
 // Not Release'in tam notudur. production yayın PR'ı birleşince oluşan commit'tir.
 func (a Aday) Not(production string) string {
 	return fmt.Sprintf("production %s (ağaç %s) = main %s\nproduction özeti: ghcr.io/%s@%s\n\n%sÖnceki sürüm: %s · https://github.com/%[4]s/compare/%[7]s...%[8]s\n",

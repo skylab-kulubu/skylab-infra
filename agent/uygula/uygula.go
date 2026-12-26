@@ -89,13 +89,14 @@ type Sureler struct {
 	// Sira istenen dağıtımın Dokploy kuyruğunda sırasını beklemesi için; Yon'dan sayılmaz.
 	Sira time.Duration
 	// Yon bir yönün bütünü için: yeni özete gitmek bu kadar, tutmazsa geri dönmek ayrıca bu kadar sürebilir. Süreler
-	// ajanın o işe başladığı andan sayılır; ajanın kapalı kaldığı zaman sayılmaz.
+	// ajanın o işe başladığı andan sayılır; ajanın kapalı kaldığı zaman sayılmaz. Kesin sınır değildir: süre iki okuma
+	// arasında denetlenir, başlamış bir denetim ortasında kesilmez. Yanıt vermeyen sitede bu yaklaşık 3 dakika ekler.
 	Yon time.Duration
 }
 
-// UrunSureleri ürünün süreleridir; ortak kilit bir üründe en çok iki Yon süresi tutulur (kuyruk beklemesi hariç). Göçsüz
-// üründe dağıtım 4, yerleşme 4, doğrulama 2 dakika: yön başına 10, toplam 20 dakika. Göçlü bir ürün canlı kipe alınırken
-// kendi değerini burada alır.
+// UrunSureleri ürünün süreleridir; ortak kilit bir üründe iki Yon süresi kadar tutulur (kuyruk beklemesi ve süreyi aşan
+// son denetim hariç). Göçsüz üründe dağıtım 4, yerleşme 4, doğrulama 2 dakika: yön başına 10, toplam 20 dakika. Göçlü bir
+// ürün canlı kipe alınırken kendi değerini burada alır.
 func UrunSureleri(politika.Urun) Sureler {
 	return Sureler{Aralik: 10 * time.Second, Dagitim: 4 * time.Minute, Yerlesme: 4 * time.Minute, Dogrulama: 2 * time.Minute,
 		Sira: 5 * time.Minute, Yon: 10 * time.Minute}

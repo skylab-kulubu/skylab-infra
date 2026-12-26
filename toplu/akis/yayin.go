@@ -120,7 +120,7 @@ func Yayinla(ctx context.Context, g Girdi, o Okuyucu, ham []byte, beklenen, kani
 	}
 	ctx, iptal := context.WithTimeout(ctx, surumSuresi)
 	defer iptal()
-	v.sonuc.Surum, err = y.Surum(ctx, v.u, v.sonuc.Production)
+	v.sonuc.Surum, err = y.Surum(ctx, c.Kanitlar[0], v.sonuc.Production)
 	if err != nil {
 		return v.sonuc, fmt.Errorf("yayın tamamlandı, sürüm açılamadı: %w", err)
 	}

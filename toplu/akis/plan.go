@@ -152,7 +152,7 @@ func hesapla(ctx context.Context, g Girdi, o Okuyucu, ortam string, zaman time.T
 		// Düzeltme işareti kaynaklardan okunmaz, yayını başlatan kişinin seçimidir.
 		kanitlar[i].Urun.Duzeltme = g.Urunler[i].Duzeltme
 		k := kanitlar[i]
-		if !g.Urunler[i].eslesir(k.Urun) || !k.gecerli() || !g.GeriAl && k.Surum == "" {
+		if !g.Urunler[i].eslesir(k.Urun) || !k.gecerli() || !g.GeriAl && (k.Surum == "" || k.SandboxSorunu != "") {
 			return Cikti{}, ErrKanit
 		}
 		p.Urunler = append(p.Urunler, k.Urun)
@@ -167,10 +167,10 @@ func hesapla(ctx context.Context, g Girdi, o Okuyucu, ortam string, zaman time.T
 	c := Cikti{Plan: ham, Ozet: plan.Ozet(ham), Ortam: ortam, Kanitlar: kanitlar}
 	// Ajanın plan biçimi ek alanları reddeder. Kapsam, geri alma kipi,
 	// yayının gerçek olup olmadığı ve etiket denetiminin ekip listesi aynı işte ikinci bir özetle bağlanır.
-	// Kaynak sınırından sonra birleşen PR'lar bilgi amaçlıdır.
+	// Kaynak sınırından sonra birleşen PR'lar ve geri almada sandbox'ın hali bilgi amaçlıdır.
 	bagli := slices.Clone(kanitlar)
 	for i := range bagli {
-		bagli[i].Girmeyen = nil
+		bagli[i].Girmeyen, bagli[i].SandboxSorunu = nil, ""
 	}
 	kanit, err := json.Marshal(struct {
 		Plan     string
@@ -223,7 +223,11 @@ func onayMetni(c Cikti, p plan.Plan, g Girdi, kanitlar []Kanit) string {
 			fmt.Fprintf(&b, " #%d", no)
 		}
 		b.WriteString("\n\n**Göçler ve lint** · Göç yok, lint gerekmiyor.\n\n")
-		fmt.Fprintf(&b, "**Kapı sonuçları** · Kaynak geçmişi, kapsam, etiketler, bağımlılıklar, CI, imaj kanıtı ve sandbox geçti. Uyarı sayısı %d.\n\n", k.UyariSayisi)
+		sandbox := ", imaj kanıtı ve sandbox geçti."
+		if k.SandboxSorunu != "" {
+			sandbox = " ve imaj kanıtı geçti. Sandbox " + k.SandboxSorunu + " (geri almada yalnız bilgi)."
+		}
+		fmt.Fprintf(&b, "**Kapı sonuçları** · Kaynak geçmişi, kapsam, etiketler, bağımlılıklar, CI%s Uyarı sayısı %d.\n\n", sandbox, k.UyariSayisi)
 	}
 	for _, k := range kanitlar {
 		switch {
