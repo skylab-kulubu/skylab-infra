@@ -124,6 +124,24 @@ func TestDokumTutmazsaDosyaKalmaz(t *testing.T) {
 	}
 }
 
+func TestDumpHatasi(t *testing.T) {
+	cikis := errors.New("exit status 1")
+	for metin, bek := range map[string]string{
+		"pg_dump: error: query failed: ERROR:  canceling statement due to statement timeout\npg_dump: detail: Query was: LOCK TABLE public.gizli": "tablo kilidi beklenirken süre doldu",
+		"pg_dump: error: connection to server on socket \"/x\" failed: FATAL:  gizli":                                                             "bağlanılamadı",
+		"pg_dump: error: gizli": "exit status 1",
+	} {
+		if err := dumpHatasi(t.Context(), cikis, metin); err.Error() != bek {
+			t.Errorf("%q: %v", metin, err)
+		}
+	}
+	ctx, iptal := context.WithCancel(t.Context())
+	iptal()
+	if err := dumpHatasi(ctx, cikis, "permission denied"); !errors.Is(err, context.Canceled) {
+		t.Error(err)
+	}
+}
+
 func TestAlici(t *testing.T) {
 	for ad, d := range map[string]struct {
 		metin string

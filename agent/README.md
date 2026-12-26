@@ -170,6 +170,8 @@ Göç taşıyan yayından önce ajan ürünün veritabanının dökümünü alı
 `age`'e akar, alıcı gece yedeğininkidir (`/etc/skylab-db-backup/age-recipient.txt`) ve özel anahtar sunucuda yoktur. Aynı
 akış `pg_restore -l`'ye de verilir; ürünün tablolarının verisi listede yoksa ya da üç programdan biri düşerse dosya silinir
 ve yayın başlamaz. Dosyalar `/var/lib/skylab-deployer/dokum` altındadır (0600, özeti kayıtta), 14 gün sonra ajan siler.
+Ajan döküm sırasında ölürse kaptaki `pg_dump` boruya yazamayınca durur; o ana dek tuttuğu okuma kilidini göç öncesi kilit
+denetimi görür ve bekler.
 
 Döküm bir geri alma yolu değildir: göçler geri alınmaz ve önceki imaj yeni şemayla açılır. Son çaredir ve yayından sonra
 yazılmış veriyi içermez.
