@@ -3,6 +3,7 @@ package plan
 import (
 	"encoding/json"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -45,6 +46,106 @@ func TestGoclerGecerli(t *testing.T) {
 	}
 	if g := p.Urunler[0].Gocler; g.Var() || g.Son() != "20261226040000" {
 		t.Fatalf("göç taşımayan yayın %+v", g)
+	}
+}
+
+// arada: 28 Aralık'ın iki göçünden ilki production dalında ama sunucuya yazılmamış; ondan önceki son göç taban.
+func aradali() map[string]any {
+	m := gecerliGoclu()
+	ilk := yeniGoc(m, 0)
+	gocler(m)["production_son"] = ilk["surum"]
+	gocler(m)["yeni"] = []any{yeniGoc(m, 1)}
+	gocler(m)["arada"] = []any{ilk}
+	gocler(m)["taban"] = "20261226040000"
+	gocler(m)["onceki_acilir"] = true
+	return m
+}
+
+func arada(m map[string]any, i int) map[string]any {
+	return gocler(m)["arada"].([]any)[i].(map[string]any)
+}
+
+func TestVeritabaniProductionDalindanAyrilir(t *testing.T) {
+	const taban, ilk, ikinci = "20261226040000", "20261228100000", "20261228100100"
+	geriAlinmis := func(yeni bool) map[string]any {
+		// Dal ilk göçten önceye geri alınmış: göç veritabanında kaldı, kaynakta yok.
+		m := aradali()
+		gocler(m)["production_son"] = taban
+		arada(m, 0)["kaynakta_yok"] = true
+		if !yeni {
+			gocler(m)["yeni"] = []any{}
+		}
+		return m
+	}
+	for _, d := range []struct {
+		ad, surum string
+		m         map[string]any
+		kalan     []string
+		hata      bool
+	}{
+		{"dal ilerlemiş, veritabanı geride", taban, aradali(), []string{ilk, ikinci}, false},
+		{"dal ilerlemiş, veritabanı dalda", ilk, aradali(), []string{ikinci}, false},
+		{"göçler uygulanmış", ikinci, aradali(), nil, false},
+		{"bilinmeyen sürüm", "20261227000000", aradali(), nil, true},
+		{"tabandan eski", "20261220000000", aradali(), nil, true},
+		{"dal geri alınmış, veritabanı ileride", ilk, geriAlinmis(false), nil, false},
+		{"dal geri alınmış, veritabanı da geride", taban, geriAlinmis(false), nil, false},
+		{"kaynakta olmayan göçün üstüne yenisi", ilk, geriAlinmis(true), nil, true},
+		{"kaynakta olmayan göç hiç uygulanmamış", taban, geriAlinmis(true), []string{ikinci}, false},
+	} {
+		p, err := Ayristir(ham(t, d.m))
+		if err != nil {
+			t.Errorf("%s: %v", d.ad, err)
+			continue
+		}
+		g := p.Urunler[0].Gocler
+		kalan, err := g.Kalan(d.surum)
+		var surumler []string
+		for _, x := range kalan {
+			surumler = append(surumler, x.Surum)
+		}
+		if (err != nil) != d.hata || !slices.Equal(surumler, d.kalan) {
+			t.Errorf("%s: %v, %v", d.ad, surumler, err)
+		}
+		if g.Tamam(d.surum) != (!d.hata && len(d.kalan) == 0) {
+			t.Errorf("%s: tamam %v", d.ad, g.Tamam(d.surum))
+		}
+	}
+	p, _ := Ayristir(ham(t, geriAlinmis(false)))
+	if g := p.Urunler[0].Gocler; g.Var() || g.Son() != taban {
+		t.Errorf("uygulayacak göçü olmayan yayın: %v %s", g.Var(), g.Son())
+	}
+	m := aradali()
+	gocler(m)["yeni"] = []any{}
+	if p, err := Ayristir(ham(t, m)); err != nil || !p.Urunler[0].Gocler.Var() || p.Urunler[0].Gocler.Son() != ilk {
+		t.Errorf("yalnız production dalında bekleyen göç de göçtür: %v", err)
+	}
+}
+
+func TestAradaRet(t *testing.T) {
+	for ad, boz := range map[string]func(m map[string]any){
+		"taban yok":                         func(m map[string]any) { delete(gocler(m), "taban") },
+		"arada yok":                         func(m map[string]any) { delete(gocler(m), "arada") },
+		"taban biçimsiz":                    func(m map[string]any) { gocler(m)["taban"] = "42" },
+		"taban aradakinden büyük":           func(m map[string]any) { gocler(m)["taban"] = "20261228100000" },
+		"özet yok":                          func(m map[string]any) { delete(arada(m, 0), "sha256") },
+		"doğrulama yok":                     func(m map[string]any) { delete(arada(m, 0), "dogrulama") },
+		"production'ın son göçü bilinmiyor": func(m map[string]any) { gocler(m)["production_son"] = "20261227000000" },
+		"aynı göç iki kez": func(m map[string]any) {
+			gocler(m)["production_son"] = "20261226040000"
+			arada(m, 0)["kaynakta_yok"] = true
+			arada(m, 0)["surum"] = "20261228100100"
+		},
+		"yeni göç kaynakta yok":     func(m map[string]any) { yeniGoc(m, 0)["kaynakta_yok"] = true },
+		"yasak göç production'da":   func(m map[string]any) { gocler(m)["yasak"].([]any)[0].(map[string]any)["surum"] = "20261228100000" },
+		"yasak göç taban":           func(m map[string]any) { gocler(m)["yasak"].([]any)[0].(map[string]any)["surum"] = "20261226040000" },
+		"production'da olmayan göç": func(m map[string]any) { gocler(m)["production_son"] = "20261226040000" },
+	} {
+		m := aradali()
+		boz(m)
+		if _, err := Ayristir(ham(t, m)); err == nil {
+			t.Errorf("%s: kabul edildi", ad)
+		}
 	}
 }
 
