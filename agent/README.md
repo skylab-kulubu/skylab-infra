@@ -113,7 +113,8 @@ yazılır: ağ hatası metni sunucunun yerel adresini taşıyabilir.
 
   `yeni` boşsa yayın göç taşımaz. `kilit` dosyanın kilit başlığındaki tablolardır; yoksa ajan veritabanının tamamına
   bakar. `agir` göç, kilit kurallarından gerekçeyle muaf tutulmuş ya da o denetimden geçmemiştir. `yasak` bu yayında
-  gitmemesi gereken göçlerdir. `dogrulama` göçün `<sürüm>.verify.sql` dosyasının metnidir ve zorunludur.
+  gitmemesi gereken göçlerdir. `dogrulama` göçün `<sürüm>.verify.sql` dosyasının metnidir ve zorunludur; blok yorum,
+  ters bölü ve satır sonu ile sekme dışında denetim karakteri taşıyamaz.
 - Ürünün Dokploy uygulaması, imajı, sağlık adresi ve veritabanı plandan değil, ajanın gömülü kataloğundan gelir.
   Katalogda canlı kipe açılabilen tek ürün `skymail-frontend`; ilk göçlü ürün `skynotify-backend` kapalıdır. Öbürleri
   hatta girdikçe eklenir.
@@ -128,11 +129,13 @@ Dosyası olmayan yeni göç yayınlanmaz; production'da zaten uygulanmış eski 
   için `db/migrations/20261228100000.verify.sql`. golang-migrate yalnız `<sayı>_<ad>.up.*` ve `.down.*` adlarını göç sayar;
   bu dosyayı atlar.
 - **Biçim:** tek deyim, `SELECT CASE WHEN <koşul> THEN 1 ELSE 0 END;`. `FROM` ve `WHERE` yalnız parantez içinde
-  geçebilir, böylece yanıt her zaman tek satırdır. Ters bölü, dolar tırnağı ve tırnaklı ad yok. En çok 8 KiB.
+  geçebilir, böylece yanıt her zaman tek satırdır. Ters bölü, dolar tırnağı, tırnaklı ad ve blok yorum (`/* */`) yok;
+  satır yorumu (`--`) olur. Satır sonları LF. En çok 8 KiB.
 - **Sözleşme:** göç uygulanmadan önce `0`, uygulandıktan sonra `1`. Aynı yayındaki sonraki göçlerden sonra da `1` kalmalı.
   Göçün bıraktığı her kalıcı nesneyi sorar; eşzamanlı kurulan indekste yalnız varlık yetmez, `indisvalid` de sorulur:
   yarıda kalan kurulum geçersiz bir indeks bırakır.
-- **Salt okur:** ajan sorguyu salt okur bir işlemde koşar; 60 saniyede keser, kilit için en çok 5 saniye bekler.
+- **Salt okur:** ajan metni Postgres'e bir değer olarak verir ve tek deyimlik bir imleç olarak, salt okur bir işlemde açar.
+  İkinci bir deyim koşmadan reddedilir. Sorgu 15 saniyede kesilir, kilit için en çok 5 saniye bekler.
 - **CI:** biçimi ve yazan sözcükleri ürün deposundaki ortak göç denetimi arar
   ([goc-denetimi.yml](https://github.com/skylab-kulubu/e-skylab/blob/main/.github/workflows/goc-denetimi.yml)). Orada dosya
   isteğe bağlıdır, zorunluluğu yayın koyar.
@@ -250,9 +253,10 @@ Toplu yayın kaydı için adımlar:
    sağlıklı olsun; son denetimler geçsin. Dokploy meşgulse ya da siteye o an bağlanılamıyorsa kilit bırakılır, sonra
    yeniden denenir. Site kötü yanıt veriyorsa da öyle, ama en çok 5 dakika: imaj terfi etmiştir, tek bir yanlış yanıt
    yüzünden sunucuya yazılmadan kalmasın. Beş dakika aralıksız kötüyse ajan yazmadan durur.
-5. **Geri dönüş**: denetim tutmazsa ürün hazırlıkta koşan özete döner ve o da doğrulanır; yayın düşmüş sayılır. Göç
-   taşıyan yayın kendiliğinden geri dönmez: ajan durur ve elle geri alma adımlarını yazar. Araya başka bir yayın girdiyse geri de dönülmez. Yayının özeti önceden de koşuyorsa
-   dönülecek yer yoktur; ajan durur. Görevler zaten eski özette ve sağlıklıysa, servis tanımı da o özete sabitse yalnız
+5. **Geri dönüş**: denetim tutmazsa ürün hazırlıkta koşan özete döner ve o da doğrulanır; yayın düşmüş sayılır. Araya
+   başka bir yayın girdiyse geri dönülmez. Yayının özeti önceden de koşuyorsa dönülecek yer yoktur; ajan durur. Göç
+   taşıyan yayında da durur ve elle geri alma adımlarını yazar. Veritabanı olan üründe planda göç olmaması yetmez: göç
+   kaydı dönüşten hemen önce okunur, yayından önceki sürümde ve temiz değilse ajan dönmez. Görevler zaten eski özette ve sağlıklıysa, servis tanımı da o özete sabitse yalnız
    imaj alanı döner. Tanım hâlâ `:production` diyorsa (Swarm kendisi geri dönmüş ya da dağıtım düşmüş olabilir) eski özet
    yeniden dağıtılır: yoksa sonradan yeniden başlayan bir görev düşen imajla gelirdi.
 6. **Sonuç**: kayda bir `success` ya da `failure`, commit'e bir check run, düşmüşse platform sorumlusuna posta. GitHub'a
