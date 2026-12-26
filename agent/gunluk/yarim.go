@@ -17,11 +17,17 @@ import (
 // önce Dokploy'daki dağıtımın durumunu ve koşan özeti okur (uygula paketi).
 const yarimDosyasi = "yarim-yazim.json"
 
-// Yazımın yönü: yeni özete ya da yayın öncesi özete.
+// Yazımın yönü: yeni özete, yayın öncesi özete ya da başlamamış bir dağıtımın iptaline (imaj alanı eski özete döner,
+// koşan görevlere hiç dokunulmamıştır).
 const (
 	YonIleri = "ileri"
 	YonGeri  = "geri"
+	YonIptal = "iptal"
 )
+
+func (y Yarim) gecerli() bool {
+	return y.Urun != "" && y.Ozet != "" && slices.Contains([]string{YonIleri, YonGeri, YonIptal}, y.Yon)
+}
 
 // Yarim işaretin içeriğidir.
 type Yarim struct {
@@ -39,7 +45,7 @@ type Yarim struct {
 
 // YarimYaz işareti yazar ya da günceller. Hata dönerse çağıran production'a yazmaz.
 func (k *Kayit) YarimYaz(y Yarim) error {
-	if y.Urun == "" || y.Yon != YonIleri && y.Yon != YonGeri || y.Ozet == "" {
+	if !y.gecerli() {
 		return errors.New("yarım yayın işareti eksik")
 	}
 	if y.Baslama.IsZero() {
@@ -62,7 +68,7 @@ func (k *Kayit) YarimOku() (Yarim, bool, error) {
 	if err != nil {
 		return y, false, err
 	}
-	if json.Unmarshal(ham, &y) != nil || y.Urun == "" || y.Yon != YonIleri && y.Yon != YonGeri || y.Ozet == "" {
+	if json.Unmarshal(ham, &y) != nil || !y.gecerli() {
 		return Yarim{}, false, errors.New("yarım yayın işareti bozuk")
 	}
 	return y, true, nil
@@ -73,8 +79,7 @@ func (k *Kayit) YarimSil() error {
 	if err := os.Remove(filepath.Join(k.dir, yarimDosyasi)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	dizinSenkron(k.dir)
-	return nil
+	return dizinSenkron(k.dir)
 }
 
 // YarimKalanlar üzerinde yarım yayın işareti duran ve elle kurtarılmamış kayıtlardır. Böyle bir kayıt varken yeni bir

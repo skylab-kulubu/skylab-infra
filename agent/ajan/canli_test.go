@@ -47,6 +47,8 @@ type canliDunya struct {
 	simdi time.Time
 	uyku  func() // her beklemede (saat ilerledikten sonra)
 
+	dagitinca func() // dağıtım isteği gelince
+
 	prod, alan, kosan, konu string
 	kotu                    string // bu özet dağıtılınca görev sağlıklı olmaz
 	dagitimlar              []map[string]any
@@ -55,6 +57,10 @@ type canliDunya struct {
 	imajIstekleri           []string
 	dagitIstekleri          int
 	dokployKapali           bool
+	bekleyen                bool      // istek kuyrukta, sırası gelmedi
+	mesgul                  time.Time // ortak kuyrukta başka bir uygulamanın işi bu ana dek koşuyor
+	disKesik                time.Time // bu ana dek siteye dışarıdan bağlanılamıyor
+	yeniden                 time.Time // bu ana dek görevlerden birinin kabı yok (yeniden başlıyor)
 
 	durumlar  []map[string]any // eskiden yeniye
 	kontroler []map[string]any
@@ -94,10 +100,10 @@ func (w *canliDunya) ajan(a *Ajan, dokployAdresi, githubAdresi string) {
 	a.Gunluk.Saat = w.saat
 	a.Dogrulayici.Saat = w.saat
 	a.Dokploy = dokp
-	a.Denetci = &sunucu.Denetci{Dokploy: dokp, Docker: w, GHCR: w, Saglik: w, Iz: w}
+	a.Denetci = &sunucu.Denetci{Dokploy: dokp, Docker: w, GHCR: w, Saglik: w, Isaret: w, Iz: w}
 	a.Saat = w.saat
 	sahip := a.OrtakKilit + ".sahip"
-	a.Canli = &Canli{Urunler: []string{"skymail-frontend"}, GitHub: yazan, Dokploy: dokp, Sureler: uygula.VarsayilanSureler(),
+	a.Canli = &Canli{Urunler: []string{"skymail-frontend"}, GitHub: yazan, Dokploy: dokp, Sureler: uygula.UrunSureleri,
 		Uyari: rapor.RotatorUyarisi{Komut: func(_ context.Context, _ string, arg []string, girdi []byte) error {
 			w.postalar = append(w.postalar, strings.Join(arg, " ")+"\n"+string(girdi))
 			return nil
@@ -116,6 +122,11 @@ func (w *canliDunya) yenidenBaslat() {
 }
 
 func (w *canliDunya) ilerle() {
+	if w.bekleyen && !w.simdi.Before(w.mesgul) {
+		w.bekleyen = false
+		w.dagitimlar = append([]map[string]any{{"status": "running", "createdAt": w.simdi.UTC().Format("2006-01-02T15:04:05.000Z")}}, w.dagitimlar...)
+		w.bitis, w.suren = w.simdi.Add(time.Minute), strings.TrimPrefix(w.alan, imaj+"@")
+	}
 	if w.suren == "" || w.simdi.Before(w.bitis) {
 		return
 	}
@@ -152,8 +163,26 @@ func (w *canliDunya) dokploy(rw http.ResponseWriter, r *http.Request) {
 		yaz(true)
 	case "POST /api/application.deploy":
 		w.dagitIstekleri++
-		w.dagitimlar = append([]map[string]any{{"status": "running", "createdAt": w.simdi.UTC().Format("2006-01-02T15:04:05.000Z")}}, w.dagitimlar...)
-		w.bitis, w.suren = w.simdi.Add(time.Minute), strings.TrimPrefix(w.alan, imaj+"@")
+		w.bekleyen = true
+		if w.dagitinca != nil {
+			w.dagitinca()
+		}
+		w.ilerle()
+		yaz(true)
+	case "GET /api/deployment.queueList":
+		l := []any{}
+		if w.simdi.Before(w.mesgul) {
+			l = append(l, map[string]any{"state": "active", "data": map[string]any{"applicationId": "app-baska"}})
+		}
+		if w.bekleyen {
+			l = append(l, map[string]any{"state": "waiting", "data": map[string]any{"applicationId": "app-sf"}})
+		}
+		if w.suren != "" {
+			l = append(l, map[string]any{"state": "active", "data": map[string]any{"applicationId": "app-sf"}})
+		}
+		yaz(l)
+	case "POST /api/application.cleanQueues":
+		w.bekleyen = false
 		yaz(true)
 	default:
 		w.t.Errorf("beklenmeyen Dokploy isteği %s %s", r.Method, r.URL.Path)
@@ -219,11 +248,26 @@ func (w *canliDunya) KosanGorevler(context.Context, string, string) ([]docker.Go
 	if w.kosan == w.kotu {
 		s = "unhealthy"
 	}
-	return []docker.Gorev{{Ozet: w.kosan, Saglik: s}}, nil
+	g := []docker.Gorev{{Ozet: w.kosan, Saglik: s}, {Ozet: w.kosan, Saglik: s}}
+	if w.simdi.Before(w.yeniden) {
+		g[1] = docker.Gorev{Saglik: docker.KapYok}
+	}
+	return g, nil
 }
 func (w *canliDunya) Ozet(context.Context, string, string) (string, error)     { return w.prod, nil }
 func (w *canliDunya) ProductionKonusu(context.Context, string) (string, error) { return w.konu, nil }
-func (w *canliDunya) Kod(context.Context, string) (int, error)                 { return 200, nil }
+func (w *canliDunya) Derleme(context.Context, string) (string, error) {
+	if w.kosan == hedef {
+		return sahtegithub.SHA(0xc3), nil
+	}
+	return strings.Repeat("b", 40), nil
+}
+func (w *canliDunya) Kod(context.Context, string) (int, error) {
+	if w.simdi.Before(w.disKesik) {
+		return 0, errors.New("dial tcp 192.0.2.7:443")
+	}
+	return 200, nil
+}
 
 // tur ajanın bir yoklama turudur. Süreç turda ölürse doğru döner.
 func (w *canliDunya) tur() (oldu bool) {
@@ -285,6 +329,7 @@ func (w *canliDunya) bek(durum, alan, kosan, durumlar string) {
 }
 
 const (
+	yazilmadi   = "terfi edilen imaj sunucuya yazılmadı (skymail-frontend), kurtarma gerekir"
 	hazirDurumu = "in_progress: hazırlık tamam"
 	terfiDurumu = hazirDurumu + " | in_progress: terfi tamam"
 	basarili    = "success: yayin: GEÇTİ — 1 ürün yayında ve doğrulandı"
@@ -431,7 +476,7 @@ func TestCanliOzetUyusmazligi(t *testing.T) {
 		w.tur()
 		_, b := w.kayit()
 		w.bek(gunluk.DurumKaldi, alanOn, onceki, terfiDurumu+" | "+dustu(b.Neden))
-		if len(w.imajIstekleri) != 0 || !strings.Contains(b.Neden, "test edilmiş özeti değil (999999999999)") || !strings.Contains(b.Neden, "yazılmadı") {
+		if len(w.imajIstekleri) != 0 || !strings.Contains(b.Neden, "test edilmiş özeti değil (999999999999)") || !strings.Contains(b.Neden, yazilmadi) {
 			t.Fatalf("%q %v", b.Neden, w.imajIstekleri)
 		}
 	})
@@ -518,7 +563,7 @@ func TestCanliKilitDolu(t *testing.T) {
 		k := al(w)
 		w.tur()
 		_ = k.Birak()
-		w.bek(gunluk.DurumKaldi, alanOn, onceki, terfiDurumu+" | "+bekliyor+" | "+dustu("ortak kilit boşalmadı; production'a yazılmadı"))
+		w.bek(gunluk.DurumKaldi, alanOn, onceki, terfiDurumu+" | "+bekliyor+" | "+dustu("ortak kilit boşalmadı; "+yazilmadi))
 		if len(w.imajIstekleri)+w.dagitIstekleri != 0 {
 			t.Fatal("kilit doluyken yazdı")
 		}
@@ -621,7 +666,7 @@ func TestCanliTerfiGelmez(t *testing.T) {
 		w.terfi()
 		w.simdi = w.simdi.Add(3 * time.Hour)
 		w.tur()
-		w.bek(gunluk.DurumKaldi, alanOn, onceki, terfiDurumu+" | "+dustu("hazırlığın ya da planın süresi doldu; production'a yazılmadı"))
+		w.bek(gunluk.DurumKaldi, alanOn, onceki, terfiDurumu+" | "+dustu("hazırlığın ya da planın süresi doldu; "+yazilmadi))
 	})
 }
 
@@ -686,4 +731,124 @@ func TestCanliAjanDurduruluyor(t *testing.T) {
 	w.yenidenBaslat()
 	w.tur()
 	w.bek(gunluk.DurumBitti, imaj+"@"+hedef, hedef, terfiDurumu+" | "+basarili)
+}
+
+// Önceki yayın geri alınmış: GHCR ve dal düşen imajda, sunucu eski özette. Düzeltme yayını yine de çıkar; tutmazsa düşen
+// imaja değil koşan özete dönülür.
+func TestCanliGeriDonustenSonraYayin(t *testing.T) {
+	eski := "sha256:" + strings.Repeat("7", 64)
+	for _, kotu := range []bool{false, true} {
+		w := yeniCanli(t)
+		w.kosan, w.alan = eski, imaj+"@"+eski // w.prod düşen yayının özeti (planın yayın öncesi özeti)
+		if kotu {
+			w.kotu = hedef
+		}
+		w.tur()
+		w.terfi()
+		w.yenidenBaslat()
+		w.tur()
+		_, b := w.kayit()
+		if !kotu {
+			w.bek(gunluk.DurumBitti, imaj+"@"+hedef, hedef, terfiDurumu+" | "+basarili)
+			continue
+		}
+		w.bek(gunluk.DurumKaldi, imaj+"@"+eski, eski, terfiDurumu+" | "+dustu(b.Neden))
+		if !strings.Contains(b.Neden, "geri alındı") {
+			t.Fatalf("neden %q", b.Neden)
+		}
+	}
+}
+
+// Terfiden sonra Dokploy meşgulse ya da siteye bağlanılamıyorsa ajan yazmadan bekler; kilit arada boştur.
+func TestCanliYazimdanOnceBekler(t *testing.T) {
+	for ad, engel := range map[string]func(w *canliDunya, son time.Time){
+		"kuyruk dolu":       func(w *canliDunya, son time.Time) { w.mesgul = son },
+		"siteye ulaşılamaz": func(w *canliDunya, son time.Time) { w.disKesik = son },
+	} {
+		t.Run(ad, func(t *testing.T) {
+			w := yeniCanli(t)
+			w.tur()
+			w.terfi()
+			engel(w, w.simdi.Add(100*time.Second))
+			for range 3 {
+				w.tur()
+				w.bek(gunluk.DurumSuruyor, alanOn, onceki, terfiDurumu)
+			}
+			w.tur()
+			w.bek(gunluk.DurumBitti, imaj+"@"+hedef, hedef, terfiDurumu+" | "+basarili)
+		})
+	}
+}
+
+// Dokploy isteği sırada bekletirse yayın düşmez, yeniden denenir. Üç denemede başlamazsa ajan durur; production
+// değişmemiştir.
+func TestCanliDagitimBaslamaz(t *testing.T) {
+	t.Run("ikinci denemede başlar", func(t *testing.T) {
+		w := yeniCanli(t)
+		w.dagitinca = func() {
+			if w.dagitIstekleri == 1 {
+				w.mesgul = w.simdi.Add(6 * time.Minute)
+			}
+		}
+		w.tur()
+		w.terfi()
+		w.tur()
+		w.bek(gunluk.DurumSuruyor, imaj+"@"+onceki, onceki, terfiDurumu)
+		if y, _ := w.a.Gunluk.YarimKalanlar(); len(y) != 0 {
+			t.Fatal("yarım yayın işareti kaldı")
+		}
+		w.yenidenBaslat()
+		for range 3 {
+			w.tur()
+		}
+		w.bek(gunluk.DurumBitti, imaj+"@"+hedef, hedef, terfiDurumu+" | "+basarili)
+	})
+	t.Run("hiç başlamaz", func(t *testing.T) {
+		w := yeniCanli(t)
+		w.dagitinca = func() { w.mesgul = w.simdi.Add(6 * time.Minute) }
+		w.tur()
+		w.terfi()
+		for range 12 {
+			w.tur()
+		}
+		w.bek(gunluk.DurumKaldi, imaj+"@"+onceki, onceki, terfiDurumu+" | "+dustu("Dokploy istenen dağıtımı 3 denemede başlatmadı; "+yazilmadi))
+		if w.dagitIstekleri != 3 || len(w.postalar) != 1 || !strings.Contains(w.postalar[0], "kurtarma gerekir") {
+			t.Fatalf("dağıtım %d, posta %v", w.dagitIstekleri, w.postalar)
+		}
+	})
+}
+
+// Yayın doğrulandıktan sonra ajan yeniden başlar ve o an görevlerden biri de yeniden başlıyordur: sağlam yayın düşmüş
+// sayılmaz. Görev başka bir imajdaysa ajan durur.
+func TestCanliYayindanSonraGorevYenidenBaslar(t *testing.T) {
+	for _, baska := range []bool{false, true} {
+		w := yeniCanli(t)
+		w.tur()
+		w.terfi()
+		w.durumKodu = 502 // sonuç bildirilemez; kayıt açık kalır
+		w.tur()
+		// Son adım ("sonra") yazılmadan ölmüş gibi: günlükten son satırlar düşer.
+		yol := filepath.Join(w.a.Gunluk.Kok, fmt.Sprint(dagitimNo), "adimlar.jsonl")
+		ham, err := os.ReadFile(yol)
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := bytes.Index(ham, []byte(`{"adim":"sonra"`))
+		if i < 0 {
+			t.Fatalf("günlük:\n%s", ham)
+		}
+		if err := os.WriteFile(yol, ham[:i], 0o600); err != nil {
+			t.Fatal(err)
+		}
+		w.durumKodu, w.yeniden = 0, w.simdi.Add(time.Hour)
+		if baska {
+			w.kosan = onceki
+		}
+		w.yenidenBaslat()
+		w.tur()
+		_, b := w.kayit()
+		if (b.Durum == gunluk.DurumBitti) == baska || w.dagitIstekleri != 1 {
+			t.Fatalf("başka=%v: kayıt %q (%s), dağıtım %d", baska, b.Durum, b.Neden, w.dagitIstekleri)
+		}
+	}
 }

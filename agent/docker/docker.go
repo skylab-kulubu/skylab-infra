@@ -111,9 +111,12 @@ func (i *Istemci) Servis(ctx context.Context, ad string) (Servis, error) {
 type Gorev struct {
 	// Ozet görevin kabının imajının bu imaj adı için kayıt defteri özeti (sha256:…); bulunamazsa boş.
 	Ozet string
-	// Saglik: healthy, unhealthy, starting ya da yok (imajda sağlık denetimi yok).
+	// Saglik: healthy, unhealthy, starting, yok (imajda sağlık denetimi yok) ya da KapYok.
 	Saglik string
 }
+
+// KapYok: görevin kabı o an yok (yeni açılıyor ya da yeniden başlıyor); özeti de bilinmez.
+const KapYok = "kap-yok"
 
 // KosanGorevler servisin istenen durumu "running" olan görevlerinin kaplarına bakar ve imaj (etiketsiz ad) için
 // kayıt defteri özetini ve sağlığı verir. Sihirbazın svc_digests/task_check'iyle aynı yol: görev → kap → imaj →
@@ -133,7 +136,7 @@ func (i *Istemci) KosanGorevler(ctx context.Context, servis, imaj string) ([]Gor
 	var sonuc []Gorev
 	for _, g := range gorevler {
 		if g.Status.ContainerStatus == nil || g.Status.ContainerStatus.ContainerID == "" {
-			sonuc = append(sonuc, Gorev{Saglik: "kap-yok"})
+			sonuc = append(sonuc, Gorev{Saglik: KapYok})
 			continue
 		}
 		var kap struct {
@@ -146,7 +149,7 @@ func (i *Istemci) KosanGorevler(ctx context.Context, servis, imaj string) ([]Gor
 		}
 		if err := i.al(ctx, "/containers/"+url.PathEscape(g.Status.ContainerStatus.ContainerID)+"/json", &kap); err != nil {
 			if errors.Is(err, ErrYok) {
-				sonuc = append(sonuc, Gorev{Saglik: "kap-yok"})
+				sonuc = append(sonuc, Gorev{Saglik: KapYok})
 				continue
 			}
 			return nil, err

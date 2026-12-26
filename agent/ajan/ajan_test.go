@@ -209,6 +209,11 @@ func (s saglikYonlendir) Kod(ctx context.Context, _ string) (int, error) {
 	return sunucu.HTTPSaglik{}.Kod(ctx, s.adres)
 }
 
+// Derleme: sayfa her zaman yayının kaynağından.
+func (saglikYonlendir) Derleme(context.Context, string) (string, error) {
+	return sahtegithub.SHA(0xc3), nil
+}
+
 func kur(t *testing.T) (*Ajan, *sahtegithub.Sunucu, *sunucuDunyasi, *bytes.Buffer, *time.Time) {
 	t.Helper()
 	gh := sahtegithub.Yeni(t)
@@ -237,7 +242,7 @@ func kur(t *testing.T) (*Ajan, *sahtegithub.Sunucu, *sunucuDunyasi, *bytes.Buffe
 		ProcLocks:   pl,
 		Dokploy:     dokp,
 		Denetci: &sunucu.Denetci{Dokploy: dokp, Docker: &docker.Istemci{Taban: dk.URL}, GHCR: &ghcr.Istemci{Taban: gc.URL},
-			Saglik: saglikYonlendir{sg.URL}, Iz: sabitIz("Yayın: main production'a — skymail-frontend (toplu 8 Aralık)")},
+			Saglik: saglikYonlendir{sg.URL}, Isaret: saglikYonlendir{}, Iz: sabitIz("Yayın: main production'a — skymail-frontend (toplu 8 Aralık)")},
 		Tam:   &rapor.TamGunluk{Dizin: filepath.Join(t.TempDir(), "log")},
 		Cikti: &cikti,
 		Saat:  saat,

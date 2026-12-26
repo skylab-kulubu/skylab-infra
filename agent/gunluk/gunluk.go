@@ -209,7 +209,9 @@ func (g *Gunluk) Sahiplen(b Bilgi, plan []byte) (*Kayit, error) {
 	err = os.Link(filepath.Join(gecici, "sahip"), sahip)
 	switch {
 	case err == nil:
-		dizinSenkron(filepath.Dir(sahip))
+		if err := dizinSenkron(filepath.Dir(sahip)); err != nil {
+			return geriAl(err)
+		}
 	case errors.Is(err, fs.ErrExist):
 		// Onay sahiplenilmiş: bu kaydın kendisi mi (taşımadan önce ölmüş ajan), başka kayıt mı?
 		onceki, rerr := os.ReadFile(sahip)
@@ -235,7 +237,9 @@ func (g *Gunluk) Sahiplen(b Bilgi, plan []byte) (*Kayit, error) {
 		}
 		return nil, err
 	}
-	dizinSenkron(g.Kok)
+	if err := dizinSenkron(g.Kok); err != nil {
+		return nil, err
+	}
 	return &Kayit{g: g, ID: b.ID, dir: dir}, nil
 }
 
@@ -262,8 +266,7 @@ func (g *Gunluk) Reddet(b Bilgi, neden string) error {
 		_ = os.RemoveAll(gecici)
 		return ErrIslenmis
 	}
-	dizinSenkron(g.Kok)
-	return nil
+	return dizinSenkron(g.Kok)
 }
 
 // Kayit günlükteki bir kaydı açar.
@@ -506,14 +509,14 @@ func atomikYaz(yol string, veri []byte) error {
 	if err := os.Rename(gecici, yol); err != nil {
 		return err
 	}
-	dizinSenkron(filepath.Dir(yol))
-	return nil
+	return dizinSenkron(filepath.Dir(yol))
 }
 
-// dizinSenkron dizini fsync'ler: yeni ad ya da taşıma elektrik kesintisinde kaybolmasın (en iyi çaba).
-func dizinSenkron(dizin string) {
-	if d, err := os.Open(dizin); err == nil {
-		_ = d.Sync()
-		_ = d.Close()
+// dizinSenkron dizini fsync'ler: yeni ad, taşıma ya da silme elektrik kesintisinde kaybolmasın.
+func dizinSenkron(dizin string) error {
+	d, err := os.Open(dizin)
+	if err != nil {
+		return err
 	}
+	return errors.Join(d.Sync(), d.Close())
 }
