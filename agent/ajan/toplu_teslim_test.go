@@ -49,6 +49,7 @@ func teslimKur(t *testing.T) *teslimProvasi {
 	t.Helper()
 	a, gh, d, _, simdi := kur(t)
 	*simdi = saat0.Add(time.Hour)
+	a.Dogrulayici.AjanSurumu = akis.AjanSurumu // Kurulu ajan, planın yazıldığı sürümdür.
 	g := akis.Girdi{
 		Kosu: kosuNo, Deneme: 2, KaynakCommit: sha, AjanSurumu: akis.AjanSurumu,
 		Urunler: []akis.Istek{{Ad: "skymail-frontend"}}, Ekip: []string{"ekip"},
