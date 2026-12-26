@@ -7,31 +7,52 @@ import (
 	"github.com/skylab-kulubu/skylab-infra/agent/plan"
 	"github.com/skylab-kulubu/skylab-infra/agent/politika"
 	"github.com/skylab-kulubu/skylab-infra/agent/rapor"
+	"github.com/skylab-kulubu/skylab-infra/agent/veritabani"
 )
 
 func TestGeriAlma(t *testing.T) {
 	gocsuz, _ := politika.UrunBul("skymail-frontend")
 	goclu, _ := politika.UrunBul("skynotify-backend")
-	hedef, onceki := "sha256:"+strings.Repeat("d", 64), "sha256:"+strings.Repeat("e", 64)
-	var yok plan.Gocler
-	var_ := plan.Gocler{Yeni: []plan.Goc{{Surum: "20261228100000"}}}
+	const son, imaj, onarim = "20261226040000", "imaj alanı yayın öncesi özete (eeeeeeeeeeee)", "göç kaydına bakılır"
+	urun := func(g *plan.Gocler) plan.Urun {
+		return plan.Urun{HedefOzet: "sha256:" + strings.Repeat("d", 64), OncekiOzet: "sha256:" + strings.Repeat("e", 64), Gocler: g}
+	}
+	yok := urun(&plan.Gocler{ProductionSon: son})
+	goc := urun(&plan.Gocler{ProductionSon: son, Yeni: []plan.Goc{{Surum: "20261228100000"}}})
+	duzeltme := func(p plan.Urun) plan.Urun { p.Duzeltme = true; return p }
+	ayni := func(p plan.Urun) plan.Urun { p.OncekiOzet = p.HedefOzet; return p }
+	temiz := &veritabani.GocKaydi{Surum: son}
 	for _, d := range []struct {
 		ad       string
 		u        politika.Urun
 		p        plan.Urun
+		kayit    *veritabani.GocKaydi
 		otomatik bool
-		metin    string
+		var_     []string
+		yok      string
 	}{
-		{"göçsüz ürün", gocsuz, plan.Urun{HedefOzet: hedef, OncekiOzet: onceki}, true, "otomatik"},
-		{"göç taşımayan yayın", goclu, plan.Urun{HedefOzet: hedef, OncekiOzet: onceki, Gocler: &yok}, true, "otomatik"},
-		{"göç taşıyan yayın", goclu, plan.Urun{HedefOzet: hedef, OncekiOzet: onceki, Gocler: &var_}, false, "imaj alanı yayın öncesi özete (eeeeeeeeeeee)"},
-		{"göç bilgisi yok", goclu, plan.Urun{HedefOzet: hedef, OncekiOzet: onceki}, false, "göç kaydına bakılır"},
-		{"düzeltme", goclu, plan.Urun{HedefOzet: hedef, OncekiOzet: onceki, Gocler: &yok, Duzeltme: true}, false, "düzeltme yayını"},
-		{"aynı özet", gocsuz, plan.Urun{HedefOzet: hedef, OncekiOzet: hedef}, false, "dönülecek başka bir özet yok"},
+		{"göçsüz ürün", gocsuz, urun(nil), nil, true, []string{"otomatik", imaj}, onarim},
+		{"göç taşımayan yayın, şema aynı", goclu, yok, temiz, true, []string{"otomatik", imaj}, onarim},
+		{"göç taşımayan yayın, kayıt okunmadı", goclu, yok, nil, false, []string{"okunamadı", onarim, imaj}, "otomatik"},
+		{"göç taşımayan yayın, başka sürüm", goclu, yok, &veritabani.GocKaydi{Surum: "20261227000000"}, false, []string{onarim, imaj}, "otomatik"},
+		{"göç taşımayan yayın, yarıda kalmış göç", goclu, yok, &veritabani.GocKaydi{Surum: son, Kirli: true}, false, []string{onarim, imaj}, "otomatik"},
+		{"göç taşımayan yayın, koşan göç", goclu, yok, &veritabani.GocKaydi{Surum: son, KilitTutan: 1}, false, []string{onarim, imaj}, "otomatik"},
+		{"göç taşıyan yayın", goclu, goc, temiz, false, []string{"veritabanı göçü taşıyor", onarim, imaj, "geri_al"}, "otomatik"},
+		{"göç bilgisi yok", goclu, urun(nil), temiz, false, []string{onarim, imaj}, "otomatik"},
+		{"düzeltme", gocsuz, duzeltme(urun(nil)), nil, false, []string{"düzeltme yayını"}, onarim},
+		{"düzeltme, göç taşıyor", goclu, duzeltme(goc), temiz, false, []string{"düzeltme yayını", onarim}, imaj},
+		{"aynı özet", gocsuz, ayni(urun(nil)), nil, false, []string{"dönülecek başka bir özet yok"}, onarim},
+		{"aynı özet, göç taşıyor", goclu, ayni(goc), temiz, false, []string{"dönülecek başka bir özet yok", onarim}, imaj},
 	} {
-		otomatik, satirlar := GeriAlma(d.u, d.p)
-		if otomatik != d.otomatik || !strings.Contains(rapor.Ozet(satirlar), d.metin) {
-			t.Errorf("%s: otomatik %v\n%s", d.ad, otomatik, rapor.Ozet(satirlar))
+		otomatik, satirlar := GeriAlma(d.u, d.p, d.kayit)
+		metin := rapor.Ozet(satirlar)
+		if otomatik != d.otomatik || strings.Contains(metin, d.yok) {
+			t.Errorf("%s: otomatik %v\n%s", d.ad, otomatik, metin)
+		}
+		for _, v := range d.var_ {
+			if !strings.Contains(metin, v) {
+				t.Errorf("%s: %q yok\n%s", d.ad, v, metin)
+			}
 		}
 		for _, s := range satirlar {
 			if s.Ileti == rapor.GizliIleti {

@@ -77,7 +77,7 @@ func TestListeler(t *testing.T) {
 	if _, ok := UrunBul("forms-backend"); ok {
 		t.Fatal("Forms katalogda: Forms otomatik hatta alınmaz")
 	}
-	if u, ok := UrunBul("skymail-frontend"); !ok || u.Goc != nil || u.Ortam != OrtamProduction {
+	if u, ok := UrunBul("skymail-frontend"); !ok || u.Goc || u.Ortam != OrtamProduction {
 		t.Fatalf("pilot ürün %+v", u)
 	}
 }
@@ -93,11 +93,12 @@ func TestKatalog(t *testing.T) {
 			t.Errorf("eksik ya da yinelenen ürün bilgisi: %+v", u)
 		}
 		uygulamalar[u.Uygulama] = true
-		if g := u.Goc; g != nil && (g.Duzen != GocAcilista || g.Veritabani == "" || g.AracKilidi == "" || !slices.Contains(g.DokumTablolari, "schema_migrations")) {
-			t.Errorf("%s göç tanımı eksik: %+v", u.Ad, g)
+		v := u.Veritabani
+		if u.Goc != (v.Ad != "") || u.Goc && (v.Duzen != GocAcilista || v.AracKilidi == "" || !slices.Contains(v.DokumTablolari, "schema_migrations")) {
+			t.Errorf("%s veritabanı tanımı eksik: %+v", u.Ad, v)
 		}
 	}
-	if u, ok := UrunBul("skynotify-backend"); !ok || u.Goc == nil {
+	if u, ok := UrunBul("skynotify-backend"); !ok || !u.Goc {
 		t.Fatalf("ilk göçlü ürün %+v", u)
 	}
 }

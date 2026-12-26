@@ -10,7 +10,7 @@ import (
 
 // Gocler bir yayının veritabanı göçleridir. Onaylayıcı onları onay ekranında görür; ajan yalnız bunları bekler.
 type Gocler struct {
-	// ProductionSon ürünün production dalındaki son göçün sürümü: yayından önce veritabanı bu sürümde ve temiz olmalı.
+	// ProductionSon ürünün production dalındaki son göçün sürümü.
 	ProductionSon string `json:"production_son"`
 	// Yeni: kaynakta olup production dalında olmayan ileri göçler, sürüm sırasıyla. Boşsa yayın göç taşımaz.
 	Yeni []Goc `json:"yeni"`
@@ -102,7 +102,7 @@ const enUzunDogrulama = 8 << 10
 
 var (
 	// Tek geçişte dizeler, tırnaklı adlar ve yorumlar ayrılır: yorum gibi görünen dize, dize gibi görünen yorum karışmaz.
-	reDizeYorum = regexp.MustCompile(`(?s)'(?:[^']|'')*'|"(?:[^"]|"")*"|--[^\n]*|/\*.*?\*/`)
+	reDizeYorum = regexp.MustCompile(`'(?:[^']|'')*'|"(?:[^"]|"")*"|--[^\n]*`)
 	reParantez  = regexp.MustCompile(`\([^()]*\)`)
 	reDogrulama = regexp.MustCompile(`(?is)^\s*select\s+case\s+when\b.*\bthen\s+1\s+else\s+0\s+end\s*$`)
 	reDisSozcuk = regexp.MustCompile(`(?i)\b(from|where|group|having|order|limit|offset|fetch|union|intersect|except|window)\b`)
@@ -112,14 +112,16 @@ var (
 //
 //	SELECT CASE WHEN <koşul> THEN 1 ELSE 0 END
 //
-// parantez dışında FROM ya da WHERE yok (tam bir satır), ters bölü, dolar tırnağı ve tırnaklı ad yok. Ters bölü psql'in kendi
-// komutlarını, ikinci deyim ise salt okur işlemden çıkmayı açardı. Yazma ve kilit sözcükleri ürün deposunun CI'ında
-// aranır; ajan sorguyu ayrıca salt okur bir işlemde ve süre sınırıyla koşar.
+// parantez dışında FROM ya da WHERE yok (tam bir satır); ters bölü, dolar tırnağı, tırnaklı ad, blok yorum ve satır sonu ile
+// sekme dışında denetim karakteri yok. Postgres satır yorumunu satır başı karakterinde de bitirir ve blok yorumları iç içe
+// sayar; ikisi de burada farklı okunacak bir metne yer açardı. Bu bir biçim denetimidir, güvence değildir: sorguyu tek deyim
+// ve salt okur tutan, koşulduğu yoldur (veritabani.Dogrula). Yazma ve kilit sözcükleri ürün deposunun CI'ında aranır.
 func DogrulamaDenetle(sql string) error {
 	if strings.TrimSpace(sql) == "" {
 		return errors.New("doğrulama sorgusu yok (<sürüm>.verify.sql)")
 	}
-	if len(sql) > enUzunDogrulama || !utf8.ValidString(sql) || strings.ContainsAny(sql, "\\\x00") {
+	if len(sql) > enUzunDogrulama || !utf8.ValidString(sql) || strings.Contains(sql, `\`) || strings.Contains(sql, "/*") ||
+		strings.ContainsFunc(sql, func(r rune) bool { return r < ' ' && r != '\n' && r != '\t' }) {
 		return errors.New("doğrulama sorgusu çok uzun ya da izinsiz karakter taşıyor")
 	}
 	govde := reDizeYorum.ReplaceAllStringFunc(sql, func(p string) string {
@@ -129,8 +131,8 @@ func DogrulamaDenetle(sql string) error {
 		return " "
 	})
 	govde = strings.TrimSuffix(strings.TrimSpace(govde), ";")
-	// Kapanmayan dize ya da yorum da burada kalır: sorgudan sonraki satırları yutardı.
-	if strings.ContainsAny(govde, `;$"'`) || strings.Contains(govde, "/*") || strings.Contains(govde, "*/") {
+	// Kapanmayan dize de burada kalır: sorgudan sonraki satırları yutardı.
+	if strings.ContainsAny(govde, `;$"'`) {
 		return errors.New("doğrulama sorgusu tek deyim değil ya da dolar tırnağı veya tırnaklı ad taşıyor")
 	}
 	for reParantez.MatchString(govde) {

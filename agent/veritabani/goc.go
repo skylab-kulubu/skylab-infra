@@ -17,6 +17,11 @@ type GocKaydi struct {
 	KilitTutan int
 }
 
+// Temiz kaydın verilen sürümde durduğunu, yarıda kalmış ya da o an koşan göç olmadığını söyler.
+func (k GocKaydi) Temiz(surum string) bool {
+	return surum != "" && k.Surum == surum && !k.Kirli && k.KilitTutan == 0
+}
+
 var reKayit = regexp.MustCompile(`^([0-9]{1,18})\|(true|false)\|([0-9]{1,6})$`)
 
 // GocKaydi kaydı ve göç aracının kilidini tek sorguda okur.

@@ -100,7 +100,7 @@ func TestDogrulamaDenetle(t *testing.T) {
 	for _, sql := range []string{
 		dogrulama,
 		"-- indeks geçerli\nselect case when exists (\n  select 1 from pg_index where indexrelid = to_regclass('public.i') and indisvalid -- 'yarım\n) then 1 else 0 end",
-		"SELECT CASE WHEN (SELECT count(*) FROM bildirim_turleri WHERE ad = 'it''s; from') = 1 THEN 1 ELSE 0 END /* ; */ ;",
+		"SELECT CASE WHEN (SELECT count(*) FROM bildirim_turleri WHERE ad = 'it''s; from') = 1 THEN 1 ELSE 0 END -- ;\n;",
 	} {
 		if err := DogrulamaDenetle(sql); err != nil {
 			t.Errorf("%q: %v", sql, err)
@@ -116,7 +116,9 @@ func TestDogrulamaDenetle(t *testing.T) {
 		"tırnaklı ad":          `SELECT CASE WHEN "a" THEN 1 ELSE 0 END`,
 		"çok satır":            "SELECT CASE WHEN true THEN 1 ELSE 0 END FROM mail_queue",
 		"kapanmayan dize":      "SELECT CASE WHEN true THEN 1 ELSE 0 END '",
-		"kapanmayan yorum":     "SELECT CASE WHEN /* true THEN 1 ELSE 0 END",
+		"blok yorum":           "SELECT CASE WHEN /* true */ true THEN 1 ELSE 0 END",
+		"iç içe blok yorum":    "SELECT CASE WHEN true /* /* */ ' */ THEN 1 ELSE 0 END; COMMIT; DROP TABLE y; --' THEN 1 ELSE 0 END",
+		"satır başı":           "SELECT CASE WHEN true THEN 1 ELSE 0 END --x\r; COMMIT; DROP TABLE y",
 		"kapanmayan parantez":  "SELECT CASE WHEN (true THEN 1 ELSE 0 END",
 		"başka değer":          "SELECT CASE WHEN true THEN 2 ELSE 0 END",
 		"göç dosyası":          "ALTER TABLE mail_queue ADD COLUMN x int;",
