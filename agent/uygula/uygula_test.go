@@ -26,7 +26,7 @@ var (
 	yabanc = "sha256:" + strings.Repeat("9", 64)
 	saat0  = time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
 	urun   = func() politika.Urun { u, _ := politika.UrunBul("skymail-frontend"); return u }()
-	pl     = plan.Urun{Ad: "skymail-frontend", HedefOzet: hedef, OncekiOzet: onceki}
+	pl     = plan.Urun{Ad: "skymail-frontend", HedefOzet: hedef, OncekiOzet: onceki, KaynakSHA: strings.Repeat("a", 40)}
 )
 
 // oldu, testte ajan sürecinin aniden ölmesidir: hiçbir temizlik kodu koşmaz.
@@ -49,7 +49,7 @@ type dunya struct {
 	bitis          time.Time   // süren dağıtımın bitişi
 	suren          string      // süren dağıtımın özeti
 
-	// Kötü özet: bu özet dağıtılınca ne olur (sagliksiz, swarm, duser, dis).
+	// Kötü özet: bu özet dağıtılınca ne olur (sagliksiz, swarm, duser, dis, sayfa).
 	kotu, kotuluk string
 	hata          map[string]error // okuma adı → hata
 	imajYaz       func() error     // nil değilse alanı yazmadan önce
@@ -170,6 +170,14 @@ func (d *dunya) Kod(context.Context, string) (int, error) {
 	return 200, nil
 }
 
+// Derleme dışarıdan görünen sayfanın derlemesidir.
+func (d *dunya) Derleme(context.Context, string) (string, error) {
+	if d.kosan == d.kotu && d.kotuluk == "sayfa" {
+		return strings.Repeat("b", 40), nil
+	}
+	return pl.KaynakSHA, nil
+}
+
 func (d *dunya) ProductionKonusu(context.Context, string) (string, error) {
 	return d.konu, d.hata["iz"]
 }
@@ -177,7 +185,7 @@ func (d *dunya) ProductionKonusu(context.Context, string) (string, error) {
 // kos Kos'u çağırır. olum dediyse süreç ölür: oldu true döner, sonuç yoktur.
 func (d *dunya) kos(u politika.Urun) (s Sonuc, oldu_ bool) {
 	d.t.Helper()
-	y := &Uygulayici{Dokploy: d, Denetci: &sunucu.Denetci{Dokploy: d, Docker: d, GHCR: d, Saglik: d, Iz: d}, Sureler: VarsayilanSureler(),
+	y := &Uygulayici{Dokploy: d, Denetci: &sunucu.Denetci{Dokploy: d, Docker: d, GHCR: d, Saglik: d, Isaret: d, Iz: d}, Sureler: VarsayilanSureler(),
 		Yaz:     func(x ...rapor.Satir) { d.satirlar = append(d.satirlar, x...) },
 		Ayrinti: func(f string, a ...any) { d.ayrinti = append(d.ayrinti, fmt.Sprintf(f, a...)) },
 		Saat:    func() time.Time { return d.simdi },
@@ -318,6 +326,7 @@ func TestGeriDonus(t *testing.T) {
 		"Swarm kendisi geri döndü":  {func(d *dunya) { d.kotuluk = "swarm" }, 2},
 		"Dokploy dağıtımı düştü":    {func(d *dunya) { d.kotuluk = "duser" }, 2},
 		"dış sağlık tutmuyor":       {func(d *dunya) { d.kotuluk = "dis" }, 2},
+		"sayfa eski derlemenin":     {func(d *dunya) { d.kotuluk = "sayfa" }, 2},
 		"dağıtım isteği reddedildi": {func(d *dunya) { d.dagit = func() (bool, error) { return false, &dokploy.HTTPHatasi{Kod: 400} } }, 1},
 		"istek ulaşmadı, kayıt yok": {func(d *dunya) { d.dagit = func() (bool, error) { return false, errors.New("zaman aşımı") } }, 1},
 		"Dokploy alanı kaydetmiyor": {func(d *dunya) { d.yutulan = true; d.alan = alanOnceki }, 0},
@@ -444,7 +453,7 @@ func TestYaridaKesilme(t *testing.T) {
 func TestAjanDurduruluyor(t *testing.T) {
 	d := yeni(t)
 	ctx, iptal := context.WithCancel(t.Context())
-	y := &Uygulayici{Dokploy: d, Denetci: &sunucu.Denetci{Dokploy: d, Docker: d, GHCR: d, Saglik: d, Iz: d}, Sureler: VarsayilanSureler(),
+	y := &Uygulayici{Dokploy: d, Denetci: &sunucu.Denetci{Dokploy: d, Docker: d, GHCR: d, Saglik: d, Isaret: d, Iz: d}, Sureler: VarsayilanSureler(),
 		Saat: func() time.Time { return d.simdi },
 		Uyu:  func(ctx context.Context, _ time.Duration) error { iptal(); return ctx.Err() }}
 	if _, err := y.Kos(ctx, d.k, urun, pl, kosu); !errors.Is(err, context.Canceled) || !d.isaret() {

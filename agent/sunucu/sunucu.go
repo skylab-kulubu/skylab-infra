@@ -6,7 +6,8 @@
 //
 // Doğrulama (dağıtımdan sonra; sihirbazdaki --server): GHCR :production = plandaki test edilmiş özet; Dokploy imaj
 // alanı o özet; son Dokploy dağıtımı bitmiş; Swarm güncellemesi tamam; bütün koşan görevler o özette ve sağlıklı; dış
-// sağlık adresi üç kez art arda beklenen kodu veriyor; ürünün production dalının başı bu toplu yayının izini taşıyor.
+// sağlık adresi üç kez art arda beklenen kodu veriyor; ön yüzün sayfasındaki derleme işareti plandaki kaynak commit; ürünün production dalının
+// başı bu toplu yayının izini taşıyor.
 //
 // Her denetim rapora bir satır yazar; satırlar yalnız sabit metin, sayı ve kısaltılmış özet taşır.
 package sunucu
@@ -18,6 +19,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -44,6 +46,10 @@ type (
 	Saglik interface {
 		Kod(ctx context.Context, adres string) (int, error)
 	}
+	Isaret interface {
+		// Derleme sayfadaki derleme işaretidir (dpl=…); sayfa açılıp işaret bulunamazsa boş.
+		Derleme(ctx context.Context, adres string) (string, error)
+	}
 	Iz interface {
 		ProductionKonusu(ctx context.Context, urun string) (string, error)
 	}
@@ -55,6 +61,7 @@ type Denetci struct {
 	Docker  Docker
 	GHCR    GHCR
 	Saglik  Saglik
+	Isaret  Isaret
 	Iz      Iz
 	// SaglikAraligi dış sağlık denemeleri arasındaki bekleme (sihirbazlarda birkaç saniye).
 	SaglikAraligi time.Duration
@@ -254,6 +261,7 @@ func (d *Denetci) Dogrulama(ctx context.Context, u politika.Urun, p plan.Urun, k
 		}
 	}
 	d.disSaglik(ctx, t, u)
+	d.derlemeIsareti(ctx, t, u, p.KaynakSHA)
 	return t.s
 }
 
@@ -346,11 +354,81 @@ func (d *Denetci) disSaglik(ctx context.Context, t *toplayici, u politika.Urun) 
 	}
 }
 
-// HTTPSaglik dış sağlık adresini GET ile dener; yönlendirme izlenmez.
+// derlemeIsareti ön yüzün dışarıya plandaki kaynak commit'ten derlenmiş sayfayı verdiğini doğrular: iki kez art arda,
+// en çok dokuz deneme (start-first dağıtımda eski görev birkaç saniye daha yanıt verebilir). Yayın öncesi derlemenin
+// commit'i planda olmadığı için geri dönüşte bakılmaz.
+func (d *Denetci) derlemeIsareti(ctx context.Context, t *toplayici, u politika.Urun, kaynak string) {
+	if u.Isaretli == "" || d.Isaret == nil {
+		return
+	}
+	ardisik, neden := 0, ""
+	for deneme := 0; deneme < 9 && ardisik < 2; deneme++ {
+		if deneme > 0 && d.SaglikAraligi > 0 {
+			select {
+			case <-ctx.Done():
+				t.kotu("derleme işareti denetimi yarıda kaldı")
+				return
+			case <-time.After(d.SaglikAraligi):
+			}
+		}
+		isaret, err := d.Isaret.Derleme(ctx, u.Isaretli)
+		if err == nil && isaret == kaynak {
+			ardisik++
+			continue
+		}
+		ardisik = 0
+		switch {
+		case err != nil:
+			neden = "sayfa açılmadı"
+		case isaret == "":
+			neden = "sayfada işaret yok"
+		default:
+			neden = "sayfa başka bir derlemenin"
+		}
+	}
+	if ardisik >= 2 {
+		t.iyi("sayfadaki derleme işareti yayının kaynağı (%s)", rapor.KisaOzet(kaynak))
+	} else {
+		t.kotu("sayfadaki derleme işareti yayının kaynağı değil: %s", neden)
+	}
+}
+
+// HTTPSaglik dış sağlık adresini ve ön yüzün sayfasını GET ile dener; yönlendirme izlenmez.
 type HTTPSaglik struct{ HTTP *http.Client }
 
 // Kod adresin HTTP kodudur.
 func (h HTTPSaglik) Kod(ctx context.Context, adres string) (int, error) {
+	res, err := h.al(ctx, adres)
+	if err != nil {
+		return 0, err
+	}
+	res.Body.Close()
+	return res.StatusCode, nil
+}
+
+var reDerleme = regexp.MustCompile(`dpl=([0-9a-zA-Z_-]+)`)
+
+// Derleme sayfadaki ilk derleme işaretidir. Yalnız ilk 1 MiB okunur.
+func (h HTTPSaglik) Derleme(ctx context.Context, adres string) (string, error) {
+	res, err := h.al(ctx, adres)
+	if err != nil {
+		return "", err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("sayfa HTTP %d", res.StatusCode)
+	}
+	b, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+	if err != nil {
+		return "", err
+	}
+	if m := reDerleme.FindSubmatch(b); m != nil {
+		return string(m[1]), nil
+	}
+	return "", nil
+}
+
+func (h HTTPSaglik) al(ctx context.Context, adres string) (*http.Response, error) {
 	c := h.HTTP
 	if c == nil {
 		c = &http.Client{Timeout: 15 * time.Second}
@@ -359,14 +437,9 @@ func (h HTTPSaglik) Kod(ctx context.Context, adres string) (int, error) {
 	k.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, adres, nil)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	res, err := k.Do(req)
-	if err != nil {
-		return 0, err
-	}
-	res.Body.Close()
-	return res.StatusCode, nil
+	return k.Do(req)
 }
 
 // GeriAlma, doğrulama düşerse ne yapılacağıdır. Göçsüz üründe ajan kendisi önceki özete döner (imaj alanı + dağıtım +

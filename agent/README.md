@@ -234,7 +234,8 @@ Toplu yayın kaydı için adımlar:
    planın süresi dolarsa düşer). Swarm güncellemesi sürüyor, yeni görevin sağlık denetimi başlıyor ya da Dokploy
    dağıtımı koşuyorsa yine bekler (sihirbaz da Swarm güncellemesinin bitmesini bekler). Sonra: GHCR `:production` test
    edilmiş özet; Dokploy imaj alanı o özet; son Dokploy dağıtımı bitmiş; Swarm güncellemesi tamam; bütün görevler o
-   özette ve sağlıklı; dış sağlık adresi üç kez art arda beklenen kodu veriyor; ürünün production dalının başı bu toplu
+   özette ve sağlıklı; dış sağlık adresi üç kez art arda beklenen kodu veriyor; ön yüzde dışarıdan açılan sayfadaki
+   derleme işareti (`dpl=<commit>`) plandaki kaynak commit; ürünün production dalının başı bu toplu
    yayının izini (`(toplu <koşu>)`) taşıyor. Düşerse geri dönüş kararı yazılır: göçsüz üründe ajan önceki özete
    kendisi dönerdi, göçlü üründe durup platform sorumlusuna yazardı.
 6. **Sonra**: planın istediği sonra denetimleri zamanlanır.
@@ -242,7 +243,7 @@ Toplu yayın kaydı için adımlar:
 Sihirbazın kapılarıyla farklar (pilot karşılaştırmasında açıklanır): gölgede ürünün production dalındaki iz yalnız
 bilgidir (birleştirmeyi sihirbaz yaptı, iz onun); düşmüş bir son Dokploy kaydı gölgede yalnız bilgidir (sihirbaz, koşan
 özet zaten hedefteyse dağıtım istemez; canlı kipte ajan kendi dağıtımına bakar ve düşüş sayar); sihirbazda olmayan bir
-denetim olarak son Dokploy dağıtımının bitmiş olması aranır. Görev özeti, sağlık ve GHCR okuması sihirbazla aynı yoldan
+denetim olarak son Dokploy dağıtımının bitmiş olması ve sayfadaki derleme işareti aranır. Görev özeti, sağlık ve GHCR okuması sihirbazla aynı yoldan
 yapılır (görev → kap → imaj → kayıt defteri özeti; sağlık adresinde yönlendirme izlenmez).
 
 Ayar planı kaydında ajan onaylı commit'in içeriğini alır, bütün motorların planını hesaplayıp özetini günlüğe yazar;

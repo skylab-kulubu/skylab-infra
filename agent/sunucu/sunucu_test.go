@@ -3,6 +3,8 @@ package sunucu
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -217,5 +219,50 @@ func TestHazirlikAradaYayin(t *testing.T) {
 	}
 	if r := d.Hazirlik(context.Background(), u, plan.Urun{OncekiOzet: e, HedefOzet: h}, false); r.Gecti {
 		t.Fatal("canlıda terfi önceden olmuş ama hazırlık geçti")
+	}
+}
+
+// Ön yüzün sayfası plandaki kaynak commit'ten derlenmiş olmalı; iki kez art arda görülür.
+func TestDerlemeIsareti(t *testing.T) {
+	kaynak, eski := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	sayfa := func(derleme string) string {
+		return `<script src="/_next/static/chunks/main.js?dpl=` + derleme + `"></script>`
+	}
+	for ad, tc := range map[string]struct {
+		govdeler []string // sırayla; sonuncusu yinelenir
+		kod      int
+		gecti    bool
+		neden    string
+	}{
+		"kaynak":              {[]string{sayfa(kaynak)}, 200, true, ""},
+		"önce eski görev":     {[]string{sayfa(eski), sayfa(kaynak)}, 200, true, ""},
+		"karışık, sonra yeni": {[]string{sayfa(kaynak), sayfa(eski), sayfa(kaynak)}, 200, true, ""},
+		"hep eski":            {[]string{sayfa(eski)}, 200, false, "başka bir derlemenin"},
+		"işaret yok":          {[]string{"<html></html>"}, 200, false, "işaret yok"},
+		"sayfa düşüyor":       {[]string{sayfa(kaynak)}, 500, false, "sayfa açılmadı"},
+		"yönlendiriyor":       {[]string{sayfa(kaynak)}, 302, false, "sayfa açılmadı"},
+	} {
+		t.Run(ad, func(t *testing.T) {
+			n := 0
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tc.kod == 302 {
+					w.Header().Set("Location", "/baska")
+				}
+				w.WriteHeader(tc.kod)
+				_, _ = w.Write([]byte(tc.govdeler[min(n, len(tc.govdeler)-1)]))
+				n++
+			}))
+			defer srv.Close()
+			x := &toplayici{adim: "dogrulama", urun: "u", s: Sonuc{Gecti: true}}
+			(&Denetci{Isaret: HTTPSaglik{}}).derlemeIsareti(t.Context(), x, politika.Urun{Isaretli: srv.URL}, kaynak)
+			if x.s.Gecti != tc.gecti || !strings.Contains(metin(x.s), tc.neden) || n > 9 {
+				t.Fatalf("geçti %v, istek %d: %s", x.s.Gecti, n, metin(x.s))
+			}
+			for _, s := range x.s.Satirlar {
+				if rapor.Temiz(s.Ileti) != nil {
+					t.Errorf("izinsiz ileti %q", s.Ileti)
+				}
+			}
+		})
 	}
 }
