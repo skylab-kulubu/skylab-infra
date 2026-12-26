@@ -87,8 +87,15 @@ type Kural struct {
 	EnSon bool
 }
 
+// İki GitHub App'in hesap adları. Dağıtım durumlarında kimin yazdığı bu adlarla ayrılır.
 const (
-	olusturanToplu   = "skylab-release[bot]"
+	// YayinBot toplu yayının (skylab-release), AjanBot sunucudaki yayın ajanının (skylab-deployer) hesabıdır.
+	YayinBot = "skylab-release[bot]"
+	AjanBot  = "skylab-deployer[bot]"
+)
+
+const (
+	olusturanToplu   = YayinBot
 	olusturanActions = "github-actions[bot]"
 )
 
