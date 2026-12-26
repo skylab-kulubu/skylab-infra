@@ -91,7 +91,7 @@ type yayin struct {
 // Ajana "terfi tamam" denene kadar sunucuda hiçbir şey değişmez. O ana kadar duran yayında dağıtım kaydı hatayla
 // kapatılır, böylece ajan bekleyip durmaz. Sonrasında kaydı yalnız ajan kapatır.
 func Yayinla(ctx context.Context, g Girdi, o Okuyucu, ham []byte, beklenen, kanitOzeti string, y Yazar) (Sonuc, error) {
-	if y == nil {
+	if y == nil || !g.Gercek {
 		return Sonuc{}, errGirdi
 	}
 	c, govde, err := TeslimAdayi(ctx, g, o, ham, beklenen, kanitOzeti, y.Simdi)

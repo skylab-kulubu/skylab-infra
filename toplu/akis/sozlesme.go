@@ -10,7 +10,7 @@ import (
 	"github.com/skylab-kulubu/skylab-infra/toplu/hazirlik"
 )
 
-// AjanSurumu gölge pilotun planını okuyacak sürümdür.
+// AjanSurumu planı okuyacak ajanın sürümüdür. Sunucuda kurulu sürümle aynı olmalı, ajan başka sürümün planını reddeder.
 const AjanSurumu = "v0.1.0"
 
 type Istek struct {
@@ -28,6 +28,7 @@ type Girdi struct {
 	YasakGoc     []string
 	Ekip         []string
 	GeriAl       bool
+	Gercek       bool // Onaydan sonra gerçekten yayımlanır. Kapalıysa koşu yalnız doğrular.
 	Simdi        time.Time
 }
 

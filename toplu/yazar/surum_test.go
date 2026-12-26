@@ -32,9 +32,9 @@ func (g *sahteGitHub) surumAcildi(b nesne) nesne {
 	g.okunan["/commits/"+ad] = nesne{"sha": b["target_commitish"]}
 	kosular := g.okunan["/actions/runs"].(nesne)
 	kosular["workflow_runs"] = append(kosular["workflow_runs"].([]any), nesne{"path": surumAkisi, "event": "release", "head_branch": ad,
-		"status": "completed", "conclusion": "success", "created_at": time.Now().UTC().Format(time.RFC3339)})
+		"status": "completed", "conclusion": "success", "created_at": g.an().UTC().Format(time.RFC3339)})
 	for _, e := range []string{ad, ad[:strings.LastIndex(ad, ".")], "v1", "latest"} {
-		g.etiket[e] = yayinOzeti
+		g.etiket[e] = g.etiket["production"]
 	}
 	return nesne{}
 }

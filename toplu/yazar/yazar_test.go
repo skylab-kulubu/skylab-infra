@@ -44,6 +44,10 @@ type sahteGitHub struct {
 	iptal   func()         // Birleştirme işlenirken çağrılır.
 	okunan  map[string]any // Sabit GET yanıtları.
 	etiket  map[string]string
+	an      func() time.Time
+	// Doluysa dağıtım kaydı ve commit'ler de bellekte tutulur.
+	commitler map[string]nesne
+	durumlar  []any
 }
 
 func (g *sahteGitHub) Ozet(_ context.Context, imaj, etiket string) (string, error) {
@@ -109,8 +113,10 @@ func (g *sahteGitHub) isle(r *http.Request, ad string, b nesne) (int, any) {
 	if ad == "POST /releases" {
 		return 201, g.surumAcildi(b)
 	}
-	if g.okunan != nil && r.Method == http.MethodGet {
-		return 404, nesne{}
+	if g.commitler != nil {
+		if kod, v, ok := g.kayitli(ad, b); ok {
+			return kod, v
+		}
 	}
 	switch ad {
 	case "POST /git/commits":
@@ -152,9 +158,13 @@ func (g *sahteGitHub) isle(r *http.Request, ad string, b nesne) (int, any) {
 		return 200, nesne{"total_count": len(g.isler) + g.eksik, "check_runs": g.isler}
 	case "GET /branches/production":
 		return 200, nesne{"name": "production", "commit": nesne{"sha": g.uretim}}
-	case "DELETE /git/refs/heads/" + dal:
-		delete(g.dallar, "refs/heads/"+dal)
+	}
+	if silinen, ok := strings.CutPrefix(ad, "DELETE /git/"); ok {
+		delete(g.dallar, silinen)
 		return 204, nil
+	}
+	if g.okunan != nil && r.Method == http.MethodGet {
+		return 404, nesne{}
 	}
 	return 201, nesne{"id": 5}
 }
@@ -164,7 +174,7 @@ func is(ad, durum, sonuc string) nesne {
 }
 
 func deneme(t *testing.T) (*Yazar, *sahteGitHub) {
-	g := &sahteGitHub{t: t, govde: map[string]nesne{}, dallar: map[string]string{}, uretim: uretimUcu,
+	g := &sahteGitHub{t: t, an: time.Now, govde: map[string]nesne{}, dallar: map[string]string{}, uretim: uretimUcu,
 		isler: []nesne{is("checks", "completed", "success"), is("e2e", "completed", "skipped")}}
 	h := &http.Client{Transport: g}
 	return &Yazar{DisKaynak: g,
