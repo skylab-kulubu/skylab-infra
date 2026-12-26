@@ -1,4 +1,4 @@
-// Package yazar, onaydan sonraki GitHub yazımlarını yapar: dağıtım kaydı, yayın PR'ı, birleştirme. Sırayı ve neyin
+// Package yazar, onaydan sonraki GitHub yazımlarını yapar: dağıtım kaydı, yayın PR'ı, birleştirme, sürüm. Sırayı ve neyin
 // yeniden deneneceğini toplu/akis belirler. Hata metinleri herkese açık günlüğe girer, bu yüzden yalnız işin adını ve
 // HTTP kodunu taşır.
 package yazar
@@ -50,7 +50,7 @@ func Yeni(k github.Kimlik, jeton string) *Yazar {
 		kosular:   kaynak.Yeni(jeton).UretimKosulari,
 		platform:  belirtec(politika.Depo, github.Izinler{"deployments": "write", "metadata": "read"}),
 		// Yayın commit'i iş akışı dosyalarını da taşıyabilir. GitHub bunun için ayrı bir izin ister.
-		urun: belirtec(pilot, github.Izinler{"checks": "read", "contents": "write", "metadata": "read",
+		urun: belirtec(pilot, github.Izinler{"actions": "read", "checks": "read", "contents": "write", "metadata": "read",
 			"pull_requests": "write", "workflows": "write"}),
 		simdi: time.Now,
 		uyu:   uyu,

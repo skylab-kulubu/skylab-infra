@@ -49,7 +49,7 @@ func TestSaltOkuma(t *testing.T) {
 	if _, err := i.Ozet(t.Context(), imaj+"-diger", "production"); err == nil {
 		t.Fatal("başka ürün")
 	}
-	if _, err := i.Ozet(t.Context(), imaj, "latest"); err == nil {
+	if _, err := i.Ozet(t.Context(), imaj, "main"); err == nil {
 		t.Fatal("sabit olmayan etiket")
 	}
 	if cagrilar != 3 {
