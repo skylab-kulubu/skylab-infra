@@ -205,8 +205,8 @@ func (i *is) kos(ctx context.Context) (Sonuc, error) {
 		return i.son(Yarim, "yeni özet koşuyor, geri dönülmedi: "+u.Error())
 	}
 	i.yaz(rapor.Kaldi, "yeni özet yayına alınamadı: "+err.Error())
-	otomatik, satir := sunucu.GeriAlma(i.u, i.p)
-	i.satir(satir)
+	otomatik, satirlar := sunucu.GeriAlma(i.u, i.p)
+	i.satir(satirlar...)
 	if !otomatik {
 		return i.son(Yarim, "geri dönüş elle: "+err.Error())
 	}

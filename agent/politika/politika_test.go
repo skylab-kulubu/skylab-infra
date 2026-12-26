@@ -77,7 +77,27 @@ func TestListeler(t *testing.T) {
 	if _, ok := UrunBul("forms-backend"); ok {
 		t.Fatal("Forms katalogda: Forms otomatik hatta alınmaz")
 	}
-	if u, ok := UrunBul("skymail-frontend"); !ok || u.Goc || u.Ortam != OrtamProduction {
+	if u, ok := UrunBul("skymail-frontend"); !ok || u.Goc != nil || u.Ortam != OrtamProduction {
 		t.Fatalf("pilot ürün %+v", u)
+	}
+}
+
+// Canlı kipe açılabilen tek ürün pilottur; göçlü ürün kataloğa kapalı girer ve bu sürümün koşturabildiği düzendedir.
+func TestKatalog(t *testing.T) {
+	uygulamalar := map[string]bool{}
+	for _, u := range katalog {
+		if u.CanliOlabilir != (u.Ad == "skymail-frontend") {
+			t.Errorf("%s canlı kipe açılabilir: %v", u.Ad, u.CanliOlabilir)
+		}
+		if u.Imaj != "ghcr.io/"+Sahip+"/"+u.Ad || u.Saglik == "" || u.SaglikKod == 0 || uygulamalar[u.Uygulama] {
+			t.Errorf("eksik ya da yinelenen ürün bilgisi: %+v", u)
+		}
+		uygulamalar[u.Uygulama] = true
+		if g := u.Goc; g != nil && (g.Duzen != GocAcilista || g.Veritabani == "" || g.AracKilidi == "" || !slices.Contains(g.DokumTablolari, "schema_migrations")) {
+			t.Errorf("%s göç tanımı eksik: %+v", u.Ad, g)
+		}
+	}
+	if u, ok := UrunBul("skynotify-backend"); !ok || u.Goc == nil {
+		t.Fatalf("ilk göçlü ürün %+v", u)
 	}
 }

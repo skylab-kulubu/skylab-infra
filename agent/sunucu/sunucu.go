@@ -627,22 +627,31 @@ func (h HTTPSaglik) al(ctx context.Context, adres string) (*http.Response, error
 	return res, err
 }
 
-// GeriAlma, doğrulama düşerse ne yapılacağıdır. Göçsüz üründe ajan kendisi önceki özete döner (imaj alanı + dağıtım +
-// doğrulama). Göçlü üründe durur ve platform sorumlusuna yazar: eski imaj yeni şemada göç kipi açıkken açılmayabilir; geri dönüş
-// önce göç kipini kapatmayı ister (bilet 16 ve 32 kapanınca bu da otomatik olur).
-func GeriAlma(u politika.Urun, p plan.Urun) (otomatik bool, satir rapor.Satir) {
-	if p.OncekiOzet == p.HedefOzet {
-		return false, rapor.Yeni("geri-alma", u.Ad, rapor.Bilgi, "elle: yayından önce de aynı özet koşuyordu; dönülecek başka bir özet yok")
+// GeriAlma, doğrulama düşerse ne yapılacağıdır. Yayın göç taşımıyorsa ajan kendisi önceki özete döner (imaj alanı +
+// dağıtım + doğrulama). Göç taşıyan yayında durur ve adımları yazar: göç yarıda kalmışsa önceki imaj da açılmaz, hangi
+// adımın gerektiğine veritabanına bakan bir kişi karar verir. Göçler hiçbir durumda geri alınmaz: her göç bir önceki imajı
+// çalışır bırakmak zorundadır ve önceki imaj kendisinden yeni şemayla açılır.
+func GeriAlma(u politika.Urun, p plan.Urun) (otomatik bool, satirlar []rapor.Satir) {
+	satir := func(ileti string, a ...any) {
+		satirlar = append(satirlar, rapor.Yeni("geri-alma", u.Ad, rapor.Bilgi, fmt.Sprintf(ileti, a...)))
 	}
-	if p.Duzeltme {
-		return false, rapor.Yeni("geri-alma", u.Ad, rapor.Bilgi, "elle: düzeltme yayını; site yayından önce de sağlıksızdı, eski imaja dönmek onu düzeltmez")
+	switch {
+	case p.OncekiOzet == p.HedefOzet:
+		satir("elle: yayından önce de aynı özet koşuyordu; dönülecek başka bir özet yok")
+	case p.Duzeltme:
+		satir("elle: düzeltme yayını; site yayından önce de sağlıksızdı, eski imaja dönmek onu düzeltmez")
+	case u.Goc == nil, p.Gocler != nil && !p.Gocler.Var():
+		satir("otomatik: imaj alanı yayın öncesi özete (%s), dağıtım, doğrulama", rapor.KisaOzet(p.OncekiOzet))
+		return true, satirlar
+	default:
+		satir("elle: yayın veritabanı göçü taşıyor, ajan kendiliğinden geri dönmez; adımlar sırayla:")
+		satir("1. göç kaydına bakılır (schema_migrations); dirty ise önceki imaj da açılmaz, önce kayıt onarılır")
+		satir("2. Dokploy'da %s imaj alanı yayın öncesi özete (%s) yazılır, kaydedilir ve dağıtılır", u.Ad, rapor.KisaOzet(p.OncekiOzet))
+		satir("imaj alanına production etiketi yazılmaz: o etiket artık yeni imajı gösterir")
+		satir("göçler geri alınmaz, down koşulmaz, yedekten dönülmez; önceki imaj yeni şemayla açılır")
+		satir("3. ürün düzelince production dalı için toplu yayın geri_al ile çalıştırılır")
 	}
-	if !u.Goc {
-		return true, rapor.Yeni("geri-alma", u.Ad, rapor.Bilgi,
-			fmt.Sprintf("otomatik: imaj alanı yayın öncesi özete (%s), dağıtım, doğrulama", rapor.KisaOzet(p.OncekiOzet)))
-	}
-	return false, rapor.Yeni("geri-alma", u.Ad, rapor.Bilgi,
-		fmt.Sprintf("elle: önce göç kipi kapalı, sonra imaj alanı yayın öncesi özete (%s) ve dağıtım; göçler geri alınmaz", rapor.KisaOzet(p.OncekiOzet)))
+	return false, satirlar
 }
 
 // GitHubIz ürün deposunun production dalının başındaki commit'in konusunu GitHub'dan kimliksiz okur (ürün depoları

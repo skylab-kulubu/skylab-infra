@@ -54,6 +54,8 @@ type Urun struct {
 	// Duzeltme: site yayından önce zaten sağlıksız ve onaylayıcı bunu bilerek onayladı. Ajan yayından önceki sağlığı
 	// yalnız bilgi olarak yazar ve yayın tutmazsa kendiliğinden geri dönmez: eski imaj da bozuktu. Alan yoksa yanlıştır.
 	Duzeltme bool `json:"duzeltme,omitempty"`
+	// Gocler yalnız veritabanı olan üründe ve onda her zaman vardır (yayında göç olmasa da).
+	Gocler *Gocler `json:"gocler,omitempty"`
 }
 
 // Sonra, yayından Saat saat sonra yeniden koşulacak salt okur bir denetimdir (ör. ilk gerçek trafikten sonra sağlık;
@@ -158,6 +160,12 @@ func Ayristir(ham []byte) (*Plan, error) {
 		}
 		if !reOzet.MatchString(u.HedefOzet) || !reOzet.MatchString(u.OncekiOzet) {
 			return nil, hata("ürün özeti sha256:<64> değil")
+		}
+		if (k.Goc != nil) != (u.Gocler != nil) {
+			return nil, hata("göç bilgisi yalnız veritabanı olan üründe ve onda her zaman bulunur")
+		}
+		if err := u.Gocler.denetle(); err != nil {
+			return nil, hata("%v", err)
 		}
 	}
 	for _, s := range p.Sonra {
