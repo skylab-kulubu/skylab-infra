@@ -35,8 +35,9 @@ type Yazar interface {
 	// Temizle açık kalan yayın PR'ını kapatır ve onun dalını siler.
 	Temizle(ctx context.Context, no int) error
 
-	// Surum doğrulanmış yayının sürüm etiketini ve Release'ini açar, sürümün adını döndürür.
-	Surum(ctx context.Context, u plan.Urun, production string) (string, error)
+	// Surum doğrulanmış yayının sürüm etiketini ve Release'ini açar, sürümün adını döndürür. Sürüm ya da notu
+	// onaylanan kanıttakinden farklıysa hiçbir şey açmaz.
+	Surum(ctx context.Context, k Kanit, production string) (string, error)
 }
 
 // ErrBirlesmedi yayın PR'ının birleşmediği kesin olarak biliniyor demektir.

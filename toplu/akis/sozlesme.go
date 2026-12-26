@@ -46,6 +46,8 @@ type Kanit struct {
 	UyariSayisi int
 	Surum       string // Geri almada boş.
 	SurumNotu   string // Release'in tam notu. Kaynağın sürümü zaten açıksa boş.
+	// SandboxSorunu geri almada onaylayana gösterilir. Yayını durdurmaz, onayın özetine girmez.
+	SandboxSorunu string
 }
 
 type PR = hazirlik.PR

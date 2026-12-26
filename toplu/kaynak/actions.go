@@ -54,10 +54,23 @@ func (o *okuma) kosular(ctx context.Context, sha, dal string) ([]imaj.Kosu, erro
 	if err != nil {
 		return nil, err
 	}
-	if !slices.ContainsFunc(kayitlar, func(k kosu) bool { return k.Ad == "GHCR" }) {
+	beklenen := []string{"GHCR"}
+	if dal == politika.AnaDal {
+		beklenen = append(beklenen, "Checks")
+	}
+	eksik := func() int {
+		return len(slices.DeleteFunc(slices.Clone(beklenen), func(ad string) bool {
+			return slices.ContainsFunc(kayitlar, func(k kosu) bool { return k.Ad == ad })
+		}))
+	}
+	if eksik() > 0 {
 		if kayitlar, err = o.gizliKosular(ctx, sha, dal, kayitlar); err != nil {
 			return nil, err
 		}
+	}
+	// Main'e push iki akışı birlikte başlatır. Biri hâlâ görünmüyorsa liste eksiktir, commit kırmızı sayılıp atlanmaz.
+	if n := eksik(); n > 0 && n < len(beklenen) {
+		return nil, errors.New("commit'in koşularından biri listede yok")
 	}
 	var sonuc []imaj.Kosu
 	goruldu := map[int64]bool{}

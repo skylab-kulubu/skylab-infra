@@ -227,8 +227,8 @@ func (y *bellekteYayin) Temizle(_ context.Context, no int) error {
 	return nil
 }
 
-func (y *bellekteYayin) Surum(_ context.Context, u plan.Urun, production string) (string, error) {
-	if production != y.production || u.Ad != "skymail-frontend" {
+func (y *bellekteYayin) Surum(_ context.Context, k Kanit, production string) (string, error) {
+	if production != y.production || k.Urun.Ad != "skymail-frontend" || k.Surum != "v1.2.0" || k.SurumNotu != "### Yeni\n\n- örnek (#32)\n" {
 		return "", errors.New("sürüm hedefi")
 	}
 	y.yazilan = append(y.yazilan, "sürüm")

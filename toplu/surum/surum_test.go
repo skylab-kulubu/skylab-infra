@@ -75,6 +75,8 @@ func TestNotlar(t *testing.T) {
 		{sha, "fix: @birisi istedi (#4)"},
 		{sha, "refactor(x)!: bilet 12 uyarınca"},
 		{sha, "docs: @types/node notu (#5)"},
+		{sha, "ci: \x1b[31mrenk\x1b[0m\rve \u202eters\u2069\x00 yazı (#6)"},
+		{sha, "ci: @\x00birisi (#7)"},
 	})
 	want := `### Kırıcı değişiklikler
 
@@ -92,6 +94,8 @@ func TestNotlar(t *testing.T) {
 ### Altyapı
 
 - eylemler (#1)
+- [31mrenk[0mve ters yazı (#6)
+- ayrıntı PR'da (#7)
 
 ### Belge
 

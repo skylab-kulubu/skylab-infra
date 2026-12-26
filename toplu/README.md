@@ -34,7 +34,7 @@ kişi GitHub arayüzünden verir.
 | `urunler` | Yalnız `skymail-frontend` kabul edilir. |
 | `kaynak_sha` | İsteğe bağlı, 40 küçük onaltılık karakter. Boşsa main'in ilk ebeveyn zincirindeki uygun son kaynak aranır. Açık hedef verilmişse başka bir commit seçilmez. |
 | `yasak_goc` | Boş bırakılır. Göçsüz üründe bir göç ya da dolu bir yasak listesi denemeyi durdurur. |
-| `geri_al` | Varsayılan kapalıdır. Açıkken daha eski bir kaynak için tam SHA zorunludur. O kaynağın ağacı ve imajı yeniden yayımlanır, sürüm etiketi açılmaz. |
+| `geri_al` | Varsayılan kapalıdır. Açıkken daha eski bir kaynak için tam SHA zorunludur. O kaynağın ağacı ve imajı yeniden yayımlanır, sürüm etiketi açılmaz. Sandbox'ın şu anki hali yalnız bilgi olarak onay metnine yazılır, geri almayı durdurmaz. |
 | `duzeltme` | Varsayılan kapalıdır. Site şu an sağlıksızsa ve yayın onu düzeltiyorsa açılır. Plana ve onay metnine yazılır. Ajan yayından önce sağlığı ölçer: görevler ve site sağlıklıysa durur, değilse yayını yapar ama tutmazsa önceki imaja kendiliğinden dönmez. |
 
 Main ile production dallarının uçları aynı ağacı taşıyorsa ve seçilen kaynak
@@ -97,7 +97,12 @@ yalnız bu depoda dağıtım kaydı yazar, öteki yalnız ürünün deposuna. An
    beklerken kayıtta `queued` görünür, bu bir hata değildir.
 5. **Sürüm.** Main commit'ine `vX.Y.Z` etiketi ve Release açılır, ürünün sürüm
    akışı aynı imaja sürüm etiketlerini ekler. Not, onay metninde görünen nottur,
-   yalnız production commit'i eklenir. Geri almada bu adım yoktur.
+   yalnız production commit'i eklenir. Yayın sürerken sürümün adı ya da notu
+   onaydakinden farklı hale geldiyse Release açılmaz. Geri almada bu adım yoktur.
+
+`plan` işinin okuma belirteci taslak Release'leri göremez. Aynı sürüm adını
+taşıyan bir taslak ancak yayından sonra, sürüm açılırken fark edilir ve sürüm
+adımı orada durur.
 
 Her bekleme sınırlıdır ve toplamı işin altı saatlik sınırının altında kalır.
 

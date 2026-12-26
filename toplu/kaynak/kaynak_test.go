@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/skylab-kulubu/skylab-infra/toplu/akis"
+	"github.com/skylab-kulubu/skylab-infra/toplu/imaj"
 )
 
 type gozlem struct {
@@ -266,6 +267,13 @@ func TestUretimKosulari(t *testing.T) {
 	if want := []string{"imaj / terfi success", "imaj / derle skipped", "imaj / hazirlik success"}; !slices.Equal(isler, want) {
 		t.Fatalf("işler %q", isler)
 	}
+	// Production'a push yalnız imaj akışını başlatır. Checks koşusu aranmaz.
+	hepsi := m["/actions/runs"]
+	m["/actions/runs"] = n{"total_count": 1, "workflow_runs": hepsi.(n)["workflow_runs"].([]any)[:1]}
+	if kosular, err := i.UretimKosulari(t.Context(), uretimSHA); err != nil || len(kosular) != 1 {
+		t.Fatalf("yalnız GHCR: koşular %v, hata %v", kosular, err)
+	}
+	m["/actions/runs"] = hepsi
 	m["/actions/runs"].(n)["workflow_runs"].([]any)[1].(n)["head_branch"] = "main"
 	if _, err := i.UretimKosulari(t.Context(), uretimSHA); err == nil {
 		t.Fatal("başka dalın koşusu kabul edildi")
@@ -278,10 +286,11 @@ func TestUretimKosulari(t *testing.T) {
 // head_sha süzgeci var olan koşuyu gizlerse son koşularda tam SHA aranır. Başka commit'in, dalın ya da olayın koşusu alınmaz.
 func TestSuzgecinGizledigiKosu(t *testing.T) {
 	type n = map[string]any
-	for _, gorunen := range []int{0, 1} { // Süzgeç hiçbir koşuyu ya da yalnız Checks koşusunu gösteriyor.
+	for _, gorunen := range []string{"", "Checks", "GHCR"} { // Süzgecin gösterdiği tek koşu.
 		m := sahteGitHub(anaSHA)
 		l := m["/actions/runs"].(n)
 		hepsi := l["workflow_runs"].([]any)
+		suzulen := slices.DeleteFunc(slices.Clone(hepsi), func(k any) bool { return k.(n)["name"] != gorunen })
 		baska := func(alan, deger string) n {
 			k := maps.Clone(hepsi[1].(n))
 			k["id"], k["run_number"], k["conclusion"], k[alan] = 90, 99, "failure", deger
@@ -291,7 +300,7 @@ func TestSuzgecinGizledigiKosu(t *testing.T) {
 		ilk := i.tasiyici
 		i.tasiyici = tasiyiciIslev(func(r *http.Request) (*http.Response, error) {
 			if q := r.URL.Query(); q.Has("head_sha") {
-				return yanit(n{"total_count": gorunen, "workflow_runs": hepsi[:gorunen]})
+				return yanit(n{"total_count": len(suzulen), "workflow_runs": suzulen})
 			} else if r.URL.Path == "/repos/"+ornekDepo+"/actions/runs" && len(q) > 1 {
 				t.Fatalf("son koşular süzgeçle okundu: %v", q)
 			}
@@ -299,11 +308,19 @@ func TestSuzgecinGizledigiKosu(t *testing.T) {
 		})
 		l["workflow_runs"] = append([]any{baska("head_sha", oncekiSHA), baska("head_branch", "production"), baska("event", "workflow_dispatch")}, hepsi...)
 		if k, err := i.Oku(t.Context(), girdi(anaSHA)); err != nil || k[0].Urun.KaynakSHA != anaSHA {
-			t.Fatalf("görünen %d: %v", gorunen, err)
+			t.Fatalf("görünen %q: %v", gorunen, err)
 		}
-		l["workflow_runs"] = hepsi[:1]
-		if _, err := i.Oku(t.Context(), girdi(anaSHA)); err == nil {
-			t.Fatal("olmayan koşu bulundu sayıldı")
+		// Koşulardan biri son listede de yoksa liste eksiktir. Kendiliğinden seçim de eski commit'e geçmez.
+		for j := range hepsi {
+			l["workflow_runs"] = hepsi[j : j+1]
+			if gorunen != "" && hepsi[j].(n)["name"] != gorunen {
+				continue // İkisi birlikte listeyi tamamlıyor.
+			}
+			for _, kaynak := range []string{anaSHA, ""} {
+				if _, err := i.Oku(t.Context(), girdi(kaynak)); err == nil || errors.Is(err, imaj.ErrCI) {
+					t.Fatalf("görünen %q, kaynak %.7s: eksik liste kabul edildi, hata %v", gorunen, kaynak, err)
+				}
+			}
 		}
 	}
 }

@@ -14,15 +14,19 @@
 package sunucu
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptrace"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/skylab-kulubu/skylab-infra/agent/docker"
@@ -50,7 +54,8 @@ type (
 	}
 	Isaret interface {
 		// Derleme sayfadaki derleme işaretidir (dpl=…); sayfa açılıp işaret bulunamazsa boş.
-		// Sayfa başka bir kodla yanıt verirse hata *YanitHatasi'dır; öbür hatalarda siteye ulaşılamamıştır.
+		// Sayfa başka bir kodla yanıt verirse hata *YanitHatasi'dır, bağlantıdan sonra yanıt gelmezse ErrYanitYok;
+		// öbür hatalarda siteye ulaşılamamıştır.
 		Derleme(ctx context.Context, adres string) (string, error)
 	}
 	Iz interface {
@@ -168,8 +173,27 @@ func (d *Denetci) uygulama(ctx context.Context, t *toplayici, u politika.Urun) (
 	return a, true
 }
 
+// acilisDenemesi düzeltme yayınında yeniden başlayan görevin kaç kez daha okunacağıdır (beş saniye arayla bir dakika).
+const acilisDenemesi = 12
+
+// aciliyor hiçbir görev sağlıksız değilken en az birinin daha açılmakta olduğunu söyler.
+func aciliyor(g []docker.Gorev) bool {
+	var acilan bool
+	for _, x := range g {
+		switch x.Saglik {
+		case "healthy", "yok":
+		case "starting", docker.KapYok:
+			acilan = true
+		default:
+			return false
+		}
+	}
+	return acilan
+}
+
 // gorevler koşan görevlerin tek bir özette ve sağlıklı olduğunu denetler ve o özeti verir. beklenen boşsa özetin hangisi
-// olduğuna çağıran bakar. sagliksizOlabilir ise görevlerin eksik ya da sağlıksız olması yalnız bilgidir.
+// olduğuna çağıran bakar. sagliksizOlabilir ise görevlerin eksik ya da sağlıksız olması yalnız bilgidir. Canlı kipte o
+// zaman yeniden başlayan görev hemen bozuk sayılmaz, kısa süre yeniden okunur.
 func (d *Denetci) gorevler(ctx context.Context, t *toplayici, u politika.Urun, beklenen string, sagliksizOlabilir bool) string {
 	kotu, gecici, okunamadi := t.kotu, t.gecici, t.okunamadi
 	if sagliksizOlabilir {
@@ -177,6 +201,14 @@ func (d *Denetci) gorevler(ctx context.Context, t *toplayici, u politika.Urun, b
 		kotu, gecici, okunamadi = bozuk, bozuk, bozuk
 	}
 	g, err := d.Docker.KosanGorevler(ctx, u.Uygulama, u.Imaj)
+	for n := 0; n < acilisDenemesi && sagliksizOlabilir && t.canli && err == nil && aciliyor(g); n++ {
+		select {
+		case <-ctx.Done():
+			err = ctx.Err()
+		case <-time.After(d.SaglikAraligi):
+			g, err = d.Docker.KosanGorevler(ctx, u.Uygulama, u.Imaj)
+		}
+	}
 	if err != nil {
 		t.okunamadi("koşan görevler okunamadı (%s)", hataSinifi(err))
 		return ""
@@ -435,7 +467,8 @@ func swarmDurumu(s string) string {
 }
 
 // disSaglik dış sağlık adresini üç kez art arda dener (bir düşüş sayacı sıfırlar; en çok dokuz deneme). Canlı kipte
-// bağlantının kurulamaması sitenin yanıtı değildir: sonuç geçicidir, çağıran süresi dolana dek yineler.
+// bağlantının kurulamaması sitenin yanıtı değildir: sonuç geçicidir, çağıran süresi dolana dek yineler. Bağlantı kurulup
+// yanıt gelmemesi ise yanlış bir kod gibi sitenin arızasıdır.
 func (d *Denetci) disSaglik(ctx context.Context, t *toplayici, u politika.Urun) {
 	if u.Saglik == "" {
 		return
@@ -444,7 +477,7 @@ func (d *Denetci) disSaglik(ctx context.Context, t *toplayici, u politika.Urun) 
 		t.kotu("dış sağlık denetçisi yok")
 		return
 	}
-	ardisik, son := 0, 0
+	ardisik, son := 0, ""
 	for deneme := 0; deneme < 9 && ardisik < 3; deneme++ {
 		if deneme > 0 && d.SaglikAraligi > 0 {
 			select {
@@ -455,11 +488,13 @@ func (d *Denetci) disSaglik(ctx context.Context, t *toplayici, u politika.Urun) 
 			}
 		}
 		kod, err := d.Saglik.Kod(ctx, u.Saglik)
-		son = kod
+		if son = strconv.Itoa(kod); err != nil {
+			son = "yanıt yok"
+		}
 		switch {
 		case err == nil && kod == u.SaglikKod:
 			ardisik++
-		case err != nil && t.canli:
+		case err != nil && t.canli && !errors.Is(err, ErrYanitYok):
 			t.baglanilamadi("dış sağlık adresine bağlanılamadı")
 			return
 		default:
@@ -469,14 +504,14 @@ func (d *Denetci) disSaglik(ctx context.Context, t *toplayici, u politika.Urun) 
 	if ardisik >= 3 {
 		t.iyi("dış sağlık 3/3 (%d)", u.SaglikKod)
 	} else {
-		t.kotu("dış sağlık art arda 3 kez %d vermedi (son %d)", u.SaglikKod, son)
+		t.kotu("dış sağlık art arda 3 kez %d vermedi (son: %s)", u.SaglikKod, son)
 	}
 }
 
 // derlemeIsareti ön yüzün dışarıya plandaki kaynak commit'ten derlenmiş sayfayı verdiğini doğrular: iki kez art arda,
 // en çok dokuz deneme (start-first dağıtımda eski görev birkaç saniye daha yanıt verebilir). Yayın öncesi derlemenin
 // commit'i planda olmadığı için geri dönüşte bakılmaz. kaynak boşsa (yayından önce) herhangi bir işaret yeter. Canlı kipte
-// siteye bağlanılamaması geçicidir, yanlış yanıt düşüştür.
+// siteye bağlanılamaması geçicidir, yanlış yanıt ya da bağlantıdan sonra gelmeyen yanıt düşüştür.
 func (d *Denetci) derlemeIsareti(ctx context.Context, t *toplayici, u politika.Urun, kaynak string) {
 	if u.Isaretli == "" {
 		return
@@ -502,7 +537,7 @@ func (d *Denetci) derlemeIsareti(ctx context.Context, t *toplayici, u politika.U
 		}
 		ardisik = 0
 		var yanit *YanitHatasi
-		if err != nil && !errors.As(err, &yanit) && t.canli {
+		if err != nil && !errors.As(err, &yanit) && !errors.Is(err, ErrYanitYok) && t.canli {
 			t.baglanilamadi("sayfaya bağlanılamadı")
 			return
 		}
@@ -526,6 +561,9 @@ func (d *Denetci) derlemeIsareti(ctx context.Context, t *toplayici, u politika.U
 
 // HTTPSaglik dış sağlık adresini ve ön yüzün sayfasını GET ile dener; yönlendirme izlenmez.
 type HTTPSaglik struct{ HTTP *http.Client }
+
+// ErrYanitYok siteye bağlanıldığını ama yanıtın gelmediğini (ya da yarıda kaldığını) söyler.
+var ErrYanitYok = errors.New("bağlantı kuruldu, yanıt gelmedi")
 
 // Kod adresin HTTP kodudur.
 func (h HTTPSaglik) Kod(ctx context.Context, adres string) (int, error) {
@@ -556,7 +594,7 @@ func (h HTTPSaglik) Derleme(ctx context.Context, adres string) (string, error) {
 	}
 	b, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 	if err != nil {
-		return "", err
+		return "", cmp.Or(ctx.Err(), ErrYanitYok)
 	}
 	if m := reDerleme.FindSubmatch(b); m != nil {
 		return string(m[1]), nil
@@ -571,11 +609,18 @@ func (h HTTPSaglik) al(ctx context.Context, adres string) (*http.Response, error
 	}
 	k := *c
 	k.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, adres, nil)
+	var baglandi atomic.Bool
+	izle := &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { baglandi.Store(true) }}
+	req, err := http.NewRequestWithContext(httptrace.WithClientTrace(ctx, izle), http.MethodGet, adres, nil)
 	if err != nil {
 		return nil, err
 	}
-	return k.Do(req)
+	req.Close = true // Her deneme yeni bağlantı kurar. Eski bir bağlantı ağ kesintisini yanıtsız site gibi gösterirdi.
+	res, err := k.Do(req)
+	if err != nil && baglandi.Load() {
+		return nil, cmp.Or(ctx.Err(), ErrYanitYok)
+	}
+	return res, err
 }
 
 // GeriAlma, doğrulama düşerse ne yapılacağıdır. Göçsüz üründe ajan kendisi önceki özete döner (imaj alanı + dağıtım +

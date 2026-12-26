@@ -217,10 +217,10 @@ Kilit terfiden sonra da beklenirse kayda bir kez daha `queued` yazılır. Bu bir
 beklendiğini görür, toplu yayın `success` ya da `failure` gelene dek beklemeyi sürdürür.
 
 **Süreler** ürün başınadır (`uygula.UrunSureleri`). Göçsüz üründe yeni özet için en çok 10 dakika (dağıtım 4, yerleşme 4,
-doğrulama 2), tutmazsa geri dönüş için ayrıca 10 dakika. Yanlış yanıt düşüştür. Görevler yeni özette sağlıklıyken yalnız
-siteye dışarıdan bağlanılamıyorsa 10 dakikanın sonuna dek yinelenir ve geri dönülmez: eski imaj da aynı kesintinin
-arkasında kalırdı. Süre dolarsa yayın yarım kalmış sayılır, insan bakar. Süreler ajanın o işe başladığı andan sayılır,
-kapalı kaldığı zaman sayılmaz.
+doğrulama 2), tutmazsa geri dönüş için ayrıca 10 dakika. Yanlış yanıt düşüştür; siteye bağlanılıp yanıt alınamaması da
+öyle sayılır. Görevler yeni özette sağlıklıyken yalnız siteye dışarıdan bağlanılamıyorsa 10 dakikanın sonuna dek
+yinelenir ve geri dönülmez: eski imaj da aynı kesintinin arkasında kalırdı. Süre dolarsa yayın yarım kalmış sayılır,
+insan bakar. Süreler ajanın o işe başladığı andan sayılır, kapalı kaldığı zaman sayılmaz.
 
 **Dokploy kuyruğu** bütün uygulamalar için ortaktır ve dağıtımları tek tek işler. Ajan isteğinden sonra araya başka bir
 uygulama girerse sırada geçen süre yukarıdaki sürelerden sayılmaz. Sıra 5 dakikada gelmezse ya da Dokploy isteği
@@ -235,7 +235,8 @@ geri alma) yine de çıkabilir; tutmazsa düşen imaja değil koşan özete dön
 yayını başlatırken konan açık bir işaretle çıkar (`"duzeltme": true`); onaylayan kişi onu onay metninde görür. İşaretli
 üründe yayından önceki görev ve site sağlığı yalnız bilgi olarak yazılır, hiç koşan görev olmaması da yayını durdurmaz.
 İşaret yalnız ölçülen sağlık kötüyse geçerlidir: görevler ve site sağlıklıysa hazırlık düşer, siteye bağlanılamıyorsa
-beklenir.
+beklenir. Bağlantıyı kurup yanıt vermeyen site ölçülmüş sayılır ve kötüdür. Yeniden başlayan bir görev en çok bir dakika
+boyunca yeniden okunur, ancak o sürede açılamazsa işareti geçerli kılar.
 Yayın tutmazsa ajan kendiliğinden geri dönmez: eski imaj da bozuktu, durur ve insan bakar. Öbür kapılar (özetler, imaj
 alanı, dalın izi, Dokploy kuyruğu) ve yayından sonraki denetimler aynen kalır. Toplu yayın sihirbazı hatta alınmış bir
 ürünü yayımlamaz; bozuk siteyi düzeltmenin olağan yolu budur.

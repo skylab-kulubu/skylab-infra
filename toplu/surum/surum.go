@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/skylab-kulubu/skylab-infra/toplu/hazirlik"
 )
@@ -89,7 +90,13 @@ var basliklar = [bolumSayisi]string{"Kırıcı değişiklikler", "Yeni", "Düzel
 
 func (c Commit) satir() (bolum, string) {
 	konu, govde, _ := strings.Cut(c.Mesaj, "\n")
-	konu = strings.TrimSpace(konu)
+	// Konu PR başlığından gelir ve onay metnine girer. Satırı bozan ya da yazıyı ters çeviren karakterler silinir.
+	konu = strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) {
+			return -1
+		}
+		return r
+	}, konu))
 	b, kapsam, aciklama := diger, "", konu
 	if m := konuBicimi.FindStringSubmatch(konu); m != nil {
 		kapsam, aciklama = m[2], m[4]

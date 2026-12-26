@@ -80,6 +80,7 @@ type Adim struct {
 
 type Sonuc struct {
 	HedefOzet, OncekiOzet string
+	SandboxSorunu         string // Yalnız geri almada dolabilir.
 }
 
 // GecerliDurum bilinmeyen bir sonucu bekleyen ya da başarısız koşudan
@@ -125,7 +126,10 @@ func gecerliSHA(s string) bool {
 //
 // ileri, main'e kaynaktan sonra giren commit'lerdir. Sandbox kaynağı ya da
 // bunlardan birini çalıştırmalı. Eski kopya da sağlıklı yanıt verebilir.
-func Denetle(ctx context.Context, o Okuyucu, kaynakSHA string, ileri ...string) (Sonuc, error) {
+//
+// geriAl ise sandbox'ın şu anki hali yalnız bilgidir. Main'deki bozuk bir
+// commit sandbox'ı düşürdüğünde eski kaynağa dönmek kapanmamalı.
+func Denetle(ctx context.Context, o Okuyucu, kaynakSHA string, geriAl bool, ileri ...string) (Sonuc, error) {
 	if !gecerliSHA(kaynakSHA) {
 		return Sonuc{}, errors.New("kaynak tam SHA olmalı")
 	}
@@ -159,19 +163,25 @@ func Denetle(ctx context.Context, o Okuyucu, kaynakSHA string, ileri ...string) 
 	if err := o.Dogrula(ctx, kaynakSHA, hedef); err != nil {
 		return Sonuc{}, kapi.Imza.Hata(errors.New("aday imajın imzası veya kaynağı doğrulanamadı"))
 	}
-	kod, err := o.Saglik(ctx, sandbox)
-	if err != nil || kod != http.StatusOK {
-		return Sonuc{}, kapi.Sandbox.Hata(errors.New("SkyMail sandbox sağlık denetimi geçmedi"))
-	}
-	kosan, err := o.Derleme(ctx, sayfa)
-	if err != nil || kosan != kaynakSHA && !slices.Contains(ileri, kosan) {
-		return Sonuc{}, kapi.Sandbox.Hata(errors.New("SkyMail sandbox kaynağı ya da main'de ondan sonrasını çalıştırmıyor"))
+	sorun := sandboxSorunu(ctx, o, kaynakSHA, ileri)
+	if sorun != "" && !geriAl {
+		return Sonuc{}, kapi.Sandbox.Hata(errors.New("SkyMail sandbox " + sorun))
 	}
 	onceki, err := ozetOku(ctx, o, "production")
 	if err != nil {
 		return Sonuc{}, kapi.Imaj.Hata(err)
 	}
-	return Sonuc{HedefOzet: hedef, OncekiOzet: onceki}, nil
+	return Sonuc{HedefOzet: hedef, OncekiOzet: onceki, SandboxSorunu: sorun}, nil
+}
+
+func sandboxSorunu(ctx context.Context, o Okuyucu, kaynakSHA string, ileri []string) string {
+	if kod, err := o.Saglik(ctx, sandbox); err != nil || kod != http.StatusOK {
+		return "sağlık denetimi geçmedi"
+	}
+	if kosan, err := o.Derleme(ctx, sayfa); err != nil || kosan != kaynakSHA && !slices.Contains(ileri, kosan) {
+		return "kaynağı ya da main'de ondan sonrasını çalıştırmıyor"
+	}
+	return ""
 }
 
 // sonKosu aynı iş akışının en son koşusunu ve o koşunun son denemesini

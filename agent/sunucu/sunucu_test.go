@@ -1,12 +1,17 @@
 package sunucu
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/skylab-kulubu/skylab-infra/agent/docker"
 	"github.com/skylab-kulubu/skylab-infra/agent/dokploy"
@@ -25,10 +30,15 @@ type sahte struct {
 	dagitimOkuma                            int
 	prod                                    string                 // GHCR :production; boşsa ozet
 	gorevler                                []docker.Gorev         // boşsa ozet'te iki görev
+	gorevAn                                 func(okuma int) string // doluysa görevin okumadaki sağlığı; boş metin: healthy
+	gorevOkuma                              int
 	sayfa                                   func() (string, error) // nil ise kaynakSHA
 }
 
 var kaynakSHA = strings.Repeat("c", 40)
+
+// yanitsiz sahte sitenin bağlantıyı kurup yanıt vermediği denemedir.
+const yanitsiz = -1
 
 func (s *sahte) UygulamaBul(_ context.Context, ad string) (dokploy.Uygulama, error) {
 	if s.uygulamaHatasi != nil {
@@ -44,6 +54,13 @@ func (s *sahte) Servis(context.Context, string) (docker.Servis, error) {
 	return docker.Servis{Imaj: "ghcr.io/skylab-kulubu/skymail-frontend@" + s.ozet, Guncelleme: s.guncelleme}, s.dockerHatasi
 }
 func (s *sahte) KosanGorevler(context.Context, string, string) ([]docker.Gorev, error) {
+	if s.gorevOkuma++; s.gorevAn != nil {
+		g := docker.Gorev{Ozet: s.ozet, Saglik: cmp.Or(s.gorevAn(s.gorevOkuma), "healthy")}
+		if g.Saglik == docker.KapYok {
+			g.Ozet = ""
+		}
+		return []docker.Gorev{g, {Ozet: s.ozet, Saglik: cmp.Or(s.saglik, "healthy")}}, nil
+	}
 	if s.gorevler != nil {
 		return s.gorevler, nil
 	}
@@ -60,6 +77,9 @@ func (s *sahte) Kod(context.Context, string) (int, error) {
 		return 0, errors.New("dial tcp 192.0.2.1:443")
 	}
 	s.n++
+	if s.kodlar[s.n-1] == yanitsiz {
+		return 0, ErrYanitYok
+	}
 	return s.kodlar[s.n-1], nil
 }
 func (s *sahte) Derleme(context.Context, string) (string, error) {
@@ -351,6 +371,10 @@ func TestDisOnceBaglanti(t *testing.T) {
 		"sayfada işaret yok":     {iyi, sayfa("", nil), false, false},
 		"sayfa 500":              {iyi, sayfa("", &YanitHatasi{500}), false, false},
 		"sayfaya bağlanılamıyor": {iyi, sayfa("", errors.New("dial tcp 192.0.2.1:443")), false, true},
+		"yanıt gelmiyor":         {slices.Repeat([]int{yanitsiz}, 9), nil, false, false},
+		"bir kez yanıt gelmedi":  {[]int{200, 200, yanitsiz, 200, 200, 200}, nil, true, false},
+		"yanıtsız, sonra kopuk":  {[]int{yanitsiz, yanitsiz}, nil, false, true},
+		"sayfa yanıt vermiyor":   {iyi, sayfa("", ErrYanitYok), false, false},
 	} {
 		s := &sahte{kodlar: tc.kodlar, sayfa: tc.sayfa}
 		r := (&Denetci{Saglik: s, Isaret: s}).YazimOncesi(t.Context(), u, plan.Urun{})
@@ -439,6 +463,14 @@ func TestDuzeltmeYayini(t *testing.T) {
 			}
 		}
 	}
+	// Bağlantıyı kuran ama yanıt vermeyen site ölçülmüştür: düzeltme çıkar, olağan yayın çıkmaz.
+	for _, duzeltme := range []bool{true, false} {
+		s := &sahte{ozet: eski, prod: eski, alan: etiket, saglik: "healthy", kodlar: slices.Repeat([]int{yanitsiz}, 9)}
+		r := (&Denetci{Dokploy: s, Docker: s, GHCR: s, Saglik: s, Isaret: s}).Hazirlik(t.Context(), u, plan.Urun{OncekiOzet: eski, HedefOzet: yeni, Duzeltme: duzeltme}, false)
+		if r.Gecti != duzeltme || r.Gecici {
+			t.Errorf("yanıtsız site, düzeltme=%v: geçti=%v geçici=%v\n%s", duzeltme, r.Gecti, r.Gecici, metin(r))
+		}
+	}
 	p := plan.Urun{Ad: u.Ad, OncekiOzet: eski, HedefOzet: yeni, KaynakSHA: kaynakSHA, Duzeltme: true}
 	if otomatik, satir := GeriAlma(u, p); otomatik || rapor.Temiz(satir.Ileti) != nil {
 		t.Errorf("otomatik=%v %q", otomatik, satir.Ileti)
@@ -481,6 +513,111 @@ func TestDisariYok(t *testing.T) {
 			t.Errorf("%s: %v\n%s", ad, r.DisariYok, metin(r))
 		}
 	}
+}
+
+// Yeniden başlayan görev kendi başına arıza değildir: kısa süre yeniden okunur. Açılırsa ve site de sağlıklıysa düzeltme
+// işareti geçersizdir, açılamazsa geçerlidir.
+func TestDuzeltmeYenidenBaslayanGorev(t *testing.T) {
+	u, _ := politika.UrunBul("skymail-frontend")
+	eski, yeni := "sha256:"+strings.Repeat("e", 64), "sha256:"+strings.Repeat("d", 64)
+	sonra := func(ilk, son string, n int) func(int) string {
+		return func(okuma int) string {
+			if okuma <= n {
+				return ilk
+			}
+			return son
+		}
+	}
+	for ad, tc := range map[string]struct {
+		an       func(int) string
+		duzeltme bool
+		gecti    bool
+		gecici   bool
+		okuma    int
+	}{
+		"sağlık denetimi başlıyor, açıldı": {sonra("starting", "", 5), true, false, false, 6},
+		"kabı açık değil, açıldı":          {sonra(docker.KapYok, "", 5), true, false, false, 6},
+		"son okumada açıldı":               {sonra("starting", "", acilisDenemesi), true, false, false, acilisDenemesi + 1},
+		"hep başlıyor":                     {sonra("starting", "", 99), true, true, false, acilisDenemesi + 1},
+		"kabı hiç açılmıyor":               {sonra(docker.KapYok, "", 99), true, true, false, acilisDenemesi + 1},
+		"açılırken sağlıksız":              {sonra("starting", "unhealthy", 2), true, true, false, 3},
+		"zaten sağlıksız":                  {sonra("unhealthy", "", 1), true, true, false, 1},
+		"olağan yayın beklemez":            {sonra("starting", "", 1), false, false, true, 1},
+	} {
+		s := &sahte{ozet: eski, alan: u.Imaj + ":production", gorevAn: tc.an, kodlar: []int{200, 200, 200}}
+		r := (&Denetci{Dokploy: s, Docker: s, GHCR: s, Saglik: s, Isaret: s}).Hazirlik(t.Context(), u, plan.Urun{OncekiOzet: eski, HedefOzet: yeni, Duzeltme: tc.duzeltme}, false)
+		if r.Gecti != tc.gecti || r.Gecici != tc.gecici || s.gorevOkuma != tc.okuma {
+			t.Errorf("%s: geçti=%v geçici=%v, %d okuma\n%s", ad, r.Gecti, r.Gecici, s.gorevOkuma, metin(r))
+		}
+	}
+	// Yanında sağlıksız bir görev varsa arıza ölçülmüştür, beklenmez.
+	bozuk := &sahte{ozet: eski, alan: u.Imaj + ":production", saglik: "unhealthy", gorevAn: sonra("starting", "", 99), kodlar: []int{200, 200, 200}}
+	if r := (&Denetci{Dokploy: bozuk, Docker: bozuk, GHCR: bozuk, Saglik: bozuk, Isaret: bozuk}).Hazirlik(t.Context(), u, plan.Urun{OncekiOzet: eski, HedefOzet: yeni, Duzeltme: true}, false); !r.Gecti || bozuk.gorevOkuma != 1 {
+		t.Errorf("biri sağlıksız: %d okuma\n%s", bozuk.gorevOkuma, metin(r))
+	}
+	// Beklerken iş iptal edilirse görevler ölçülmemiştir.
+	ctx, iptal := context.WithCancel(t.Context())
+	s := &sahte{ozet: eski, alan: u.Imaj + ":production", kodlar: []int{200, 200, 200}, gorevAn: func(int) string { iptal(); return "starting" }}
+	d := &Denetci{Dokploy: s, Docker: s, GHCR: s, Saglik: s, Isaret: s, SaglikAraligi: time.Hour}
+	if r := d.Hazirlik(ctx, u, plan.Urun{OncekiOzet: eski, HedefOzet: yeni, Duzeltme: true}, false); r.Gecti || !r.Gecici {
+		t.Errorf("iptal: %s", metin(r))
+	}
+}
+
+// Bağlantı kurulup yanıt gelmemesi sitenin arızasıdır, bağlanamamak değildir.
+func TestYanitYok(t *testing.T) {
+	bekle := make(chan struct{})
+	var asili atomic.Bool
+	site := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/yarim" { // Başlık gelir, gövde gelmez.
+			w.WriteHeader(200)
+			w.(http.Flusher).Flush()
+			<-bekle
+		}
+		if asili.Load() {
+			<-bekle
+		}
+	}))
+	site.EnableHTTP2 = true
+	site.StartTLS()
+	t.Cleanup(site.Close)
+	t.Cleanup(func() { close(bekle) })
+	tasiyici := site.Client().Transport.(*http.Transport)
+	h := HTTPSaglik{HTTP: &http.Client{Transport: tasiyici, Timeout: 300 * time.Millisecond}}
+	yanitYok := func(ad string, want bool, err error) {
+		t.Helper()
+		if err == nil || errors.Is(err, ErrYanitYok) != want {
+			t.Errorf("%s: %v", ad, err)
+		}
+	}
+	if kod, err := h.Kod(t.Context(), site.URL); err != nil || kod != 200 {
+		t.Fatalf("%d %v", kod, err)
+	}
+	_, err := h.Derleme(t.Context(), site.URL+"/yarim")
+	yanitYok("yarım sayfa", true, err)
+	asili.Store(true)
+	for range 2 {
+		_, err = h.Kod(t.Context(), site.URL)
+		yanitYok("asılı site", true, err)
+		_, err = h.Derleme(t.Context(), site.URL)
+		yanitYok("asılı sayfa", true, err)
+	}
+	ctx, iptal := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer iptal()
+	_, err = h.Kod(ctx, site.URL)
+	yanitYok("iş iptal edildi", false, err)
+	// Önceki bağlantı açık kalsaydı ağ kesintisi asılı site gibi görünürdü.
+	asili.Store(false)
+	if _, err := h.Kod(t.Context(), site.URL); err != nil {
+		t.Fatal(err)
+	}
+	asili.Store(true)
+	tasiyici.DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) { <-ctx.Done(); return nil, ctx.Err() }
+	_, err = h.Kod(t.Context(), site.URL)
+	yanitYok("bağlantı zaman aşımı", false, err)
+	tasiyici.DialContext = nil
+	_, err = h.Kod(t.Context(), "https://127.0.0.1:1")
+	yanitYok("bağlantı reddedildi", false, err)
 }
 
 // Geri dönüşte yeniden dağıtım istenmemiş olabilir: son Dokploy kaydı düşen yayınındır, Swarm kendisi dönmüştür.
