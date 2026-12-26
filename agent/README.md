@@ -216,11 +216,15 @@ Toplu yayın kaydı için adımlar:
 Kilit terfiden sonra da beklenirse kayda bir kez daha `queued` yazılır. Bu bir sonuç değildir: yayına bakan neyin
 beklendiğini görür, toplu yayın `success` ya da `failure` gelene dek beklemeyi sürdürür.
 
-**Süreler** ürün başınadır (`uygula.UrunSureleri`). Göçsüz üründe yeni özet için en çok 10 dakika (dağıtım 4, yerleşme 4,
-doğrulama 2), tutmazsa geri dönüş için ayrıca 10 dakika. Yanlış yanıt düşüştür; siteye bağlanılıp yanıt alınamaması da
+**Süreler** ürün başınadır (`uygula.UrunSureleri`). Göçsüz üründe yeni özet için 10 dakika (dağıtım 4, yerleşme 4,
+doğrulama 2), tutmazsa geri dönüş için ayrıca 10 dakika. Bu kesin bir sınır değildir: başlamış bir denetim ortasında
+kesilmez, yanıt vermeyen bir sitede süre yaklaşık 3 dakika aşılabilir. Yanlış yanıt düşüştür; siteye bağlanılıp yanıt alınamaması da
 öyle sayılır. Görevler yeni özette sağlıklıyken yalnız siteye dışarıdan bağlanılamıyorsa 10 dakikanın sonuna dek
 yinelenir ve geri dönülmez: eski imaj da aynı kesintinin arkasında kalırdı. Süre dolarsa yayın yarım kalmış sayılır,
 insan bakar. Süreler ajanın o işe başladığı andan sayılır, kapalı kaldığı zaman sayılmaz.
+
+Site kaydı ileride Cloudflare vekiline alınırsa "yanıt yok arızadır" kuralı yeniden düşünülmeli: bağlantıyı o zaman site
+değil vekil kurar, vekil ile sunucu arasındaki kesinti de sitenin arızası gibi görünür.
 
 **Dokploy kuyruğu** bütün uygulamalar için ortaktır ve dağıtımları tek tek işler. Ajan isteğinden sonra araya başka bir
 uygulama girerse sırada geçen süre yukarıdaki sürelerden sayılmaz. Sıra 5 dakikada gelmezse ya da Dokploy isteği

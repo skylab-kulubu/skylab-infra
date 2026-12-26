@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/skylab-kulubu/skylab-infra/agent/docker"
@@ -512,6 +513,44 @@ func TestDisariYok(t *testing.T) {
 		if r := d.Dogrulama(t.Context(), u, plan.Urun{HedefOzet: yeni, KaynakSHA: kaynakSHA}, 7, false); r.DisariYok != tc.bek {
 			t.Errorf("%s: %v\n%s", ad, r.DisariYok, metin(r))
 		}
+	}
+}
+
+// asiliSite bağlantıyı kurar ama yanıt vermez; her deneme HTTPSaglik'ın zaman aşımı kadar sürer.
+type asiliSite struct{ saglik, sayfa int }
+
+func (s *asiliSite) Kod(context.Context, string) (int, error) {
+	s.saglik++
+	time.Sleep(15 * time.Second)
+	return 0, ErrYanitYok
+}
+
+func (s *asiliSite) Derleme(context.Context, string) (string, error) {
+	s.sayfa++
+	time.Sleep(15 * time.Second)
+	return "", ErrYanitYok
+}
+
+// Yayından sonra site asılı kalırsa dokuz denemelik tek bir denetim yeter, geri dönüş sayfa denetimini beklemez. Gölgede
+// kimse beklemediği için ikisi de yazılır.
+func TestAsiliSiteSuresi(t *testing.T) {
+	u, _ := politika.UrunBul("skymail-frontend")
+	yeni := "sha256:" + strings.Repeat("d", 64)
+	const denetim = 9*15*time.Second + 8*5*time.Second
+	for golge, want := range map[bool]struct {
+		sayfa int
+		sure  time.Duration
+	}{false: {0, denetim}, true: {9, 2 * denetim}} {
+		synctest.Test(t, func(t *testing.T) {
+			s := &sahte{ozet: yeni, alan: u.Imaj + "@" + yeni, guncelleme: "completed", dagitim: "done", saglik: "healthy"}
+			site := &asiliSite{}
+			d := &Denetci{Dokploy: s, Docker: s, GHCR: s, Saglik: site, Isaret: site, Iz: s, SaglikAraligi: 5 * time.Second}
+			bas := time.Now()
+			r := d.Dogrulama(t.Context(), u, plan.Urun{HedefOzet: yeni, KaynakSHA: kaynakSHA}, 7, golge)
+			if sure := time.Since(bas); r.Gecti || r.Gecici || site.saglik != 9 || site.sayfa != want.sayfa || sure != want.sure {
+				t.Errorf("gölge=%v: geçti=%v geçici=%v, %d sağlık ve %d sayfa denemesi, %s", golge, r.Gecti, r.Gecici, site.saglik, site.sayfa, sure)
+			}
+		})
 	}
 }
 

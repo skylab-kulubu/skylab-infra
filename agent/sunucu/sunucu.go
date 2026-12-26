@@ -384,8 +384,10 @@ func (d *Denetci) Dogrulama(ctx context.Context, u politika.Urun, p plan.Urun, k
 	if t.s.Gecici {
 		return t.s
 	}
-	d.disSaglik(ctx, t, u)
-	d.derlemeIsareti(ctx, t, u, p.KaynakSHA)
+	// Canlı kipte sağlığı düşen sitenin sayfasına bakılmaz: asılı site geri dönüşü bir denetim daha bekletirdi.
+	if dustu := d.disSaglik(ctx, t, u); golge || !dustu {
+		d.derlemeIsareti(ctx, t, u, p.KaynakSHA)
+	}
 	// En sonda, canlı kipte yalnız gerisi geçtiyse: çağıran yinelerken GitHub'ın kimliksiz okuma sınırı dolmasın.
 	iz := fmt.Sprintf("(toplu %d)", kosu)
 	if d.Iz != nil && (golge || t.s.Gecti) {
@@ -468,14 +470,15 @@ func swarmDurumu(s string) string {
 
 // disSaglik dış sağlık adresini üç kez art arda dener (bir düşüş sayacı sıfırlar; en çok dokuz deneme). Canlı kipte
 // bağlantının kurulamaması sitenin yanıtı değildir: sonuç geçicidir, çağıran süresi dolana dek yineler. Bağlantı kurulup
-// yanıt gelmemesi ise yanlış bir kod gibi sitenin arızasıdır.
-func (d *Denetci) disSaglik(ctx context.Context, t *toplayici, u politika.Urun) {
+// yanıt gelmemesi ise yanlış bir kod gibi sitenin arızasıdır. Denetim düştüyse dustu doğrudur, bağlanılamaması düşüş
+// değildir.
+func (d *Denetci) disSaglik(ctx context.Context, t *toplayici, u politika.Urun) (dustu bool) {
 	if u.Saglik == "" {
-		return
+		return false
 	}
 	if d.Saglik == nil {
 		t.kotu("dış sağlık denetçisi yok")
-		return
+		return true
 	}
 	ardisik, son := 0, ""
 	for deneme := 0; deneme < 9 && ardisik < 3; deneme++ {
@@ -483,7 +486,7 @@ func (d *Denetci) disSaglik(ctx context.Context, t *toplayici, u politika.Urun) 
 			select {
 			case <-ctx.Done():
 				t.kotu("dış sağlık yarıda kaldı")
-				return
+				return true
 			case <-time.After(d.SaglikAraligi):
 			}
 		}
@@ -496,16 +499,17 @@ func (d *Denetci) disSaglik(ctx context.Context, t *toplayici, u politika.Urun) 
 			ardisik++
 		case err != nil && t.canli && !errors.Is(err, ErrYanitYok):
 			t.baglanilamadi("dış sağlık adresine bağlanılamadı")
-			return
+			return false
 		default:
 			ardisik = 0
 		}
 	}
-	if ardisik >= 3 {
-		t.iyi("dış sağlık 3/3 (%d)", u.SaglikKod)
-	} else {
+	if ardisik < 3 {
 		t.kotu("dış sağlık art arda 3 kez %d vermedi (son: %s)", u.SaglikKod, son)
+		return true
 	}
+	t.iyi("dış sağlık 3/3 (%d)", u.SaglikKod)
+	return false
 }
 
 // derlemeIsareti ön yüzün dışarıya plandaki kaynak commit'ten derlenmiş sayfayı verdiğini doğrular: iki kez art arda,
