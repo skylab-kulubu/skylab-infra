@@ -107,11 +107,24 @@ yazılır: ağ hatası metni sunucunun yerel adresini taşıyabilir.
     "production_son": "<production dalındaki son göç, 14 hane>",
     "yeni": [{"surum": "<14 hane>", "sha256": "<göç dosyası, 64>", "kilit": ["mail_queue"], "agir": true,
               "dogrulama": "SELECT CASE WHEN … THEN 1 ELSE 0 END;"}],
+    "onceki_acilir": true,
+    "taban": "<14 hane>",
+    "arada": [{"surum": "<14 hane>", "sha256": "…", "dogrulama": "…", "kaynakta_yok": true}],
     "yasak": [{"surum": "<14 hane>", "dogrulama": "…"}]
   }
   ```
 
-  `yeni` boşsa yayın göç taşımaz. `kilit` dosyanın kilit başlığındaki tablolardır; yoksa ajan veritabanının tamamına
+  `yeni`, kaynakta olup production dalında olmayan göçlerdir. `onceki_acilir`: production'daki imajın kendisinden yeni
+  şemayla açıldığı kaynağından doğrulandı; yazılmamışsa geri alma metni bunu güvence olarak yazmaz.
+
+  `arada` ve `taban` yalnız yarım kalmış bir yayından sonra gerekir. Production dalı ilerlemiş ama sunucuya yazılmamış,
+  yarım kalan göçün kaydı bir öncekine onarılmış ya da dal geri alınmış olabilir; göçler geri alınmadığı için veritabanı o
+  sırada production dalının gerisinde ya da ilerisindedir. `arada`, son doğrulanmış yayından bu yana araya giren ve `yeni`de
+  olmayan göçleri, `taban` onlardan önceki son göçü taşır. Göç kaydı `taban`da (yoksa `production_son`da) ya da `arada` ve
+  `yeni`deki göçlerden birinde olmalıdır; yayın, kayıttan sonraki ve kaynakta olan göçleri uygular. Kayıt `kaynakta_yok`
+  işaretli bir göçteyken ondan yeni bir göç yayınlanamaz: göç aracı kaldığı yeri kaynakta bulamaz.
+
+  Öbür alanlar her listede aynıdır. `kilit` dosyanın kilit başlığındaki tablolardır; yoksa ajan veritabanının tamamına
   bakar. `agir` göç, kilit kurallarından gerekçeyle muaf tutulmuş ya da o denetimden geçmemiştir. `yasak` bu yayında
   gitmemesi gereken göçlerdir. `dogrulama` göçün `<sürüm>.verify.sql` dosyasının metnidir ve zorunludur; blok yorum,
   ters bölü ve satır sonu ile sekme dışında denetim karakteri taşıyamaz.
@@ -127,18 +140,23 @@ uygulandığına bakar. Kapılar hazırlıkta ve ilk yazımdan hemen önce koşa
 
 | Kapı | Tutmazsa |
 |---|---|
-| Göç kaydı temiz ve production dalındaki son göçte ya da bu yayının göçlerinden birinde | durur |
+| Göç kaydı temiz ve planın bildiği sürümlerden birinde (`production_son`, `yeni`, varsa `taban` ve `arada`) | durur |
 | O sürüme kadar olan göçlerin doğrulama sorgusu 1, sonrakilerin 0; yasak göçlerin 0 | durur |
+| Önceki imajın yeni şemayla açıldığı kaynağından doğrulanmış (`onceki_acilir`) | durur |
 | Göç kipi (`DATABASE_MIGRATIONS_MODE`) hem koşan serviste hem Dokploy kaydında `apply` | durur |
-| Docker'ın diskinde en az 15 GB boş | durur |
+| Docker'ın diskinde ve dökümlerin diskinde en az 15 GB boş | durur |
 | Döküm alınabilir: `age` kurulu, alıcı dosyasında tek bir açık anahtar var | durur |
-| Beş dakikadan uzun açık işlem, göçün tablolarında beş saniyeden eski kilit, o an kurulan indeks yok | bekler |
+| Beş dakikadan uzun açık işlem, göçün tablolarında ve göç kaydında beş saniyeden eski kilit, o an kurulan indeks yok | bekler |
 | Tamamlanmamış indeks yok | durur |
 | Göçlerin tahmini süresinin iki katı, sağlık denetiminin yeni göreve tanıdığı süreye sığıyor | durur |
 | Kilit kurallarından muaf göç 64 MB'tan büyük tabloya dokunmuyor | durur |
 
-Kaydın "bu yayının göçlerinden birinde" olması, önceki bir deneme göçleri uygulayıp düştüğünde olur: göçler geri alınmaz,
-veritabanı ileride kalır. Göç taşımayan yayında yalnız ilk iki kapı koşar.
+Kayıt production dalından iki yönde ayrılabilir. Önceki bir deneme göçleri uygulayıp düşmüşse veritabanı ileridedir (göçler
+geri alınmaz); dal ilerleyip sunucuya yazılmamışsa geridedir. Yayın kayıttan sonraki göçleri uygular; uygulanacak göç yoksa
+yalnız ilk iki kapı koşar. Bozuk bir doğrulama sorgusu beklemekle düzelmez, yayını durdurur.
+
+Gölge kipte ortak kilit ajanda değildir ve bir okuma sihirbazın koşan göçünü bekletebilir: ajan her sorgudan önce kilidin
+boş olduğuna bakar, doluysa sorguyu göndermez.
 
 Dağıtımdan sonra kayıt planın son göçünde ve temiz olmalı, her göçün doğrulama sorgusu 1 vermeli, tamamlanmamış indeks
 kalmamalı. Göç yarıda kalırsa (kayıt "dirty", aracın kilidi boş) ajan sürenin dolmasını beklemeden durur.
@@ -172,7 +190,7 @@ THEN 1 ELSE 0 END;
 ```
 
 Göç dosyasındaki `-- kilit: tablo1, tablo2` başlığı, göçün dokunduğu var olan tabloları söyler. Ajan uzun işlem ve kilit
-denetimini o tablolarla sınırlar; başlık yoksa veritabanının bütün tablolarına bakar.
+denetimini o tablolarla sınırlar; başlık yoksa ya da başlıktaki bir tablo veritabanında yoksa bütün tablolara bakar.
 
 ## Yayın öncesi döküm
 
@@ -181,8 +199,10 @@ başlarken döküm bir saatten eskiyse ya da dosyası değişmişse yenisi alın
 `age`'e akar, alıcı gece yedeğininkidir (`/etc/skylab-db-backup/age-recipient.txt`) ve özel anahtar sunucuda yoktur. Aynı
 akış `pg_restore -l`'ye de verilir; ürünün tablolarının verisi listede yoksa ya da üç programdan biri düşerse dosya silinir
 ve yayın başlamaz. Dosyalar `/var/lib/skylab-deployer/dokum` altındadır (0600, özeti kayıtta), 14 gün sonra ajan siler.
+Ajan döküm sırasında ölürse kaptaki `pg_dump` boruya yazamayınca durur; o ana dek tuttuğu okuma kilidini göç öncesi kilit
+denetimi görür ve bekler.
 
-Döküm bir geri alma yolu değildir: göçler geri alınmaz ve önceki imaj yeni şemayla açılır. Son çaredir ve yayından sonra
+Döküm bir geri alma yolu değildir: göçler geri alınmaz, önceki imaj yeni şemayla koşar. Son çaredir ve yayından sonra
 yazılmış veriyi içermez.
 
 ## Aynı anda tek yazıcı
@@ -344,7 +364,8 @@ ayrıca söyler. Kurtarma sihirbazı işi bitirip kendi işaretini koyunca ajan 
 adımın gerektiğine veritabanına bakan bir kişi karar verir. Check run ve posta adımları kısaca söyler. Komutların tamamı
 (göç kaydının onarımı, önceki imajın tam özeti, kaydı kapatan işaret, dökümün yeri) yalnız sunucudadır:
 `/var/lib/skylab-deployer/gunluk/<dağıtım>/geri-alma.txt` (0600). Metin, durduğu anda göç kaydına, yarıda kalan göçün
-doğrulama sorgusuna ve tamamlanmamış indekslere bakılarak yazılır.
+doğrulama sorgusuna ve tamamlanmamış indekslere bakılarak yazılır. Önceki imajın yeni şemayla açıldığını yalnız plan
+bunu doğrulanmış olarak taşıyorsa söyler.
 
 ## Gölge kipte ne yapar
 

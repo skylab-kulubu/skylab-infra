@@ -92,6 +92,23 @@ type Sonuc struct {
 	Kosan string
 }
 
+// Bekleten geçici sonucun nedenidir: bekleten ilk satır, varsa kaç tane daha olduğu.
+func (s Sonuc) Bekleten() string {
+	ilk, n := "", 0
+	for _, x := range s.Satirlar {
+		if x.Sonuc != rapor.Bekle {
+			continue
+		}
+		if n++; n == 1 {
+			ilk = x.Ileti
+		}
+	}
+	if n > 1 {
+		return fmt.Sprintf("%s (ve %d neden daha)", ilk, n-1)
+	}
+	return ilk
+}
+
 type toplayici struct {
 	adim, urun string
 	// canli: ajanın kararı bu denetime bağlı. Bir kaynağın o an okunamaması düşüş değil geçicidir: tek bir ağ
@@ -158,17 +175,18 @@ func hataSinifi(err error) string {
 		return "Dokploy okunamadı"
 	case strings.HasPrefix(err.Error(), "GHCR"):
 		return "GHCR okunamadı"
+	case rePostgres.MatchString(err.Error()):
+		return "Postgres " + rePostgres.FindStringSubmatch(err.Error())[1]
+	case errors.Is(err, veritabani.ErrSorgu):
+		return "0 ya da 1 vermedi"
 	case strings.HasPrefix(err.Error(), "Postgres"):
-		if m := rePostgres.FindStringSubmatch(err.Error()); m != nil {
-			return "Postgres " + m[1]
-		}
 		return "Postgres okunamadı"
 	}
 	return "okunamadı"
 }
 
 // rePostgres veritabani paketinin hata metnindeki SQLSTATE kodudur.
-var rePostgres = regexp.MustCompile(`^Postgres: ([0-9A-Z]{5})\b`)
+var rePostgres = regexp.MustCompile(`(?:^|: )Postgres: ([0-9A-Z]{5})\b`)
 
 func (d *Denetci) uygulama(ctx context.Context, t *toplayici, u politika.Urun) (dokploy.Uygulama, bool) {
 	a, err := d.Dokploy.UygulamaBul(ctx, u.Uygulama)
@@ -657,7 +675,7 @@ func GeriAlma(u politika.Urun, p plan.Urun, kayit *veritabani.GocKaydi) (otomati
 	satir := func(ileti string, a ...any) {
 		satirlar = append(satirlar, rapor.Yeni("geri-alma", u.Ad, rapor.Bilgi, fmt.Sprintf(ileti, a...)))
 	}
-	semaAyni := !u.Goc || p.Gocler != nil && !p.Gocler.Var() && kayit != nil && kayit.Temiz(p.Gocler.ProductionSon)
+	semaAyni := !u.Goc || p.Gocler != nil && !p.Gocler.Var() && kayit != nil && kayit.Temiz() && p.Gocler.Tamam(kayit.Surum)
 	donulur := false
 	switch {
 	case p.OncekiOzet == p.HedefOzet:
@@ -671,7 +689,7 @@ func GeriAlma(u politika.Urun, p plan.Urun, kayit *veritabani.GocKaydi) (otomati
 		satir("elle: yayın veritabanı göçü taşıyor, ajan kendiliğinden geri dönmez; adımlar sırayla:")
 		donulur = true
 	default:
-		satir("elle: yayın göç taşımıyor ama göç kaydı okunamadı ya da yayın öncesindeki sürümde ve temiz değil; adımlar sırayla:")
+		satir("elle: yayın göç taşımıyor ama göç kaydı okunamadı ya da beklenen sürümde ve temiz değil; adımlar sırayla:")
 		donulur = true
 	}
 	if !semaAyni {
@@ -682,7 +700,12 @@ func GeriAlma(u politika.Urun, p plan.Urun, kayit *veritabani.GocKaydi) (otomati
 	if donulur {
 		satir("sonra Dokploy'da %s imaj alanı yayın öncesi özete (%s) yazılır, kaydedilir ve dağıtılır", u.Ad, rapor.KisaOzet(p.OncekiOzet))
 		satir("imaj alanına production etiketi yazılmaz: o etiket artık yeni imajı gösterir")
-		satir("göçler geri alınmaz, down koşulmaz, yedekten dönülmez; önceki imaj yeni şemayla açılır")
+		satir("göçler geri alınmaz, down koşulmaz, yedekten dönülmez")
+		if p.Gocler != nil && p.Gocler.OncekiAcilir {
+			satir("önceki imaj yeni şemayla açılır (yayından önce kaynağından doğrulandı)")
+		} else {
+			satir("önceki imajın yeni şemayla açılıp açılmadığı doğrulanmadı: dönmeden önce ürün deposundaki göç belgesine bakılır")
+		}
 		satir("ürün düzelince production dalı için toplu yayın geri_al ile çalıştırılır")
 	}
 	return false, satirlar

@@ -3,6 +3,7 @@ package sunucu
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -29,16 +30,17 @@ type sahteGoc struct {
 	indeks          veritabani.Indeksler
 	servis, dokploy bool
 	pay             time.Duration
-	bos             int64
+	bos, dokumBos   int64
 	dolu            bool // ortak kilit
 	hata            map[string]error
 	okuma           int
 	mesgulTablolar  []string
+	sorgu           func() // her sorgudan sonra
 }
 
 func iyiGoc() *sahteGoc {
 	return &sahteGoc{kayitlar: []veritabani.GocKaydi{{Surum: son0}}, var_: map[string]bool{}, boylar: map[string]int64{"mail_queue": 40 * mb, "": 500 * mb},
-		servis: true, dokploy: true, pay: 90 * time.Second, bos: 40 * gb, hata: map[string]error{}}
+		servis: true, dokploy: true, pay: 90 * time.Second, bos: 40 * gb, dokumBos: 40 * gb, hata: map[string]error{}, sorgu: func() {}}
 }
 
 func (s *sahteGoc) GocKaydi(_ context.Context, vt, kilit string) (veritabani.GocKaydi, error) {
@@ -46,10 +48,12 @@ func (s *sahteGoc) GocKaydi(_ context.Context, vt, kilit string) (veritabani.Goc
 		return veritabani.GocKaydi{}, errors.New("yanlış veritabanı")
 	}
 	s.okuma++
+	defer s.sorgu()
 	return s.kayitlar[min(s.okuma, len(s.kayitlar))-1], s.hata["kayit"]
 }
 
 func (s *sahteGoc) Dogrula(_ context.Context, _, sorgu string) (bool, error) {
+	s.okuma++
 	return s.var_[sorgu], s.hata["dogrula"]
 }
 
@@ -61,7 +65,7 @@ func (s *sahteGoc) Mesgul(_ context.Context, _ string, tablolar []string) (verit
 func (s *sahteGoc) TabloBoylari(_ context.Context, _ string, tablolar []string) (veritabani.Boylar, error) {
 	b := veritabani.Boylar{Eksik: s.eksik}
 	if len(tablolar) == 0 {
-		tablolar = []string{""}
+		tablolar, b.Eksik = []string{""}, 0
 	}
 	for _, t := range tablolar {
 		b.Toplam += s.boylar[t]
@@ -96,14 +100,29 @@ func (s sahteGocDocker) KokDizin(context.Context) (string, error) {
 
 func (s *sahteGoc) kaynaklar() *GocKaynaklari {
 	return &GocKaynaklari{Veritabani: s, Dokploy: sahteGocDokploy{s}, Docker: sahteGocDocker{s},
-		BosAlan: func(string) (int64, error) { return s.bos, nil }, KilitBos: func() bool { return !s.dolu },
+		BosAlan: func(yol string) (int64, error) {
+			if yol == "/dokum" {
+				return s.dokumBos, nil
+			}
+			return s.bos, nil
+		}, DokumDizini: "/dokum", KilitBos: func() bool { return !s.dolu },
 		DokumHazir: func() error { return s.hata["dokum"] }}
 }
 
 func gocPlani() plan.Urun {
-	return plan.Urun{Gocler: &plan.Gocler{ProductionSon: son0,
+	return plan.Urun{Gocler: &plan.Gocler{ProductionSon: son0, OncekiAcilir: true,
 		Yeni:  []plan.Goc{{Surum: goc1, Kilit: []string{"mail_queue"}, Dogrulama: goc1}, {Surum: goc2, Kilit: []string{"mail_queue"}, Dogrulama: goc2}},
 		Yasak: []plan.YasakGoc{{Surum: yasak1, Dogrulama: yasak1}}}}
+}
+
+// geride: production dalı ilk göçü almış ama sunucuya yazılmamış.
+func geride(p *plan.Gocler) {
+	p.ProductionSon, p.Taban, p.Arada, p.Yeni = goc1, son0, p.Yeni[:1], p.Yeni[1:]
+}
+
+// geriAlinmis: dal ilk göçten önceye geri alınmış; göç veritabanında, kaynakta yok.
+func geriAlinmis(p *plan.Gocler) {
+	p.Taban, p.Arada, p.Yeni = son0, []plan.Goc{{Surum: goc1, Dogrulama: goc1, KaynaktaYok: true}}, nil
 }
 
 func temizMi(t *testing.T, r Sonuc) {
@@ -127,43 +146,66 @@ func TestGocOncesi(t *testing.T) {
 		"göç taşımayan yayın": {func(s *sahteGoc, p *plan.Gocler) {
 			p.Yeni, s.servis, s.bos, s.mesgul = nil, false, 0, veritabani.Mesguliyet{UzunIslem: 1}
 		}, true, false, "uygulanacak göç yok"},
-		"ilk göç önceki denemede uygulanmış": {func(s *sahteGoc, _ *plan.Gocler) { s.kayitlar[0].Surum, s.var_[goc1] = goc1, true }, true, false, "1 göçü önceki bir denemede"},
+		"ilk göç önceki denemede uygulanmış":      {func(s *sahteGoc, _ *plan.Gocler) { s.kayitlar[0].Surum, s.var_[goc1] = goc1, true }, true, false, "farklı; plan bu sürümü biliyor"},
+		"veritabanı production dalının gerisinde": {func(_ *sahteGoc, p *plan.Gocler) { geride(p) }, true, false, "2 göç yaklaşık 4s sürer"},
+		"dal geri alınmış, veritabanı ileride": {func(s *sahteGoc, p *plan.Gocler) {
+			geriAlinmis(p)
+			s.kayitlar[0].Surum, s.var_[goc1] = goc1, true
+		}, true, false, "uygulanacak göç yok"},
 		"bütün göçler uygulanmış": {func(s *sahteGoc, _ *plan.Gocler) {
 			s.kayitlar[0].Surum, s.var_[goc1], s.var_[goc2] = goc2, true, true
 		}, true, false, "uygulanacak göç yok"},
 		"sağlık denetimi yok": {func(s *sahteGoc, _ *plan.Gocler) { s.pay = 0 }, true, false, "sağlık denetimi yok"},
-		"tablo henüz yok":     {func(s *sahteGoc, _ *plan.Gocler) { s.eksik = 1 }, true, false, "1 tablo henüz yok"},
+		"tablo henüz yok":     {func(s *sahteGoc, _ *plan.Gocler) { s.eksik = 1 }, true, false, "bütün tablolara bakılıyor"},
 		"göç az önce bitti": {func(s *sahteGoc, _ *plan.Gocler) {
 			s.kayitlar = []veritabani.GocKaydi{{Surum: son0, Kirli: true}, {Surum: son0}}
 		}, true, false, "ve temiz"},
 
-		"kayıt başka sürümde":            {func(s *sahteGoc, _ *plan.Gocler) { s.kayitlar[0].Surum = "20261227000000" }, false, false, "göçlerinden biri de değil"},
-		"kayıt eski":                     {func(s *sahteGoc, _ *plan.Gocler) { s.kayitlar[0].Surum = "20261201000000" }, false, false, "göçlerinden biri de değil"},
-		"yarıda kalmış göç":              {func(s *sahteGoc, _ *plan.Gocler) { s.kayitlar[0].Kirli = true }, false, false, "yarıda kalmış (dirty)"},
-		"göç koşuyor":                    {func(s *sahteGoc, _ *plan.Gocler) { s.kayitlar[0].Kirli, s.kayitlar[0].KilitTutan = true, 1 }, false, true, "göç sürüyor"},
-		"yeni göçün nesnesi zaten var":   {func(s *sahteGoc, _ *plan.Gocler) { s.var_[goc2] = true }, false, false, "nesneleri veritabanında"},
-		"uygulanmış göçün nesnesi yok":   {func(s *sahteGoc, _ *plan.Gocler) { s.kayitlar[0].Surum = goc1 }, false, false, "nesneleri yerinde değil"},
-		"yasak göç uygulanmış":           {func(s *sahteGoc, _ *plan.Gocler) { s.var_[yasak1] = true }, false, false, "yasak göç " + yasak1 + " veritabanında"},
-		"yasak göç, yayın göç taşımıyor": {func(s *sahteGoc, p *plan.Gocler) { p.Yeni, s.var_[yasak1] = nil, true }, false, false, "yasak göç"},
-		"göç kipi serviste kapalı":       {func(s *sahteGoc, _ *plan.Gocler) { s.servis = false }, false, false, "DATABASE_MIGRATIONS_MODE hem serviste"},
-		"göç kipi Dokploy'da kapalı":     {func(s *sahteGoc, _ *plan.Gocler) { s.dokploy = false }, false, false, "DATABASE_MIGRATIONS_MODE hem serviste"},
-		"uzun açık işlem":                {func(s *sahteGoc, _ *plan.Gocler) { s.mesgul.UzunIslem = 1 }, false, true, "göçü bekletecek iş var"},
-		"tabloda eski kilit":             {func(s *sahteGoc, _ *plan.Gocler) { s.mesgul.EskiKilit = 2 }, false, true, "tablolarda 2 eski kilit"},
-		"indeks kuruluyor":               {func(s *sahteGoc, _ *plan.Gocler) { s.indeks.Kurulan = 1 }, false, true, "1 indeks o an kuruluyor"},
-		"tamamlanmamış indeks":           {func(s *sahteGoc, _ *plan.Gocler) { s.indeks.Gecersiz = []string{"i"} }, false, false, "1 tamamlanmamış indeks"},
-		"disk dar":                       {func(s *sahteGoc, _ *plan.Gocler) { s.bos = 14 * gb }, false, false, "diskte 14 GB boş"},
-		"döküm alınamaz":                 {func(s *sahteGoc, _ *plan.Gocler) { s.hata["dokum"] = ag }, false, false, "yayın öncesi döküm alınamaz"},
-		"süre yetmez":                    {func(s *sahteGoc, _ *plan.Gocler) { s.boylar["mail_queue"] = 900 * mb }, false, false, "elle yayınlanır"},
-		"muaf göç, büyük tablo":          {func(s *sahteGoc, p *plan.Gocler) { p.Yeni[0].Agir, s.boylar["mail_queue"] = true, 65*mb }, false, false, "kilit kurallarından muaf"},
-		"muaf göç, başlığı yok":          {func(s *sahteGoc, p *plan.Gocler) { p.Yeni[0].Agir, p.Yeni[0].Kilit = true, nil }, false, false, "kilit kurallarından muaf"},
-		"kayıt okunamıyor":               {func(s *sahteGoc, _ *plan.Gocler) { s.hata["kayit"] = ag }, false, true, "Postgres 55P03"},
-		"doğrulama okunamıyor":           {func(s *sahteGoc, _ *plan.Gocler) { s.hata["dogrula"] = ag }, false, true, "doğrulanamadı"},
-		"işlemler okunamıyor":            {func(s *sahteGoc, _ *plan.Gocler) { s.hata["mesgul"] = ag }, false, true, "açık işlemler okunamadı"},
-		"boylar okunamıyor":              {func(s *sahteGoc, _ *plan.Gocler) { s.hata["boy"] = ag }, false, true, "tablo boyları okunamadı"},
-		"indeksler okunamıyor":           {func(s *sahteGoc, _ *plan.Gocler) { s.hata["indeks"] = ag }, false, true, "indeksler okunamadı"},
-		"sağlık payı okunamıyor":         {func(s *sahteGoc, _ *plan.Gocler) { s.hata["pay"] = ag }, false, true, "sağlık denetiminin süresi"},
-		"disk okunamıyor":                {func(s *sahteGoc, _ *plan.Gocler) { s.hata["kok"] = ag }, false, true, "boş disk okunamadı"},
-		"Dokploy ortamı okunamıyor":      {func(s *sahteGoc, _ *plan.Gocler) { s.hata["dokploy"] = ag }, false, true, "göç kipi okunamadı"},
+		"kayıt başka sürümde": {func(s *sahteGoc, _ *plan.Gocler) { s.kayitlar[0].Surum = "20261227000000" }, false, false, "bu sürüm planda yok"},
+		"kayıt eski":          {func(s *sahteGoc, _ *plan.Gocler) { s.kayitlar[0].Surum = "20261201000000" }, false, false, "bu sürüm planda yok"},
+		"kaynakta olmayan göçün üstüne yenisi": {func(s *sahteGoc, p *plan.Gocler) {
+			yeni := p.Yeni[1:]
+			geriAlinmis(p)
+			p.Yeni, s.kayitlar[0].Surum, s.var_[goc1] = yeni, goc1, true
+		}, false, false, "yeni imaj açılmaz"},
+		"production dalındaki göçün nesnesi yok": {func(s *sahteGoc, p *plan.Gocler) {
+			geride(p)
+			s.kayitlar[0].Surum = goc1
+		}, false, false, "göç " + goc1 + " kayıtta uygulanmış ama"},
+		"önceki imajın açıldığı doğrulanmamış": {func(_ *sahteGoc, p *plan.Gocler) { p.OncekiAcilir = false }, false, false, "geri dönüş yolu bilinmeden"},
+		"doğrulama sorgusu bozuk": {func(s *sahteGoc, _ *plan.Gocler) {
+			s.hata["dogrula"] = fmt.Errorf("%w: %w", veritabani.ErrSorgu, errors.New("Postgres: 42P01 relation"))
+		}, false, false, "doğrulama sorgusu bozuk (Postgres 42P01)"},
+		"doğrulama 0 ya da 1 vermiyor": {func(s *sahteGoc, _ *plan.Gocler) {
+			s.hata["dogrula"] = fmt.Errorf("%w: 0 ya da 1 vermedi", veritabani.ErrSorgu)
+		}, false, false, "doğrulama sorgusu bozuk (0 ya da 1 vermedi)"},
+		"yarıda kalmış göç":                   {func(s *sahteGoc, _ *plan.Gocler) { s.kayitlar[0].Kirli = true }, false, false, "yarıda kalmış (dirty)"},
+		"göç koşuyor":                         {func(s *sahteGoc, _ *plan.Gocler) { s.kayitlar[0].Kirli, s.kayitlar[0].KilitTutan = true, 1 }, false, true, "göç sürüyor"},
+		"yeni göçün nesnesi zaten var":        {func(s *sahteGoc, _ *plan.Gocler) { s.var_[goc2] = true }, false, false, "nesneleri veritabanında"},
+		"uygulanmış göçün nesnesi yok":        {func(s *sahteGoc, _ *plan.Gocler) { s.kayitlar[0].Surum = goc1 }, false, false, "nesneleri yerinde değil"},
+		"yasak göç uygulanmış":                {func(s *sahteGoc, _ *plan.Gocler) { s.var_[yasak1] = true }, false, false, "yasak göç " + yasak1 + " veritabanında"},
+		"yasak göç, yayın göç taşımıyor":      {func(s *sahteGoc, p *plan.Gocler) { p.Yeni, s.var_[yasak1] = nil, true }, false, false, "yasak göç"},
+		"göç kipi serviste kapalı":            {func(s *sahteGoc, _ *plan.Gocler) { s.servis = false }, false, false, "DATABASE_MIGRATIONS_MODE hem serviste"},
+		"göç kipi Dokploy'da kapalı":          {func(s *sahteGoc, _ *plan.Gocler) { s.dokploy = false }, false, false, "DATABASE_MIGRATIONS_MODE hem serviste"},
+		"uzun açık işlem":                     {func(s *sahteGoc, _ *plan.Gocler) { s.mesgul.UzunIslem = 1 }, false, true, "göçü bekletecek iş var"},
+		"tabloda eski kilit":                  {func(s *sahteGoc, _ *plan.Gocler) { s.mesgul.EskiKilit = 2 }, false, true, "tablolarda 2 eski kilit"},
+		"indeks kuruluyor":                    {func(s *sahteGoc, _ *plan.Gocler) { s.indeks.Kurulan = 1 }, false, true, "1 indeks o an kuruluyor"},
+		"tamamlanmamış indeks":                {func(s *sahteGoc, _ *plan.Gocler) { s.indeks.Gecersiz = []string{"i"} }, false, false, "1 tamamlanmamış indeks"},
+		"disk dar":                            {func(s *sahteGoc, _ *plan.Gocler) { s.bos = 14 * gb }, false, false, "diskte 14 GB boş"},
+		"dökümlerin diski dar":                {func(s *sahteGoc, _ *plan.Gocler) { s.dokumBos = 3 * gb }, false, false, "diskte 3 GB boş"},
+		"döküm alınamaz":                      {func(s *sahteGoc, _ *plan.Gocler) { s.hata["dokum"] = ag }, false, false, "yayın öncesi döküm alınamaz"},
+		"süre yetmez":                         {func(s *sahteGoc, _ *plan.Gocler) { s.boylar["mail_queue"] = 900 * mb }, false, false, "elle yayınlanır"},
+		"muaf göç, büyük tablo":               {func(s *sahteGoc, p *plan.Gocler) { p.Yeni[0].Agir, s.boylar["mail_queue"] = true, 65*mb }, false, false, "kilit kurallarından muaf"},
+		"muaf göç, tablosu veritabanında yok": {func(s *sahteGoc, p *plan.Gocler) { p.Yeni[0].Agir, s.eksik = true, 1 }, false, false, "kilit kurallarından muaf"},
+		"muaf göç, başlığı yok":               {func(s *sahteGoc, p *plan.Gocler) { p.Yeni[0].Agir, p.Yeni[0].Kilit = true, nil }, false, false, "kilit kurallarından muaf"},
+		"kayıt okunamıyor":                    {func(s *sahteGoc, _ *plan.Gocler) { s.hata["kayit"] = ag }, false, true, "Postgres 55P03"},
+		"doğrulama okunamıyor":                {func(s *sahteGoc, _ *plan.Gocler) { s.hata["dogrula"] = ag }, false, true, "doğrulanamadı"},
+		"işlemler okunamıyor":                 {func(s *sahteGoc, _ *plan.Gocler) { s.hata["mesgul"] = ag }, false, true, "açık işlemler okunamadı"},
+		"boylar okunamıyor":                   {func(s *sahteGoc, _ *plan.Gocler) { s.hata["boy"] = ag }, false, true, "tabloları okunamadı"},
+		"indeksler okunamıyor":                {func(s *sahteGoc, _ *plan.Gocler) { s.hata["indeks"] = ag }, false, true, "indeksler okunamadı"},
+		"sağlık payı okunamıyor":              {func(s *sahteGoc, _ *plan.Gocler) { s.hata["pay"] = ag }, false, true, "sağlık denetiminin süresi"},
+		"disk okunamıyor":                     {func(s *sahteGoc, _ *plan.Gocler) { s.hata["kok"] = ag }, false, true, "boş disk okunamadı"},
+		"Dokploy ortamı okunamıyor":           {func(s *sahteGoc, _ *plan.Gocler) { s.hata["dokploy"] = ag }, false, true, "göç kipi okunamadı"},
 	} {
 		t.Run(ad, func(t *testing.T) {
 			s, p := iyiGoc(), gocPlani()
@@ -177,16 +219,20 @@ func TestGocOncesi(t *testing.T) {
 	}
 }
 
-// Kilit başlığı olmayan tek bir göç varsa bütün tablolara bakılır.
+// Göç aracının kendi tablosuna her zaman, dokunulacak tablo bilinmiyorsa bütün tablolara bakılır.
 func TestGocKilitTablolari(t *testing.T) {
 	u, _ := politika.UrunBul("skynotify-backend")
 	s, p := iyiGoc(), gocPlani()
 	d := &Denetci{Dokploy: &sahte{}, Goc: s.kaynaklar()}
 	p.Gocler.Yeni[1].Kilit = []string{"mail_queue", "mail_accounts"}
-	if d.GocOncesi(t.Context(), u, p, "hazirlik", false); strings.Join(s.mesgulTablolar, " ") != "mail_accounts mail_queue" {
+	if d.GocOncesi(t.Context(), u, p, "hazirlik", false); strings.Join(s.mesgulTablolar, " ") != "mail_accounts mail_queue schema_migrations" {
 		t.Fatalf("tablolar %q", s.mesgulTablolar)
 	}
-	p.Gocler.Yeni[1].Kilit = nil
+	s.eksik = 1
+	if d.GocOncesi(t.Context(), u, p, "hazirlik", false); s.mesgulTablolar != nil {
+		t.Fatalf("başlıktaki tablo veritabanında yok: %q", s.mesgulTablolar)
+	}
+	s.eksik, p.Gocler.Yeni[1].Kilit = 0, nil
 	if d.GocOncesi(t.Context(), u, p, "hazirlik", false); s.mesgulTablolar != nil {
 		t.Fatalf("tablolar %q", s.mesgulTablolar)
 	}
@@ -212,9 +258,33 @@ func TestGocGolge(t *testing.T) {
 	if r := d.GocOncesi(t.Context(), u, p, "hazirlik", true); !r.Gecti || s.okuma == 0 {
 		t.Fatal(metin(r))
 	}
+	// Kilit iki sorgu arasında alınırsa kalan sorgular gönderilmez.
+	s.okuma, s.sorgu = 0, func() { s.dolu = true }
+	if r := d.GocOncesi(t.Context(), u, p, "hazirlik", true); !r.Gecti || s.okuma != 1 || !strings.Contains(metin(r), "veritabanına bakılmadı") {
+		t.Fatalf("okuma %d\n%s", s.okuma, metin(r))
+	}
+	s.dolu, s.okuma, s.kayitlar[0].Surum = false, 0, goc2
+	if r := d.GocSonrasi(t.Context(), u, p, true); !r.Gecici || s.okuma != 1 {
+		t.Fatalf("okuma %d\n%s", s.okuma, metin(r))
+	}
+	s.kayitlar[0].Surum, s.dolu = son0, false
 	d.Goc.KilitBos, s.okuma = nil, 0
 	if r := d.GocOncesi(t.Context(), u, p, "hazirlik", true); !r.Gecti || s.okuma != 0 {
 		t.Fatal("kilidin durumu bilinmeden veritabanına bakıldı")
+	}
+}
+
+func TestBekleten(t *testing.T) {
+	t1 := &toplayici{}
+	t1.iyi("a")
+	t1.gecici("göç sürüyor")
+	if n := t1.s.Bekleten(); n != "göç sürüyor" {
+		t.Error(n)
+	}
+	t1.gecici("b")
+	t1.gecici("c")
+	if n := t1.s.Bekleten(); n != "göç sürüyor (ve 2 neden daha)" {
+		t.Error(n)
 	}
 }
 
@@ -239,15 +309,21 @@ func TestGocSonrasi(t *testing.T) {
 		"göç taşımayan yayın": {func(s *sahteGoc, p *plan.Gocler) {
 			p.Yeni, s.kayitlar[0].Surum, s.indeks.Gecersiz = nil, son0, []string{"i"}
 		}, true, false, son0 + " ve temiz"},
-		"hiç uygulanmadı":      {func(s *sahteGoc, _ *plan.Gocler) { s.kayitlar[0].Surum = son0 }, false, false, "beklenen " + goc2},
-		"son göç uygulanmadı":  {func(s *sahteGoc, _ *plan.Gocler) { s.kayitlar[0].Surum = goc1 }, false, false, "beklenen " + goc2},
-		"yarıda kaldı":         {func(s *sahteGoc, _ *plan.Gocler) { s.kayitlar[0].Kirli = true }, false, false, "yarıda kalmış"},
-		"sürüyor":              {func(s *sahteGoc, _ *plan.Gocler) { s.kayitlar[0].KilitTutan = 1 }, false, true, "göç sürüyor"},
-		"nesne eksik":          {func(s *sahteGoc, _ *plan.Gocler) { s.var_[goc1] = false }, false, false, "nesneleri yerinde değil"},
-		"yasak göç geldi":      {func(s *sahteGoc, _ *plan.Gocler) { s.var_[yasak1] = true }, false, false, "yasak göç"},
-		"yarım kalan indeks":   {func(s *sahteGoc, _ *plan.Gocler) { s.indeks.Gecersiz = []string{"i"} }, false, false, "1 tamamlanmamış indeks"},
-		"kayıt okunamıyor":     {func(s *sahteGoc, _ *plan.Gocler) { s.hata["kayit"] = errors.New("Postgres: x") }, false, true, "Postgres okunamadı"},
-		"indeksler okunamıyor": {func(s *sahteGoc, _ *plan.Gocler) { s.hata["indeks"] = errors.New("Postgres: x") }, false, true, "indeksler okunamadı"},
+		"production dalında bekleyen de uygulandı": {func(_ *sahteGoc, p *plan.Gocler) { geride(p) }, true, false, "2 göç yerinde"},
+		"production dalında bekleyen uygulanmadı": {func(s *sahteGoc, p *plan.Gocler) {
+			geride(p)
+			p.Yeni, s.kayitlar[0].Surum = nil, son0
+		}, false, false, "beklenen " + goc1},
+		"dal geri alınmış, veritabanı ileride": {func(s *sahteGoc, p *plan.Gocler) { geriAlinmis(p); s.kayitlar[0].Surum = goc1 }, true, false, goc1 + " ve temiz"},
+		"hiç uygulanmadı":                      {func(s *sahteGoc, _ *plan.Gocler) { s.kayitlar[0].Surum = son0 }, false, false, "beklenen " + goc2},
+		"son göç uygulanmadı":                  {func(s *sahteGoc, _ *plan.Gocler) { s.kayitlar[0].Surum = goc1 }, false, false, "beklenen " + goc2},
+		"yarıda kaldı":                         {func(s *sahteGoc, _ *plan.Gocler) { s.kayitlar[0].Kirli = true }, false, false, "yarıda kalmış"},
+		"sürüyor":                              {func(s *sahteGoc, _ *plan.Gocler) { s.kayitlar[0].KilitTutan = 1 }, false, true, "göç sürüyor"},
+		"nesne eksik":                          {func(s *sahteGoc, _ *plan.Gocler) { s.var_[goc1] = false }, false, false, "nesneleri yerinde değil"},
+		"yasak göç geldi":                      {func(s *sahteGoc, _ *plan.Gocler) { s.var_[yasak1] = true }, false, false, "yasak göç"},
+		"yarım kalan indeks":                   {func(s *sahteGoc, _ *plan.Gocler) { s.indeks.Gecersiz = []string{"i"} }, false, false, "1 tamamlanmamış indeks"},
+		"kayıt okunamıyor":                     {func(s *sahteGoc, _ *plan.Gocler) { s.hata["kayit"] = errors.New("Postgres: x") }, false, true, "Postgres okunamadı"},
+		"indeksler okunamıyor":                 {func(s *sahteGoc, _ *plan.Gocler) { s.hata["indeks"] = errors.New("Postgres: x") }, false, true, "indeksler okunamadı"},
 	} {
 		t.Run(ad, func(t *testing.T) {
 			s, p := iyiGoc(), gocPlani()

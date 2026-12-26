@@ -76,6 +76,9 @@ func TestDogrulaYanitlari(t *testing.T) {
 	if _, err := (&sahte{cikti: "1\n"}).istemci().Dogrula(t.Context(), "d", "s\x00"); err == nil {
 		t.Error("boş karakter kabul edildi")
 	}
+	if _, err := (&sahte{cikti: "2\n"}).istemci().Dogrula(t.Context(), "d", "s"); !errors.Is(err, ErrSorgu) {
+		t.Errorf("0 ya da 1 dışındaki yanıt sorgunun hatasıdır: %v", err)
+	}
 	for _, yanit := range []string{"", "\n", "t\n", "1\n1\n", "2\n"} {
 		if v, err := (&sahte{cikti: yanit}).istemci().Dogrula(t.Context(), "d", "s"); v || err == nil {
 			t.Errorf("%q kabul edildi", yanit)
@@ -126,16 +129,24 @@ func TestIndeksler(t *testing.T) {
 // Günlüğe giden hata satırdaki veriyi ya da sorgunun parçasını taşımaz.
 func TestHataMetni(t *testing.T) {
 	kod := errors.New("exit status 3")
-	for ad, d := range map[string]struct{ hata, icerir, icermez string }{
-		"kilit beklemesi":  {"NOTICE:  x\npsql:<stdin>:2: ERROR:  55P03: canceling statement due to lock timeout\nLOCATION: y", "55P03 canceling statement due to lock timeout", "LOCATION"},
-		"tablo yok":        {"ERROR:  42P01: relation \"yok\" does not exist", "42P01 relation", ""},
-		"veri taşıyan":     {"ERROR:  23505: duplicate key (kisi) = (gizli)", "23505", "gizli"},
-		"sözdizimi":        {"ERROR:  42601: syntax error at or near \"gizli\"", "42601", "gizli"},
-		"bağlantı kurulum": {"Error response from daemon: gizli", "bağlanılamadı", "gizli"},
+	for ad, d := range map[string]struct {
+		hata, icerir, icermez string
+		sorgunun              bool
+	}{
+		"kilit beklemesi":   {"NOTICE:  x\npsql:<stdin>:2: ERROR:  55P03: canceling statement due to lock timeout\nLOCATION: y", "55P03 canceling statement due to lock timeout", "LOCATION", false},
+		"tablo yok":         {"ERROR:  42P01: relation \"yok\" does not exist", "42P01 relation", "", true},
+		"salt okurda yazma": {"ERROR:  25006: cannot execute INSERT in a read-only transaction", "25006 cannot execute", "", true},
+		"süre":              {"ERROR:  57014: canceling statement due to statement timeout", "57014", "", false},
+		"veri taşıyan":      {"ERROR:  23505: duplicate key (kisi) = (gizli)", "23505", "gizli", true},
+		"sözdizimi":         {"ERROR:  42601: syntax error at or near \"gizli\"", "42601", "gizli", true},
+		"bağlantı kurulum":  {"Error response from daemon: gizli", "bağlanılamadı", "gizli", false},
 	} {
 		_, err := (&sahte{hata: d.hata, kod: kod}).istemci().Dogrula(t.Context(), "d", "s")
 		if err == nil || !strings.Contains(err.Error(), d.icerir) || d.icermez != "" && strings.Contains(err.Error(), d.icermez) {
 			t.Errorf("%s: %v", ad, err)
+		}
+		if errors.Is(err, ErrSorgu) != d.sorgunun {
+			t.Errorf("%s: sorgunun hatası mı: %v", ad, err)
 		}
 	}
 	s := &sahte{kap: errors.New("docker: beklenen kap bulunamadı (0 eşleşme)")}

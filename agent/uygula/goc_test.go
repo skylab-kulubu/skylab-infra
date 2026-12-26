@@ -52,7 +52,7 @@ func goclu(d *dunya, yeni ...string) (politika.Urun, plan.Urun) {
 	}}
 	u, p := urun, pl
 	u.Goc, u.Veritabani = true, politika.Veritabani{Ad: "deneme", Duzen: politika.GocAcilista, AracKilidi: "deneme"}
-	p.Gocler = &plan.Gocler{ProductionSon: eskiGoc}
+	p.Gocler = &plan.Gocler{ProductionSon: eskiGoc, OncekiAcilir: true}
 	for _, s := range yeni {
 		p.Gocler.Yeni = append(p.Gocler.Yeni, plan.Goc{Surum: s, Dogrulama: s})
 	}
@@ -80,13 +80,14 @@ func TestGocOncedenUygulanmis(t *testing.T) {
 
 func TestGocKapisiTutmazsaYazilmaz(t *testing.T) {
 	for ad, tc := range map[string]struct {
-		boz func(*vt)
-		tur Tur
+		boz   func(*vt)
+		tur   Tur
+		neden string
 	}{
-		"kayıt başka sürümde":   {func(v *vt) { v.kayit.Surum = "20261115000000" }, Yazilmadi},
-		"yarıda kalmış göç":     {func(v *vt) { v.kayit.Kirli = true }, Yazilmadi},
-		"uzun açık işlem":       {func(v *vt) { v.mesgul.UzunIslem = 1 }, Bekle},
-		"veritabanı okunamıyor": {func(v *vt) { v.hata = errors.New("Postgres: 57P03 başlıyor") }, Bekle},
+		"kayıt başka sürümde":   {func(v *vt) { v.kayit.Surum = "20261115000000" }, Yazilmadi, "göç kapısı tutmadı"},
+		"yarıda kalmış göç":     {func(v *vt) { v.kayit.Kirli = true }, Yazilmadi, "göç kapısı tutmadı"},
+		"uzun açık işlem":       {func(v *vt) { v.mesgul.UzunIslem = 1 }, Bekle, "1 uzun açık işlem"},
+		"veritabanı okunamıyor": {func(v *vt) { v.hata = errors.New("Postgres: 57P03 başlıyor") }, Bekle, "Postgres 57P03"},
 	} {
 		t.Run(ad, func(t *testing.T) {
 			d := yeni(t)
@@ -94,8 +95,8 @@ func TestGocKapisiTutmazsaYazilmaz(t *testing.T) {
 			tc.boz(d.goc)
 			s, _ := d.kosPlan(u, p)
 			d.bek(s, tc.tur, false, alanEtiket, onceki)
-			if len(d.yazimlar) != 0 || len(s.Sagliksiz) != 0 {
-				t.Fatalf("yazımlar %v, sağlıksız %v", d.yazimlar, s.Sagliksiz)
+			if len(d.yazimlar) != 0 || len(s.Sagliksiz) != 0 || !strings.Contains(s.Neden, tc.neden) {
+				t.Fatalf("neden %q, yazımlar %v, sağlıksız %v", s.Neden, d.yazimlar, s.Sagliksiz)
 			}
 		})
 	}

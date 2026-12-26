@@ -2,6 +2,8 @@ package sunucu
 
 import (
 	"context"
+	"errors"
+	"math"
 	"slices"
 	"syscall"
 	"time"
@@ -12,16 +14,19 @@ import (
 	"github.com/skylab-kulubu/skylab-infra/agent/veritabani"
 )
 
+// Veritabani ürünün Postgres'inden okunanlardır.
+type Veritabani interface {
+	GocKaydi(ctx context.Context, veritabani, aracKilidi string) (veritabani.GocKaydi, error)
+	Dogrula(ctx context.Context, veritabani, sorgu string) (bool, error)
+	Mesgul(ctx context.Context, veritabani string, tablolar []string) (veritabani.Mesguliyet, error)
+	TabloBoylari(ctx context.Context, veritabani string, tablolar []string) (veritabani.Boylar, error)
+	Indeksler(ctx context.Context, veritabani string) (veritabani.Indeksler, error)
+}
+
 // GocKaynaklari veritabanı olan ürünün göç kapılarının okuduklarıdır (testte sahte).
 type GocKaynaklari struct {
-	Veritabani interface {
-		GocKaydi(ctx context.Context, veritabani, aracKilidi string) (veritabani.GocKaydi, error)
-		Dogrula(ctx context.Context, veritabani, sorgu string) (bool, error)
-		Mesgul(ctx context.Context, veritabani string, tablolar []string) (veritabani.Mesguliyet, error)
-		TabloBoylari(ctx context.Context, veritabani string, tablolar []string) (veritabani.Boylar, error)
-		Indeksler(ctx context.Context, veritabani string) (veritabani.Indeksler, error)
-	}
-	Dokploy interface {
+	Veritabani Veritabani
+	Dokploy    interface {
 		OrtamdaMi(ctx context.Context, id, ad, beklenen string) (bool, error)
 	}
 	Docker interface {
@@ -31,6 +36,8 @@ type GocKaynaklari struct {
 	}
 	// BosAlan yolun durduğu diskteki boş bayt sayısıdır.
 	BosAlan func(yol string) (int64, error)
+	// DokumDizini dökümlerin duracağı disktir; Docker'ınkinden ayrı olabilir.
+	DokumDizini string
 	// DokumHazir yayın öncesi dökümün alınabileceğini denetler (veritabani.Dokumcu.Hazir); döküm almaz.
 	DokumHazir func() error
 	// KilitBos ortak yayın kilidinin boş olduğunu söyler. Yalnız gölge kipte sorulur: orada kilit ajanda değildir ve bir
@@ -42,26 +49,36 @@ const (
 	gocKipi, gocKipiAcik = "DATABASE_MIGRATIONS_MODE", "apply"
 	// enBuyukAgir: kilit kurallarından muaf bir göç bundan büyük tabloya dokunuyorsa ajan durur.
 	enBuyukAgir = 64 << 20
-	// enAzDisk: göç, indeks ve döküm için gereken boş yer.
+	// enAzDisk: göç, indeks ve döküm için Docker'ın ve dökümlerin diskinde gereken boş yer.
 	enAzDisk = 15 << 30
 	// Göçün tahmini süresi: göç başına bir saniye, dokunulan her 20 MB için bir saniye.
 	gocHizi = 20 << 20
 )
 
 // GocOncesi göçlü ürünün yayından önceki kapılarıdır: göçler uygulanabilir mi ve veritabanı planın beklediği yerde mi.
-// Göç kaydı production dalındaki son göçte ya da bu yayının göçlerinden birinde olabilir: önceki bir deneme göçleri
-// uygulayıp düşmüşse veritabanı ileride kalır (göçler geri alınmaz). O sürüme kadar olan göçlerin nesneleri yerinde,
-// sonrakilerinki yok olmalıdır.
+// Göç kaydı planın bildiği sürümlerden birinde olabilir: production dalının gerisinde (dal ilerlemiş, sunucuya yazılmamış)
+// ya da ilerisinde (önceki bir deneme göçleri uygulayıp düşmüş, dal geri alınmış; göçler geri alınmaz). Kaynaktaki
+// göçlerden o sürüme kadar olanların nesneleri yerinde, sonrakilerinki yok olmalıdır.
 //
 // Koşan göç, uzun açık işlem ve tablolardaki eski kilitler geçicidir: çağıran bekleyip yeniden dener. Okuma, ortak kilidin
-// tutulduğu yerde koşar; gölge kipte kilit doluysa veritabanına hiç bakılmaz.
+// tutulduğu yerde koşar; gölge kipte kilit doluysa ya da arada alınırsa veritabanına bakılmaz.
 func (d *Denetci) GocOncesi(ctx context.Context, u politika.Urun, p plan.Urun, adim string, golge bool) Sonuc {
-	t := &toplayici{adim: adim, urun: u.Ad, canli: !golge, s: Sonuc{Gecti: true}}
-	switch {
-	case !d.gocOkunur(t, p):
-		return t.s
-	case golge && !d.kilitBos():
+	if !golge {
+		return d.gocOncesi(ctx, u, p, adim, true)
+	}
+	bakan, k := d.kilideBakan()
+	s := bakan.gocOncesi(ctx, u, p, adim, false)
+	if k.doldu {
+		t := &toplayici{adim: adim, urun: u.Ad, s: Sonuc{Gecti: true}}
 		t.bilgi("ortak kilit boş değil; gölge kipte veritabanına bakılmadı")
+		return t.s
+	}
+	return s
+}
+
+func (d *Denetci) gocOncesi(ctx context.Context, u politika.Urun, p plan.Urun, adim string, canli bool) Sonuc {
+	t := &toplayici{adim: adim, urun: u.Ad, canli: canli, s: Sonuc{Gecti: true}}
+	if !d.gocOkunur(t, p) {
 		return t.s
 	}
 	g, vt := d.Goc, u.Veritabani
@@ -69,29 +86,22 @@ func (d *Denetci) GocOncesi(ctx context.Context, u politika.Urun, p plan.Urun, a
 	if !ok {
 		return t.s
 	}
-	surumler := []string{p.Gocler.ProductionSon}
-	for _, x := range p.Gocler.Yeni {
-		surumler = append(surumler, x.Surum)
-	}
-	if !slices.Contains(surumler, kayit.Surum) {
-		t.kotu("göç kaydı %s; production dalındaki son göç %s, bu yayının göçlerinden biri de değil", kayit.Surum, p.Gocler.ProductionSon)
+	kalan, err := p.Gocler.Kalan(kayit.Surum)
+	if err != nil {
+		t.kotu("göç kaydı %s, production dalındaki son göç %s: %v", kayit.Surum, p.Gocler.ProductionSon, err)
 		return t.s
 	}
 	t.iyi("göç kaydı %s ve temiz", kayit.Surum)
+	if kayit.Surum != p.Gocler.ProductionSon {
+		t.bilgi("göç kaydı production dalındaki son göçten (%s) farklı; plan bu sürümü biliyor", p.Gocler.ProductionSon)
+	}
 	d.gocDogrula(ctx, t, vt, p.Gocler, kayit.Surum)
-
-	var kalan []plan.Goc
-	for _, x := range p.Gocler.Yeni {
-		if x.Surum > kayit.Surum {
-			kalan = append(kalan, x)
-		}
-	}
-	if n := len(p.Gocler.Yeni) - len(kalan); n > 0 {
-		t.bilgi("yayının %d göçü önceki bir denemede uygulanmış", n)
-	}
 	if len(kalan) == 0 {
 		t.iyi("uygulanacak göç yok")
 		return t.s
+	}
+	if !p.Gocler.OncekiAcilir {
+		t.kotu("önceki imajın yeni şemayla açıldığı doğrulanmamış; geri dönüş yolu bilinmeden göç uygulanmaz")
 	}
 	d.gocKipi(ctx, t, u)
 	d.disk(ctx, t)
@@ -99,17 +109,17 @@ func (d *Denetci) GocOncesi(ctx context.Context, u politika.Urun, p plan.Urun, a
 		t.kotu("yayın öncesi döküm alınamaz: şifreleme aracı ya da alıcısı hazır değil")
 	}
 
-	// Başlığı olmayan tek bir göç bile varsa hangi tabloya dokunulacağı bilinmez: hepsine bakılır.
-	var tablolar []string
-	basliksiz := slices.ContainsFunc(kalan, func(x plan.Goc) bool { return len(x.Kilit) == 0 })
-	for _, x := range kalan {
-		if !basliksiz {
-			tablolar = append(tablolar, x.Kilit...)
-		}
+	tablolar, err := d.gocTablolari(ctx, t, vt, kalan)
+	if err != nil {
+		t.okunamadi("göçlerin tabloları okunamadı (%s)", hataSinifi(err))
+		return t.s
 	}
-	slices.Sort(tablolar)
-	tablolar = slices.Compact(tablolar)
-	if m, err := g.Veritabani.Mesgul(ctx, vt.Ad, tablolar); err != nil {
+	kilitler := tablolar
+	if len(kilitler) > 0 {
+		// Göç aracı kaydını her göçte yazar.
+		kilitler = append(slices.Clone(kilitler), "schema_migrations")
+	}
+	if m, err := g.Veritabani.Mesgul(ctx, vt.Ad, kilitler); err != nil {
 		t.okunamadi("açık işlemler okunamadı (%s)", hataSinifi(err))
 	} else if m.UzunIslem > 0 || m.EskiKilit > 0 {
 		t.gecici("göçü bekletecek iş var: %d uzun açık işlem, tablolarda %d eski kilit", m.UzunIslem, m.EskiKilit)
@@ -130,19 +140,29 @@ func (d *Denetci) GocOncesi(ctx context.Context, u politika.Urun, p plan.Urun, a
 // GocSonrasi göçlü ürünün dağıtımdan sonraki denetimleridir: kayıt planın son göçünde ve temiz, her göçün nesneleri yerinde,
 // yasak göçlerinki yok, yarım kalan indeks yok. Süren göç geçicidir.
 func (d *Denetci) GocSonrasi(ctx context.Context, u politika.Urun, p plan.Urun, golge bool) Sonuc {
-	t := &toplayici{adim: "goc", urun: u.Ad, canli: !golge, s: Sonuc{Gecti: true}}
-	switch {
-	case !d.gocOkunur(t, p):
-		return t.s
-	case golge && !d.kilitBos():
+	if !golge {
+		return d.gocSonrasi(ctx, u, p, true)
+	}
+	bakan, k := d.kilideBakan()
+	s := bakan.gocSonrasi(ctx, u, p, false)
+	if k.doldu {
+		t := &toplayici{adim: "goc", urun: u.Ad}
 		t.gecici("ortak kilit boş değil; göç kaydına sihirbaz kilidi bırakınca bakılır")
+		return t.s
+	}
+	return s
+}
+
+func (d *Denetci) gocSonrasi(ctx context.Context, u politika.Urun, p plan.Urun, canli bool) Sonuc {
+	t := &toplayici{adim: "goc", urun: u.Ad, canli: canli, s: Sonuc{Gecti: true}}
+	if !d.gocOkunur(t, p) {
 		return t.s
 	}
 	kayit, ok := d.gocKaydi(ctx, t, u.Veritabani)
 	if !ok {
 		return t.s
 	}
-	if kayit.Surum != p.Gocler.Son() {
+	if !p.Gocler.Tamam(kayit.Surum) {
 		t.kotu("göç kaydı %s, beklenen %s", kayit.Surum, p.Gocler.Son())
 		return t.s
 	}
@@ -180,7 +200,54 @@ func (d *Denetci) gocOkunur(t *toplayici, p plan.Urun) bool {
 	return false
 }
 
-func (d *Denetci) kilitBos() bool { return d.Goc.KilitBos != nil && d.Goc.KilitBos() }
+// kilideBakan veritabanına her sorgudan önce ortak kilidin hâlâ boş olduğuna bakarak giden bir denetçi verir.
+func (d *Denetci) kilideBakan() (*Denetci, *kilitBakan) {
+	k := &kilitBakan{}
+	if d.Goc == nil {
+		return d, k
+	}
+	k.v, k.bos = d.Goc.Veritabani, d.Goc.KilitBos
+	c, g := *d, *d.Goc
+	g.Veritabani, c.Goc = k, &g
+	return &c, k
+}
+
+var errKilitDolu = errors.New("Postgres: ortak kilit boş değil")
+
+// kilitBakan kilit dolunca sorguyu göndermez; doldu öyle kalır.
+type kilitBakan struct {
+	v     Veritabani
+	bos   func() bool
+	doldu bool
+}
+
+func bosken[T any](k *kilitBakan, sor func() (T, error)) (T, error) {
+	if k.doldu = k.doldu || k.bos == nil || !k.bos(); k.doldu {
+		var yok T
+		return yok, errKilitDolu
+	}
+	return sor()
+}
+
+func (k *kilitBakan) GocKaydi(ctx context.Context, ad, aracKilidi string) (veritabani.GocKaydi, error) {
+	return bosken(k, func() (veritabani.GocKaydi, error) { return k.v.GocKaydi(ctx, ad, aracKilidi) })
+}
+
+func (k *kilitBakan) Dogrula(ctx context.Context, ad, sorgu string) (bool, error) {
+	return bosken(k, func() (bool, error) { return k.v.Dogrula(ctx, ad, sorgu) })
+}
+
+func (k *kilitBakan) Mesgul(ctx context.Context, ad string, tablolar []string) (veritabani.Mesguliyet, error) {
+	return bosken(k, func() (veritabani.Mesguliyet, error) { return k.v.Mesgul(ctx, ad, tablolar) })
+}
+
+func (k *kilitBakan) TabloBoylari(ctx context.Context, ad string, tablolar []string) (veritabani.Boylar, error) {
+	return bosken(k, func() (veritabani.Boylar, error) { return k.v.TabloBoylari(ctx, ad, tablolar) })
+}
+
+func (k *kilitBakan) Indeksler(ctx context.Context, ad string) (veritabani.Indeksler, error) {
+	return bosken(k, func() (veritabani.Indeksler, error) { return k.v.Indeksler(ctx, ad) })
+}
 
 // gocKaydi kaydı okur ve temiz olduğunu denetler. "dirty" işareti koşan göçte de vardır; araç kilidi boşken art arda iki
 // okumada aynı sürümde duruyorsa göç yarıda kalmıştır.
@@ -211,12 +278,14 @@ func (d *Denetci) gocKaydi(ctx context.Context, t *toplayici, vt politika.Verita
 	}
 }
 
-// gocDogrula surum'e kadar olan göçlerin nesnelerinin yerinde, sonrakilerin ve yasak göçlerin nesnelerinin yok olduğunu
-// doğrular.
+// gocDogrula kaynaktaki göçlerden surum'e kadar olanların nesnelerinin yerinde, sonrakilerin ve yasak göçlerin
+// nesnelerinin yok olduğunu doğrular. Göç aracı yalnız son sürümü tutar: atladığı bir göç burada görünür.
 func (d *Denetci) gocDogrula(ctx context.Context, t *toplayici, vt politika.Veritabani, g *plan.Gocler, surum string) {
 	denetle := func(goc, sorgu string, beklenen bool, kotu string) bool {
 		var_, err := d.Goc.Veritabani.Dogrula(ctx, vt.Ad, sorgu)
-		if err != nil {
+		if errors.Is(err, veritabani.ErrSorgu) {
+			t.kotu("göç %s: doğrulama sorgusu bozuk (%s); beklemekle düzelmez", goc, hataSinifi(err))
+		} else if err != nil {
 			t.okunamadi("göç %s doğrulanamadı (%s)", goc, hataSinifi(err))
 		} else if var_ != beklenen {
 			t.kotu(kotu, goc)
@@ -224,7 +293,10 @@ func (d *Denetci) gocDogrula(ctx context.Context, t *toplayici, vt politika.Veri
 		return err == nil && var_ == beklenen
 	}
 	uygulanan, bekleyen := 0, 0
-	for _, x := range g.Yeni {
+	for _, x := range g.Liste() {
+		if x.KaynaktaYok {
+			continue
+		}
 		if x.Surum <= surum {
 			if denetle(x.Surum, x.Dogrulama, true, "göç %s kayıtta uygulanmış ama nesneleri yerinde değil") {
 				uygulanan++
@@ -241,7 +313,7 @@ func (d *Denetci) gocDogrula(ctx context.Context, t *toplayici, vt politika.Veri
 			yasak++
 		}
 	}
-	if len(g.Yeni)+len(g.Yasak) > 0 {
+	if len(g.Liste())+len(g.Yasak) > 0 {
 		t.bilgi("doğrulama sorguları: %d göç yerinde, %d göç bekliyor, %d yasak göç yok", uygulanan, bekleyen, yasak)
 	}
 }
@@ -277,9 +349,13 @@ func BosAlan(yol string) (int64, error) {
 
 func (d *Denetci) disk(ctx context.Context, t *toplayici) {
 	kok, err := d.Goc.Docker.KokDizin(ctx)
-	var bos int64
-	if err == nil {
-		bos, err = d.Goc.BosAlan(kok)
+	bos := int64(math.MaxInt64)
+	for _, yol := range []string{kok, d.Goc.DokumDizini} {
+		if err == nil {
+			var b int64
+			b, err = d.Goc.BosAlan(yol)
+			bos = min(bos, b)
+		}
 	}
 	switch {
 	case err != nil:
@@ -291,6 +367,29 @@ func (d *Denetci) disk(ctx context.Context, t *toplayici) {
 	}
 }
 
+// gocTablolari göçlerin dokunacağı tablolardır; nil, veritabanının bütün tablolarıdır. Başlığı olmayan tek bir göç ya da
+// başlıkta olup veritabanında olmayan tek bir tablo varsa hangi tabloya dokunulacağı bilinmez: hepsine bakılır.
+func (d *Denetci) gocTablolari(ctx context.Context, t *toplayici, vt politika.Veritabani, gocler []plan.Goc) ([]string, error) {
+	var tablolar []string
+	for _, x := range gocler {
+		if len(x.Kilit) == 0 {
+			return nil, nil
+		}
+		tablolar = append(tablolar, x.Kilit...)
+	}
+	slices.Sort(tablolar)
+	tablolar = slices.Compact(tablolar)
+	b, err := d.Goc.Veritabani.TabloBoylari(ctx, vt.Ad, tablolar)
+	if err != nil {
+		return nil, err
+	}
+	if b.Eksik > 0 {
+		t.bilgi("kilit başlığındaki %d tablo veritabanında yok; bütün tablolara bakılıyor", b.Eksik)
+		return nil, nil
+	}
+	return tablolar, nil
+}
+
 // gocSuresi göçlerin, yeni görevin sağlık denetiminin tanıdığı sürede biteceğini tahmin eder: bitmezse Swarm görevi göçün
 // ortasında öldürür. Kilit kurallarından muaf bir göç büyük bir tabloya dokunuyorsa da durulur.
 func (d *Denetci) gocSuresi(ctx context.Context, t *toplayici, u politika.Urun, kalan []plan.Goc, tablolar []string) {
@@ -298,7 +397,11 @@ func (d *Denetci) gocSuresi(ctx context.Context, t *toplayici, u politika.Urun, 
 		if !x.Agir {
 			continue
 		}
-		b, err := d.Goc.Veritabani.TabloBoylari(ctx, u.Veritabani.Ad, x.Kilit)
+		agir, err := d.gocTablolari(ctx, t, u.Veritabani, []plan.Goc{x})
+		var b veritabani.Boylar
+		if err == nil {
+			b, err = d.Goc.Veritabani.TabloBoylari(ctx, u.Veritabani.Ad, agir)
+		}
 		switch {
 		case err != nil:
 			t.okunamadi("tablo boyları okunamadı (%s)", hataSinifi(err))
@@ -310,10 +413,6 @@ func (d *Denetci) gocSuresi(ctx context.Context, t *toplayici, u politika.Urun, 
 	if err != nil {
 		t.okunamadi("tablo boyları okunamadı (%s)", hataSinifi(err))
 		return
-	}
-	if b.Eksik > 0 {
-		// Aynı yayının önceki göçü tabloyu açıyor olabilir.
-		t.bilgi("göçlerin kilit başlığındaki %d tablo henüz yok", b.Eksik)
 	}
 	tahmin := time.Duration(int64(len(kalan))+b.Toplam/gocHizi) * time.Second
 	pay, err := d.Goc.Docker.SaglikPayi(ctx, u.Uygulama)
