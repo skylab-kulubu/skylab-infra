@@ -29,6 +29,8 @@ type Canli struct {
 	// Sureler ürünün yazım süreleridir (uygula.UrunSureleri).
 	Sureler func(politika.Urun) uygula.Sureler
 	Uyari   rapor.Uyari
+	// Dokum göç taşıyan yayının dökümünü alır. Yalnız canlı kipte vardır: gölge kipte döküm alınmaz.
+	Dokum Dokumcu
 	// SahipDosyasi ve Bekleme ortak yayın kilidinin sahip satırı ve bekleme sınırlarıdır.
 	SahipDosyasi string
 	Bekleme      kilit.Bekleme
@@ -64,6 +66,8 @@ const (
 	adimUrunSonuc = "sonuc-"
 	adimKosan     = "kosan-" // hazırlıkta koşan özet: geri dönülecek yer
 	adimIptal     = "iptal-" // Dokploy'un başlatmadığı dağıtım
+	adimDokum     = "dokum-"
+	adimGeriAlma  = "geri-alma-"
 	adimSonuc     = "sonuc"
 )
 
@@ -367,7 +371,7 @@ func (a *Ajan) canliHazirlik(ctx context.Context, k *gunluk.Kayit, b gunluk.Bilg
 		u, _ := politika.UrunBul(pu.Ad)
 		s := a.Denetci.Hazirlik(ctx, u, pu, false)
 		if s.Gecici {
-			return okunamadi("hazırlık denetimi okunamadı")
+			return okunamadi("hazırlık denetimi tamamlanamadı: " + s.Bekleten())
 		}
 		a.yaz(k.ID, s.Satirlar...)
 		if !s.Gecti {
@@ -376,6 +380,14 @@ func (a *Ajan) canliHazirlik(ctx context.Context, k *gunluk.Kayit, b gunluk.Bilg
 		if err := k.AdimYaz(adimKosan+u.Ad, gunluk.SonucGecti, s.Kosan); err != nil {
 			a.tam("[%d] koşan özet günlüğe yazılamadı: %v", k.ID, err)
 			return &durma{"günlük yazılamadı"}
+		}
+	}
+	// Döküm en sonda: başlamayacak bir yayın için alınmaz.
+	for _, pu := range p.Urunler {
+		if u, _ := politika.UrunBul(pu.Ad); pu.Gocler.Var() {
+			if err := a.dokumHazirla(ctx, k, u); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -464,15 +476,32 @@ func (a *Ajan) urunuUygula(ctx context.Context, k *gunluk.Kayit, b gunluk.Bilgi,
 		if onceden = urunSonucu(k, u.Ad); onceden != "" {
 			return isaret.Kayit.YarimSil()
 		}
-		// Süre yalnız ilk yazım için sorulur; başlamış bir yazım süresi dolsa da sonuna götürülür.
-		if _, basladi, err := k.YarimOku(); err == nil && !basladi && !a.simdi().Before(a.sonAn(k, p)) {
-			return &durma{"hazırlığın ya da planın süresi doldu"}
+		// Döküm ve süre yalnız ilk yazım için sorulur; başlamış bir yazım süresi dolsa da sonuna götürülür.
+		if _, basladi, err := k.YarimOku(); err == nil && !basladi {
+			if pu.Gocler.Var() {
+				if err := a.dokumHazirla(ctx, k, u); err != nil {
+					return err
+				}
+			}
+			if !a.simdi().Before(a.sonAn(k, p)) {
+				return &durma{"hazırlığın ya da planın süresi doldu"}
+			}
 		}
+		var geriAlma []rapor.Satir
 		y := &uygula.Uygulayici{Dokploy: a.Canli.Dokploy, Denetci: a.Denetci, Sureler: a.Canli.Sureler(u), Uyu: a.Canli.Uyu, Saat: a.simdi,
-			Yaz:     func(x ...rapor.Satir) { a.yaz(k.ID, x...) },
+			Yaz: func(x ...rapor.Satir) {
+				a.yaz(k.ID, x...)
+				for _, s := range x {
+					if s.Adim == "geri-alma" {
+						geriAlma = append(geriAlma, s)
+					}
+				}
+			},
 			Ayrinti: func(f string, x ...any) { a.tam("[%d] %s: %s", k.ID, u.Ad, fmt.Sprintf(f, x...)) }}
 		var err error
-		s, err = y.Kos(ctx, isaret, u, pu, p.Kosu)
+		if s, err = y.Kos(ctx, isaret, u, pu, p.Kosu); err == nil && s.Tur == uygula.Yarim {
+			a.geriAlmaYaz(ctx, k, u, pu, s, geriAlma)
+		}
 		return err
 	})
 	if err != nil || onceden != "" {
@@ -643,7 +672,15 @@ func gunlukOzeti(k *gunluk.Kayit) []rapor.Satir {
 		if !var_ {
 			r = rapor.Bilgi
 		}
-		satirlar = append(satirlar, rapor.Yeni(ad, "", r, son[ad].Kanit))
+		kanit := son[ad].Kanit
+		if urun, geri := strings.CutPrefix(ad, adimGeriAlma); geri {
+			satirlar = append(satirlar, geriAlmaSatirlari(urun, kanit)...)
+			continue
+		}
+		if strings.HasPrefix(ad, adimDokum) { // dökümün yeri yalnız sunucuda kalır
+			kanit = ""
+		}
+		satirlar = append(satirlar, rapor.Yeni(ad, "", r, kanit))
 	}
 	return satirlar
 }
