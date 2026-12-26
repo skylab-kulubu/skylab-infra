@@ -26,6 +26,7 @@ yapar; ajanın sonucu onlarınkiyle karşılaştırılır. **Canlı kip** kodda 
 | `sunucu` | Bir ürün için yayından önceki ve sonraki salt okur denetimler; doğrulama düşerse geri dönüş kararı |
 | `uygula` | Canlı kipte production'a yazan tek yer: ürünü onaylı özete getirir, doğrular, tutmazsa önceki özete döndürür |
 | `dokploy` | Dokploy API'si: okuma ve yalnız iki yazma (imaj alanı, dağıtım) |
+| `veritabani` | Production Postgres'ine bakış: göç kaydı, doğrulama sorguları, göçü bekletecek işler. Yalnız okur. Yayın öncesi şifreli döküm de buradadır |
 | `docker`, `ghcr`, `openbao` | Docker (Swarm), GHCR ve OpenBao'yu okuyan istemciler (yalnız GET; OpenBao'ya giriş) |
 | `ajan` | Ana döngü: yoklama, doğrulama, günlüğe alma, adımlar, sürme, sonra denetimleri |
 | `cmd/skylab-deployer` | Komut (servis) |
@@ -99,9 +100,81 @@ yazılır: ağ hatası metni sunucunun yerel adresini taşıyabilir.
 - Üründe isteğe bağlı `"duzeltme": true`: site yayından önce zaten sağlıksız, yayın onu düzeltiyor (aşağıda "Düzeltme
   yayını"). Yazılmamışsa yanlıştır. İşareti yayını başlatan kişi koyar, onay metninde görünür; ajan kendisi koymaz.
 - `sonra`: yayından birkaç saat sonra yeniden koşulacak salt okur denetimler.
-- Ürünün Dokploy uygulaması, imajı ve sağlık adresi plandan değil, ajanın gömülü kataloğundan gelir. İlk aşamada
-  katalogda yalnız `skymail-frontend` var; öbürleri hatta girdikçe eklenir.
+- Üründe `gocler`: yayının veritabanı göçleri. Veritabanı olan üründe her zaman vardır, olmayanda yoktur:
+
+  ```json
+  "gocler": {
+    "production_son": "<production dalındaki son göç, 14 hane>",
+    "yeni": [{"surum": "<14 hane>", "sha256": "<göç dosyası, 64>", "kilit": ["mail_queue"], "agir": true,
+              "dogrulama": "SELECT CASE WHEN … THEN 1 ELSE 0 END;"}],
+    "onceki_acilir": true,
+    "taban": "<14 hane>",
+    "arada": [{"surum": "<14 hane>", "sha256": "…", "dogrulama": "…", "kaynakta_yok": true}],
+    "yasak": [{"surum": "<14 hane>", "dogrulama": "…"}]
+  }
+  ```
+
+  `yeni`, kaynakta olup production dalında olmayan göçlerdir. `onceki_acilir`: production'daki imajın kendisinden yeni
+  şemayla açıldığı kaynağından doğrulandı; yazılmamışsa geri alma metni bunu güvence olarak yazmaz.
+
+  `arada` ve `taban` yalnız yarım kalmış bir yayından sonra gerekir. Production dalı ilerlemiş ama sunucuya yazılmamış,
+  yarım kalan göçün kaydı bir öncekine onarılmış ya da dal geri alınmış olabilir; göçler geri alınmadığı için veritabanı o
+  sırada production dalının gerisinde ya da ilerisindedir. `arada`, son doğrulanmış yayından bu yana araya giren ve `yeni`de
+  olmayan göçleri, `taban` onlardan önceki son göçü taşır. Göç kaydı `taban`da (yoksa `production_son`da) ya da `arada` ve
+  `yeni`deki göçlerden birinde olmalıdır; yayın, kayıttan sonraki ve kaynakta olan göçleri uygular. Kayıt `kaynakta_yok`
+  işaretli bir göçteyken ondan yeni bir göç yayınlanamaz: göç aracı kaldığı yeri kaynakta bulamaz.
+
+  Öbür alanlar her listede aynıdır. `kilit` dosyanın kilit başlığındaki tablolardır; yoksa ajan veritabanının tamamına
+  bakar. `agir` göç, kilit kurallarından gerekçeyle muaf tutulmuş ya da o denetimden geçmemiştir. `yasak` bu yayında
+  gitmemesi gereken göçlerdir. `dogrulama` göçün `<sürüm>.verify.sql` dosyasının metnidir ve zorunludur; blok yorum,
+  ters bölü ve satır sonu ile sekme dışında denetim karakteri taşıyamaz.
+- Ürünün Dokploy uygulaması, imajı, sağlık adresi ve veritabanı plandan değil, ajanın gömülü kataloğundan gelir.
+  Katalogda canlı kipe açılabilen tek ürün `skymail-frontend`; ilk göçlü ürün `skynotify-backend` kapalıdır. Öbürleri
+  hatta girdikçe eklenir.
 - Görev planı (`"tur": "gorev"`) yalnız bir `gorev` nesnesi taşır; biçimi bilet 25'te.
+
+## Göçün doğrulama dosyası
+
+Yeni her göçün yanında, uygulanıp uygulanmadığını söyleyen küçük bir sorgu durur. Ajan onu yayından önce ve sonra koşar.
+Dosyası olmayan yeni göç yayınlanmaz; production'da zaten uygulanmış eski göçlerden istenmez.
+
+- **Ad ve yer:** ileri göçle aynı dizinde `<sürüm>.verify.sql`. Örnek: `db/migrations/20261228100000_add_mail_notes.up.sql`
+  için `db/migrations/20261228100000.verify.sql`. golang-migrate yalnız `<sayı>_<ad>.up.*` ve `.down.*` adlarını göç sayar;
+  bu dosyayı atlar.
+- **Biçim:** tek deyim, `SELECT CASE WHEN <koşul> THEN 1 ELSE 0 END;`. `FROM` ve `WHERE` yalnız parantez içinde
+  geçebilir, böylece yanıt her zaman tek satırdır. Ters bölü, dolar tırnağı, tırnaklı ad ve blok yorum (`/* */`) yok;
+  satır yorumu (`--`) olur. Satır sonları LF. En çok 8 KiB.
+- **Sözleşme:** göç uygulanmadan önce `0`, uygulandıktan sonra `1`. Aynı yayındaki sonraki göçlerden sonra da `1` kalmalı.
+  Göçün bıraktığı her kalıcı nesneyi sorar; eşzamanlı kurulan indekste yalnız varlık yetmez, `indisvalid` de sorulur:
+  yarıda kalan kurulum geçersiz bir indeks bırakır.
+- **Salt okur:** ajan metni Postgres'e bir değer olarak verir ve tek deyimlik bir imleç olarak, salt okur bir işlemde açar.
+  İkinci bir deyim koşmadan reddedilir. Sorgu 15 saniyede kesilir, kilit için en çok 5 saniye bekler.
+- **CI:** biçimi ve yazan sözcükleri ürün deposundaki ortak göç denetimi arar
+  ([goc-denetimi.yml](https://github.com/skylab-kulubu/e-skylab/blob/main/.github/workflows/goc-denetimi.yml)). Orada dosya
+  isteğe bağlıdır, zorunluluğu yayın koyar.
+
+```sql
+-- 20261228100000: mail_notes tablosu ve süre indeksi
+SELECT CASE WHEN
+  to_regclass('public.mail_notes') IS NOT NULL
+  AND EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = to_regclass('public.idx_mail_notes_due') AND indisvalid)
+THEN 1 ELSE 0 END;
+```
+
+Göç dosyasındaki `-- kilit: tablo1, tablo2` başlığı, göçün dokunduğu var olan tabloları söyler. Ajan uzun işlem ve kilit
+denetimini o tablolarla sınırlar; başlık yoksa veritabanının bütün tablolarına bakar.
+
+## Yayın öncesi döküm
+
+Göç taşıyan yayından önce ajan ürünün veritabanının dökümünü alır. Döküm diske açık inmez: `pg_dump` çıktısı doğrudan
+`age`'e akar, alıcı gece yedeğininkidir (`/etc/skylab-db-backup/age-recipient.txt`) ve özel anahtar sunucuda yoktur. Aynı
+akış `pg_restore -l`'ye de verilir; ürünün tablolarının verisi listede yoksa ya da üç programdan biri düşerse dosya silinir
+ve yayın başlamaz. Dosyalar `/var/lib/skylab-deployer/dokum` altındadır (0600, özeti kayıtta), 14 gün sonra ajan siler.
+Ajan döküm sırasında ölürse kaptaki `pg_dump` boruya yazamayınca durur; o ana dek tuttuğu okuma kilidini göç öncesi kilit
+denetimi görür ve bekler.
+
+Döküm bir geri alma yolu değildir: göçler geri alınmaz ve önceki imaj yeni şemayla açılır. Son çaredir ve yayından sonra
+yazılmış veriyi içermez.
 
 ## Aynı anda tek yazıcı
 
@@ -205,9 +278,10 @@ Toplu yayın kaydı için adımlar:
    sağlıklı olsun; son denetimler geçsin. Dokploy meşgulse ya da siteye o an bağlanılamıyorsa kilit bırakılır, sonra
    yeniden denenir. Site kötü yanıt veriyorsa da öyle, ama en çok 5 dakika: imaj terfi etmiştir, tek bir yanlış yanıt
    yüzünden sunucuya yazılmadan kalmasın. Beş dakika aralıksız kötüyse ajan yazmadan durur.
-5. **Geri dönüş**: denetim tutmazsa ürün hazırlıkta koşan özete döner ve o da doğrulanır; yayın düşmüş sayılır. Göçlü
-   ürün kendiliğinden geri dönmez. Araya başka bir yayın girdiyse geri de dönülmez. Yayının özeti önceden de koşuyorsa
-   dönülecek yer yoktur; ajan durur. Görevler zaten eski özette ve sağlıklıysa, servis tanımı da o özete sabitse yalnız
+5. **Geri dönüş**: denetim tutmazsa ürün hazırlıkta koşan özete döner ve o da doğrulanır; yayın düşmüş sayılır. Araya
+   başka bir yayın girdiyse geri dönülmez. Yayının özeti önceden de koşuyorsa dönülecek yer yoktur; ajan durur. Göç
+   taşıyan yayında da durur ve elle geri alma adımlarını yazar. Veritabanı olan üründe planda göç olmaması yetmez: göç
+   kaydı dönüşten hemen önce okunur, yayından önceki sürümde ve temiz değilse ajan dönmez. Görevler zaten eski özette ve sağlıklıysa, servis tanımı da o özete sabitse yalnız
    imaj alanı döner. Tanım hâlâ `:production` diyorsa (Swarm kendisi geri dönmüş ya da dağıtım düşmüş olabilir) eski özet
    yeniden dağıtılır: yoksa sonradan yeniden başlayan bir görev düşen imajla gelirdi.
 6. **Sonuç**: kayda bir `success` ya da `failure`, commit'e bir check run, düşmüşse platform sorumlusuna posta. GitHub'a
@@ -276,8 +350,8 @@ Toplu yayın kaydı için adımlar:
    edilmiş özet; Dokploy imaj alanı o özet; son Dokploy dağıtımı bitmiş; Swarm güncellemesi tamam; bütün görevler o
    özette ve sağlıklı; dış sağlık adresi üç kez art arda beklenen kodu veriyor; ön yüzde dışarıdan açılan sayfadaki
    derleme işareti (`dpl=<commit>`) plandaki kaynak commit; ürünün production dalının başı bu toplu
-   yayının izini (`(toplu <koşu>)`) taşıyor. Düşerse geri dönüş kararı yazılır: göçsüz üründe ajan önceki özete
-   kendisi dönerdi, göçlü üründe durup platform sorumlusuna yazardı.
+   yayının izini (`(toplu <koşu>)`) taşıyor. Düşerse geri dönüş kararı yazılır: yayın göç taşımıyorsa ajan önceki
+   özete kendisi dönerdi, taşıyorsa durup geri alma adımlarını yazardı.
 6. **Sonra**: planın istediği sonra denetimleri zamanlanır.
 
 Sihirbazın kapılarıyla farklar (pilot karşılaştırmasında açıklanır): gölgede ürünün production dalındaki iz yalnız

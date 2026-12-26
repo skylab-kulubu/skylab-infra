@@ -81,3 +81,24 @@ func TestListeler(t *testing.T) {
 		t.Fatalf("pilot ürün %+v", u)
 	}
 }
+
+// Canlı kipe açılabilen tek ürün pilottur; göçlü ürün kataloğa kapalı girer ve bu sürümün koşturabildiği düzendedir.
+func TestKatalog(t *testing.T) {
+	uygulamalar := map[string]bool{}
+	for _, u := range katalog {
+		if u.CanliOlabilir != (u.Ad == "skymail-frontend") {
+			t.Errorf("%s canlı kipe açılabilir: %v", u.Ad, u.CanliOlabilir)
+		}
+		if u.Imaj != "ghcr.io/"+Sahip+"/"+u.Ad || u.Saglik == "" || u.SaglikKod == 0 || uygulamalar[u.Uygulama] {
+			t.Errorf("eksik ya da yinelenen ürün bilgisi: %+v", u)
+		}
+		uygulamalar[u.Uygulama] = true
+		v := u.Veritabani
+		if u.Goc != (v.Ad != "") || u.Goc && (v.Duzen != GocAcilista || v.AracKilidi == "" || !slices.Contains(v.DokumTablolari, "schema_migrations")) {
+			t.Errorf("%s veritabanı tanımı eksik: %+v", u.Ad, v)
+		}
+	}
+	if u, ok := UrunBul("skynotify-backend"); !ok || !u.Goc {
+		t.Fatalf("ilk göçlü ürün %+v", u)
+	}
+}
