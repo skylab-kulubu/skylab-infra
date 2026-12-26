@@ -34,7 +34,7 @@ func (s *sahte) istemci() *Istemci {
 
 func TestSorguSaltOkurVeParolasiz(t *testing.T) {
 	s := &sahte{cikti: "1\n"}
-	if v, err := s.istemci().Dogrula(t.Context(), "skynotify", "SELECT CASE WHEN true THEN 1 ELSE 0 END; -- son"); err != nil || !v {
+	if v, err := s.istemci().Dogrula(t.Context(), "skynotify", "SELECT CASE WHEN 'a' = 'a' THEN 1 ELSE 0 END; -- son"); err != nil || !v {
 		t.Fatal(v, err)
 	}
 	if !slices.Equal(s.argv[:4], []string{"docker", "exec", "-i", "-e"}) || s.argv[len(s.argv)-1] != "skynotify" ||
@@ -45,7 +45,9 @@ func TestSorguSaltOkurVeParolasiz(t *testing.T) {
 	if komut := strings.Join(s.argv, " "); !strings.Contains(komut, `PGPASSWORD="$POSTGRES_PASSWORD"`) || strings.Contains(komut, "SELECT") {
 		t.Fatalf("komut satırı %q", komut)
 	}
-	if !strings.HasPrefix(s.girdi, "BEGIN TRANSACTION READ ONLY;\n") || !strings.HasSuffix(s.girdi, "-- son\n;\nROLLBACK;\n") {
+	// Doğrulama sorgusu SQL olarak değil, dize değeri olarak girer.
+	if !strings.HasPrefix(s.girdi, "BEGIN TRANSACTION READ ONLY;\n") || !strings.HasSuffix(s.girdi, ";\nROLLBACK;\n") ||
+		!strings.Contains(s.girdi, "SET LOCAL ajan.sorgu = 'SELECT CASE WHEN ''a'' = ''a'' THEN 1 ELSE 0 END; -- son';\n") {
 		t.Fatalf("sorgu %q", s.girdi)
 	}
 }
@@ -70,6 +72,9 @@ func TestGocKaydi(t *testing.T) {
 func TestDogrulaYanitlari(t *testing.T) {
 	if v, err := (&sahte{cikti: "0\n"}).istemci().Dogrula(t.Context(), "d", "s"); v || err != nil {
 		t.Fatal(v, err)
+	}
+	if _, err := (&sahte{cikti: "1\n"}).istemci().Dogrula(t.Context(), "d", "s\x00"); err == nil {
+		t.Error("boş karakter kabul edildi")
 	}
 	for _, yanit := range []string{"", "\n", "t\n", "1\n1\n", "2\n"} {
 		if v, err := (&sahte{cikti: yanit}).istemci().Dogrula(t.Context(), "d", "s"); v || err == nil {

@@ -43,10 +43,33 @@ FROM schema_migrations s`))
 	return GocKaydi{Surum: m[1], Kirli: m[2] == "true", KilitTutan: n}, nil
 }
 
-// Dogrula bir göçün doğrulama sorgusunu koşar (plan.DogrulamaDenetle'den geçmiş metin): 1 ise göçün nesneleri yerinde, 0
-// ise yok. Başka her yanıt hatadır.
+// Dogrula bir göçün doğrulama sorgusunu koşar: 1 ise göçün nesneleri yerinde, 0 ise yok. Başka her yanıt hatadır.
+//
+// Sorgu ürün deposundan gelen metindir; psql'e SQL olarak değil, bir dize değeri olarak verilir. Postgres onu bir imleç
+// olarak açar ve imleç tek bir okuma deyimidir: metnin içine saklanmış ikinci bir deyim (COMMIT, DROP) koşmadan reddedilir.
+// Böylece metin, içinde koştuğu salt okur işlemden çıkamaz.
 func (i *Istemci) Dogrula(ctx context.Context, veritabani, sorgu string) (bool, error) {
-	s, err := tek(i.oku(ctx, veritabani, sorguGovdesi(sorgu)))
+	if strings.ContainsRune(sorgu, 0) {
+		return false, errors.New("Postgres: doğrulama sorgusunda boş karakter")
+	}
+	s, err := tek(i.oku(ctx, veritabani, `SET LOCAL statement_timeout = '15s';
+SET LOCAL ajan.sorgu = `+dize(sorgu)+`;
+DO $$
+DECLARE
+  c refcursor;
+  sonuc text;
+  fazla text;
+BEGIN
+  OPEN c FOR EXECUTE current_setting('ajan.sorgu');
+  FETCH c INTO sonuc;
+  FETCH c INTO fazla;
+  IF FOUND THEN
+    sonuc := NULL;
+  END IF;
+  PERFORM set_config('ajan.sonuc', COALESCE(sonuc, ''), true);
+END
+$$;
+SELECT current_setting('ajan.sonuc')`))
 	if err != nil {
 		return false, err
 	}
@@ -55,9 +78,6 @@ func (i *Istemci) Dogrula(ctx context.Context, veritabani, sorgu string) (bool, 
 	}
 	return s == "1", nil
 }
-
-// sorguGovdesi sondaki noktalı virgülü atar; ondan sonra yorum varsa boş deyim olarak kalması zararsızdır.
-func sorguGovdesi(s string) string { return strings.TrimSuffix(strings.TrimSpace(s), ";") }
 
 // kullaniciTablolari sistem tabloları dışındaki tablolardır (alt sorgu; oid).
 const kullaniciTablolari = `SELECT c.oid FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace

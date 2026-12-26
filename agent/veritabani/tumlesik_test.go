@@ -131,7 +131,7 @@ func TestTumlesikDogrulaSaltOkur(t *testing.T) {
 			t.Errorf("%s: kabul edildi (%v)", ad, v)
 		}
 	}
-	if v, err := i.Dogrula(t.Context(), db, "SELECT CASE WHEN (SELECT count(*) FROM mail_task_links) = 1 THEN 1 ELSE 0 END"); err != nil || !v {
+	if v, err := i.Dogrula(t.Context(), db, "SELECT CASE WHEN (SELECT count(*) FROM mail_task_links) = 1 AND to_regclass('public.sizan') IS NULL THEN 1 ELSE 0 END"); err != nil || !v {
 		t.Fatalf("doğrulama sorgusu yazdı: %v %v", v, err)
 	}
 }

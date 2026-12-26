@@ -41,7 +41,8 @@ const (
 // işlemin kilidi varsa göç kendi 5 saniyelik kilit beklemesinde düşer. Sihirbazlardaki sınırlar.
 var uzunIslem, eskiKilit = 300 * time.Second, 5 * time.Second
 
-// oku sorguyu salt okur bir işlemde koşar ve çıktı satırlarını verir. Sorgu noktalı virgülsüz tek deyimdir.
+// oku sorguyu salt okur bir işlemde koşar ve çıktı satırlarını verir. Sorgu bu paketin kendi metnidir, sonunda noktalı
+// virgül yoktur; dışarıdan gelen her değer dize ile dize değeri olarak girer.
 func (i *Istemci) oku(ctx context.Context, veritabani, sorgu string) ([]string, error) {
 	kap, err := i.Kap(ctx)
 	if err != nil {
@@ -49,8 +50,7 @@ func (i *Istemci) oku(ctx context.Context, veritabani, sorgu string) ([]string, 
 	}
 	ctx, iptal := context.WithTimeout(ctx, sorguSuresi)
 	defer iptal()
-	// Sorgu yorumla bitebilir: sonraki satır her durumda kendi satırında başlar.
-	girdi := "BEGIN TRANSACTION READ ONLY;\n" + sorgu + "\n;\nROLLBACK;\n"
+	girdi := "BEGIN TRANSACTION READ ONLY;\n" + sorgu + ";\nROLLBACK;\n"
 	cikti, hata := &sinirli{kalan: enCokCikti}, &sinirli{kalan: 1 << 16}
 	err = i.komut()(ctx, []string{"docker", "exec", "-i", "-e", "PGOPTIONS=" + oturum, kap, "sh", "-c", psql, "sh", veritabani},
 		strings.NewReader(girdi), cikti, hata)

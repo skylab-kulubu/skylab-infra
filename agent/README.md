@@ -129,11 +129,13 @@ Dosyası olmayan yeni göç yayınlanmaz; production'da zaten uygulanmış eski 
   için `db/migrations/20261228100000.verify.sql`. golang-migrate yalnız `<sayı>_<ad>.up.*` ve `.down.*` adlarını göç sayar;
   bu dosyayı atlar.
 - **Biçim:** tek deyim, `SELECT CASE WHEN <koşul> THEN 1 ELSE 0 END;`. `FROM` ve `WHERE` yalnız parantez içinde
-  geçebilir, böylece yanıt her zaman tek satırdır. Ters bölü, dolar tırnağı ve tırnaklı ad yok. En çok 8 KiB.
+  geçebilir, böylece yanıt her zaman tek satırdır. Ters bölü, dolar tırnağı, tırnaklı ad ve blok yorum (`/* */`) yok;
+  satır yorumu (`--`) olur. Satır sonları LF. En çok 8 KiB.
 - **Sözleşme:** göç uygulanmadan önce `0`, uygulandıktan sonra `1`. Aynı yayındaki sonraki göçlerden sonra da `1` kalmalı.
   Göçün bıraktığı her kalıcı nesneyi sorar; eşzamanlı kurulan indekste yalnız varlık yetmez, `indisvalid` de sorulur:
   yarıda kalan kurulum geçersiz bir indeks bırakır.
-- **Salt okur:** ajan sorguyu salt okur bir işlemde koşar; 60 saniyede keser, kilit için en çok 5 saniye bekler.
+- **Salt okur:** ajan metni Postgres'e bir değer olarak verir ve tek deyimlik bir imleç olarak, salt okur bir işlemde açar.
+  İkinci bir deyim koşmadan reddedilir. Sorgu 15 saniyede kesilir, kilit için en çok 5 saniye bekler.
 - **CI:** biçimi ve yazan sözcükleri ürün deposundaki ortak göç denetimi arar
   ([goc-denetimi.yml](https://github.com/skylab-kulubu/e-skylab/blob/main/.github/workflows/goc-denetimi.yml)). Orada dosya
   isteğe bağlıdır, zorunluluğu yayın koyar.
