@@ -252,6 +252,13 @@ func (d *Denetci) HedefteMi(ctx context.Context, u politika.Urun, p plan.Urun) (
 	return docker.HepsiOzette(g, p.HedefOzet), nil
 }
 
+// BaskaOzette koşan görevlerden biri başka bir imajdaysa doğrudur. Kabı o an olmayan görev (yeniden başlıyor) kanıt
+// sayılmaz.
+func (d *Denetci) BaskaOzette(ctx context.Context, u politika.Urun, ozet string) (bool, error) {
+	g, err := d.Docker.KosanGorevler(ctx, u.Uygulama, u.Imaj)
+	return slices.ContainsFunc(g, func(x docker.Gorev) bool { return x.Ozet != ozet && x.Saglik != docker.KapYok }), err
+}
+
 // Dogrulama dağıtımdan sonraki denetimlerdir. Swarm güncellemesi sürüyorsa, yeni görevin sağlık denetimi başlıyorsa ya
 // da Dokploy dağıtımı koşuyorsa sonuç geçicidir (Gecici); o zaman dış sağlığa bakılmaz, çağıran bekler.
 //

@@ -197,23 +197,38 @@ Toplu yayın kaydı için adımlar:
 3. **Terfi**: toplu yayının imajı terfi ettirip aynı kayda "terfi tamam" yazması beklenir. Hazırlık üç saatten eskiyse ya
    da planın süresi dolduysa ajan yazmadan durur.
 4. **Uygulama**, ürün başına (ortak kilit altında, doğrulama ya da geri dönüş bitene dek):
-   süren bir Dokploy dağıtımı bitsin; GHCR `:production`, production dalının izi, imaj alanı ve koşan görevler plandakiler
-   olsun; yarım yayın işareti diske yazılsın; imaj alanı özetle yazılıp geri okunsun; dağıtım istensin; görevler yeni
-   özette ve sağlıklı olsun; son denetimler geçsin. Bir üründe en uzun süre 60 dakikadır.
-5. **Geri dönüş**: denetim tutmazsa ürün yayın öncesi özete döner ve o da doğrulanır; yayın düşmüş sayılır. Göçlü ürün
-   kendiliğinden geri dönmez. Araya başka bir yayın girdiyse geri de dönülmez.
+   GHCR `:production`, production dalının izi, imaj alanı ve koşan görevler plandakiler olsun; Dokploy'da süren ya da
+   sırada bekleyen bir dağıtım olmasın; site dışarıdan zaten sağlıklı olsun; yarım yayın işareti diske yazılsın; imaj
+   alanı özetle yazılıp geri okunsun; dağıtım istensin; görevler yeni özette ve sağlıklı olsun; son denetimler geçsin.
+   Dokploy meşgulse ya da siteye o an bağlanılamıyorsa kilit bırakılır, sonra yeniden denenir.
+5. **Geri dönüş**: denetim tutmazsa ürün hazırlıkta koşan özete döner ve o da doğrulanır; yayın düşmüş sayılır. Göçlü
+   ürün kendiliğinden geri dönmez. Araya başka bir yayın girdiyse geri de dönülmez. Yayının özeti önceden de koşuyorsa
+   dönülecek yer yoktur; ajan durur. Görevler zaten eski özette ve sağlıklıysa yalnız imaj alanı döner.
 6. **Sonuç**: kayda bir `success` ya da `failure`, commit'e bir check run, düşmüşse platform sorumlusuna posta. GitHub'a
    ulaşılamazsa sonuç günlükte durur ve yeniden denenir (durum 24 saat, check run ve posta bir saat).
 
 Terfiden sonra ajanın yazdığı ilk durum sonuçtur; toplu yayın bunu bekler. Bu yüzden uygulama sırasındaki kilit beklemesi
 dağıtım durumuna değil yalnız sunucudaki çıktıya yazılır.
 
+**Süreler** ürün başınadır (`uygula.UrunSureleri`). Göçsüz üründe yeni özet için en çok 10 dakika (dağıtım 4, yerleşme 4,
+doğrulama 2), tutmazsa geri dönüş için ayrıca 10 dakika. Siteye bağlanılamaması doğrulama süresince yinelenir; yanlış yanıt
+düşüştür. Süreler ajanın o işe başladığı andan sayılır, kapalı kaldığı zaman sayılmaz.
+
+**Dokploy kuyruğu** bütün uygulamalar için ortaktır ve dağıtımları tek tek işler. Ajan isteğinden sonra araya başka bir
+uygulama girerse sırada geçen süre yukarıdaki sürelerden sayılmaz. Sıra 5 dakikada gelmezse ya da Dokploy isteği
+kaybederse ajan isteği kuyruktan siler, imaj alanını eski özete döndürür ve yayını sonra yeniden dener; koşan görevlere
+dokunulmamıştır, düşüş sayılmaz. Üç denemede başlamazsa durur.
+
+**Önceki yayın geri alındıysa** GHCR `:production` düşen imajda, sunucu eski özette kalır. Sonraki yayın (düzeltme ya da
+geri alma) yine de çıkabilir; tutmazsa düşen imaja değil koşan özete dönülür. Site o sırada dışarıdan sağlıksızsa ajan
+yazmaz; o durumda düzeltme sihirbazla çıkar.
+
 **Ajan arada ölürse** dağıtım Dokploy'da sürer. Yeniden başlayan ajan kilidi alır, yarım yayın işaretini görür, önce
-Dokploy'daki dağıtımın durumunu ve koşan özeti okur; aynı dağıtımı ikinci kez istemez. Geri dönüş sırasında öldüyse
-dönüşü sürdürür.
+Dokploy'daki dağıtımın durumunu ve koşan özeti okur; aynı dağıtımı ikinci kez istemez. Okunamayan bir kaynağı süresi
+dolana dek yeniden okur. Geri dönüş sırasında öldüyse dönüşü sürdürür.
 
 **Yayın yarım kaldıysa** (ne yeni ne eski özet doğrulanabildi ya da süre doldu) ajan durur, işaret yerinde kalır ve yeni
-bir yayın başlatmaz. Kurtarma sihirbazı işi bitirip kendi işaretini koyunca ajan kaydı "elle kurtarıldı" diye kapatır.
+bir yayın başlatmaz. İmaj terfi edilmiş ama sunucuya hiç yazılmamışsa sonuç satırı ve posta bunu ayrıca söyler. Kurtarma sihirbazı işi bitirip kendi işaretini koyunca ajan kaydı "elle kurtarıldı" diye kapatır.
 
 ## Gölge kipte ne yapar
 

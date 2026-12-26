@@ -227,7 +227,7 @@ func calistir(ctx context.Context, komut string, a ayar, cikti io.Writer) error 
 	}
 	basladi := "gölge kipte başladı (yazım yok)"
 	if canliUrunler != nil {
-		ag.Canli = &ajan.Canli{Urunler: canliUrunler, GitHub: gh, Dokploy: dp, Sureler: uygula.VarsayilanSureler(),
+		ag.Canli = &ajan.Canli{Urunler: canliUrunler, GitHub: gh, Dokploy: dp, Sureler: uygula.UrunSureleri,
 			Uyari: rapor.RotatorUyarisi{}, SahipDosyasi: kilit.SahipDosyasi, Bekleme: kilit.VarsayilanBekleme()}
 		basladi = "canlı kipte başladı (yazılabilen ürünler: " + strings.Join(canliUrunler, ", ") + ")"
 	}
