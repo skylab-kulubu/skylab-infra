@@ -31,6 +31,7 @@ import (
 	"github.com/skylab-kulubu/skylab-infra/agent/politika"
 	"github.com/skylab-kulubu/skylab-infra/agent/rapor"
 	"github.com/skylab-kulubu/skylab-infra/agent/sunucu"
+	"github.com/skylab-kulubu/skylab-infra/agent/veritabani"
 )
 
 // Dokploy okunan ve yazılan uçlardır (testte sahte).
@@ -205,8 +206,7 @@ func (i *is) kos(ctx context.Context) (Sonuc, error) {
 		return i.son(Yarim, "yeni özet koşuyor, geri dönülmedi: "+u.Error())
 	}
 	i.yaz(rapor.Kaldi, "yeni özet yayına alınamadı: "+err.Error())
-	// Göç kaydının okuması henüz bağlı değil: nil "okunmadı" demektir, veritabanı olan üründe ajan dönmez.
-	otomatik, satirlar := sunucu.GeriAlma(i.u, i.p, nil)
+	otomatik, satirlar := sunucu.GeriAlma(i.u, i.p, i.gocKaydi(ctx))
 	i.satir(satirlar...)
 	if !otomatik {
 		return i.son(Yarim, "geri dönüş elle: "+err.Error())
@@ -273,7 +273,7 @@ func (i *is) iptal(ctx context.Context, y gunluk.Yarim, neden string) (Sonuc, er
 		return Sonuc{}, ctx.Err()
 	}
 	if err != nil {
-		if otomatik, satirlar := sunucu.GeriAlma(i.u, i.p, nil); !otomatik {
+		if otomatik, satirlar := sunucu.GeriAlma(i.u, i.p, i.gocKaydi(ctx)); !otomatik {
 			i.satir(satirlar...)
 			return i.son(Yarim, "başlamayan dağıtım iptal edilemedi: "+err.Error())
 		}
@@ -410,11 +410,32 @@ func (i *is) ilkKapilar(ctx context.Context) (dokploy.Uygulama, error) {
 	case !s.Gecti:
 		return a, &gecici{neden: "site dışarıdan sağlıklı yanıt vermiyor", sagliksiz: s.Satirlar}
 	}
+	if i.u.Goc {
+		g := i.Denetci.GocOncesi(ctx, i.u, i.p, "yazim-oncesi", false)
+		if g.Gecici {
+			i.ayrinti("göç kapıları: %s", rapor.Ozet(g.Satirlar))
+			return a, okunmadi("göç şimdi başlayamaz: veritabanı meşgul ya da okunamadı")
+		}
+		if !g.Gecti {
+			i.satir(g.Satirlar...)
+			return a, dur("göç kapısı tutmadı")
+		}
+		s.Satirlar = append(s.Satirlar, g.Satirlar...)
+	}
 	if err := i.izKapisi(ctx, false); err != nil {
 		return a, err
 	}
 	i.satir(s.Satirlar...)
 	return a, nil
+}
+
+// gocKaydi göç kaydının o anki halidir; göçsüz üründe ve okunamazsa nil.
+func (i *is) gocKaydi(ctx context.Context) *veritabani.GocKaydi {
+	k, err := i.Denetci.GocKaydi(ctx, i.u)
+	if err != nil {
+		i.ayrinti("göç kaydı: %v", err)
+	}
+	return k
 }
 
 func okunmadi(neden string) error { return &gecici{neden: neden} }
@@ -748,7 +769,19 @@ func (i *is) sil(ctx context.Context, id string) bool {
 
 // yerlesme Swarm güncellemesinin bitmesini, bütün görevlerin özete geçmesini ve sağlıklı olmasını bekler.
 func (i *is) yerlesme(ctx context.Context, yon, ozet string) error {
+	var yarim *veritabani.GocKaydi
 	return i.bekle(ctx, i.Sureler.Yerlesme, "görevler süresinde "+rapor.KisaOzet(ozet)+" özetine geçip sağlıklı olmadı", func() (bool, error) {
+		// Göçü yarıda kalan imaj hiç açılmaz; sürenin dolması beklenmez. İşaret koşan göçte de vardır: araç kilidi boşken
+		// art arda iki okumada aynı kalmalı.
+		k := i.gocKaydi(ctx)
+		if k != nil && k.Kirli && k.KilitTutan == 0 {
+			if yarim != nil && *yarim == *k {
+				return false, dur("göç %s yarıda kaldı (dirty)", k.Surum)
+			}
+			yarim = k
+		} else {
+			yarim = nil
+		}
 		s, err := i.Denetci.Docker.Servis(ctx, i.u.Uygulama)
 		if err != nil {
 			i.ayrinti("Swarm servisi: %v", err)

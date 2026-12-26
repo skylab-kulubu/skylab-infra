@@ -10,6 +10,8 @@
 // sağlık adresi üç kez art arda beklenen kodu veriyor; ön yüzün sayfasındaki derleme işareti plandaki kaynak commit; ürünün production dalının
 // başı bu toplu yayının izini taşıyor.
 //
+// Veritabanı olan üründe ikisine de göç kapıları eklenir (goc.go).
+//
 // Her denetim rapora bir satır yazar; satırlar yalnız sabit metin, sayı ve kısaltılmış özet taşır.
 package sunucu
 
@@ -72,6 +74,8 @@ type Denetci struct {
 	Saglik  Saglik
 	Isaret  Isaret
 	Iz      Iz
+	// Goc yalnız veritabanı olan üründe gerekir.
+	Goc *GocKaynaklari
 	// SaglikAraligi dış sağlık denemeleri arasındaki bekleme (sihirbazlarda birkaç saniye).
 	SaglikAraligi time.Duration
 }
@@ -154,9 +158,17 @@ func hataSinifi(err error) string {
 		return "Dokploy okunamadı"
 	case strings.HasPrefix(err.Error(), "GHCR"):
 		return "GHCR okunamadı"
+	case strings.HasPrefix(err.Error(), "Postgres"):
+		if m := rePostgres.FindStringSubmatch(err.Error()); m != nil {
+			return "Postgres " + m[1]
+		}
+		return "Postgres okunamadı"
 	}
 	return "okunamadı"
 }
+
+// rePostgres veritabani paketinin hata metnindeki SQLSTATE kodudur.
+var rePostgres = regexp.MustCompile(`^Postgres: ([0-9A-Z]{5})\b`)
 
 func (d *Denetci) uygulama(ctx context.Context, t *toplayici, u politika.Urun) (dokploy.Uygulama, bool) {
 	a, err := d.Dokploy.UygulamaBul(ctx, u.Uygulama)
@@ -319,6 +331,9 @@ func (d *Denetci) Hazirlik(ctx context.Context, u politika.Urun, p plan.Urun, go
 			t.gecici("site sağlığı ölçülemedi; düzeltme yayını yalnız sağlıksız sitede çıkar")
 		}
 	}
+	if u.Goc {
+		t.ekle(d.GocOncesi(ctx, u, p, t.adim, golge), false)
+	}
 	return t.s
 }
 
@@ -382,6 +397,9 @@ func (d *Denetci) Dogrulama(ctx context.Context, u politika.Urun, p plan.Urun, k
 		t.iyi("GHCR :production test edilmiş özet (%s)", rapor.KisaOzet(prod))
 	}
 	d.dagitim(ctx, t, u, p.HedefOzet, "test edilmiş özet", golge, false)
+	if u.Goc && !t.s.Gecici {
+		t.ekle(d.GocSonrasi(ctx, u, p, golge), false)
+	}
 	if t.s.Gecici {
 		return t.s
 	}
@@ -657,7 +675,8 @@ func GeriAlma(u politika.Urun, p plan.Urun, kayit *veritabani.GocKaydi) (otomati
 		donulur = true
 	}
 	if !semaAyni {
-		satir("önce göç kaydına bakılır (schema_migrations); dirty ise hiçbir imaj açılmaz, kayıt ürün deposundaki göç belgesine göre onarılır")
+		satir("göç kaydı (schema_migrations) son okumada: %s", gocOzeti(kayit))
+		satir("önce göç kaydına bakılır; dirty ise hiçbir imaj açılmaz, kayıt ürün deposundaki göç belgesine göre onarılır")
 		satir("onarım aynı gün, gece sır yenilemesinden önce biter: yenileme servisi yeniden başlatır, dirty kayıtla açılmaz")
 	}
 	if donulur {

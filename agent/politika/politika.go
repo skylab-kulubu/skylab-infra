@@ -206,6 +206,10 @@ type Urun struct {
 	CanliOlabilir bool
 }
 
+// PostgresKabi production Postgres'inin kap adının başıdır (Swarm sonuna görev kimliğini ekler). Uygulamaların
+// veritabanlarının hepsi bu tek sunucudadır.
+const PostgresKabi = "sky-lab-production-postgres-"
+
 // GocDuzeni bir ürünün göçlerini kimin, ne zaman uyguladığıdır.
 type GocDuzeni string
 

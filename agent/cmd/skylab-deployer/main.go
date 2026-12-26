@@ -44,6 +44,7 @@ import (
 	"github.com/skylab-kulubu/skylab-infra/agent/rapor"
 	"github.com/skylab-kulubu/skylab-infra/agent/sunucu"
 	"github.com/skylab-kulubu/skylab-infra/agent/uygula"
+	"github.com/skylab-kulubu/skylab-infra/agent/veritabani"
 )
 
 // surum derlemede verilir: -ldflags "-X main.surum=vX.Y.Z". Yerel derleme "dev"dir ve hiçbir planı kabul etmez
@@ -218,7 +219,12 @@ func calistir(ctx context.Context, komut string, a ayar, cikti io.Writer) error 
 		ProcLocks:   kilit.ProcLocks,
 		Dokploy:     dp,
 		Denetci: &sunucu.Denetci{Dokploy: dp, Docker: dk, GHCR: &ghcr.Istemci{}, Saglik: sunucu.HTTPSaglik{}, Isaret: sunucu.HTTPSaglik{},
-			Iz: sunucu.GitHubIz{}, SaglikAraligi: 5 * time.Second},
+			Iz: sunucu.GitHubIz{}, SaglikAraligi: 5 * time.Second,
+			Goc: &sunucu.GocKaynaklari{
+				Veritabani: &veritabani.Istemci{Kap: func(ctx context.Context) (string, error) { return dk.KosanKap(ctx, politika.PostgresKabi) }},
+				Dokploy:    dp, Docker: dk, BosAlan: sunucu.BosAlan,
+				KilitBos: func() bool { return kilit.TutuluMu(kilit.OrtakKilit, kilit.ProcLocks) == kilit.Bos },
+			}},
 		Motorlar:       motorlar,
 		Icerik:         ic,
 		Tam:            tam,

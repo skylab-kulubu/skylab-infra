@@ -120,6 +120,28 @@ yazılır: ağ hatası metni sunucunun yerel adresini taşıyabilir.
   hatta girdikçe eklenir.
 - Görev planı (`"tur": "gorev"`) yalnız bir `gorev` nesnesi taşır; biçimi bilet 25'te.
 
+## Göçlü ürünün kapıları
+
+Göçü ajan yazmaz: yeni imaj açılırken bekleyen göçleri kendisi uygular. Ajan önce uygulanabileceğine, sonra
+uygulandığına bakar. Kapılar hazırlıkta ve ilk yazımdan hemen önce koşar.
+
+| Kapı | Tutmazsa |
+|---|---|
+| Göç kaydı temiz ve production dalındaki son göçte ya da bu yayının göçlerinden birinde | durur |
+| O sürüme kadar olan göçlerin doğrulama sorgusu 1, sonrakilerin 0; yasak göçlerin 0 | durur |
+| Göç kipi (`DATABASE_MIGRATIONS_MODE`) hem koşan serviste hem Dokploy kaydında `apply` | durur |
+| Docker'ın diskinde en az 15 GB boş | durur |
+| Beş dakikadan uzun açık işlem, göçün tablolarında beş saniyeden eski kilit, o an kurulan indeks yok | bekler |
+| Tamamlanmamış indeks yok | durur |
+| Göçlerin tahmini süresinin iki katı, sağlık denetiminin yeni göreve tanıdığı süreye sığıyor | durur |
+| Kilit kurallarından muaf göç 64 MB'tan büyük tabloya dokunmuyor | durur |
+
+Kaydın "bu yayının göçlerinden birinde" olması, önceki bir deneme göçleri uygulayıp düştüğünde olur: göçler geri alınmaz,
+veritabanı ileride kalır. Göç taşımayan yayında yalnız ilk iki kapı koşar.
+
+Dağıtımdan sonra kayıt planın son göçünde ve temiz olmalı, her göçün doğrulama sorgusu 1 vermeli, tamamlanmamış indeks
+kalmamalı. Göç yarıda kalırsa (kayıt "dirty", aracın kilidi boş) ajan sürenin dolmasını beklemeden durur.
+
 ## Göçün doğrulama dosyası
 
 Yeni her göçün yanında, uygulanıp uygulanmadığını söyleyen küçük bir sorgu durur. Ajan onu yayından önce ve sonra koşar.
@@ -191,8 +213,8 @@ giden iki kısa istek ajanın kendi sürecinden çıkar: süreç ölürse kilidi
 Dağıtımın kendisi Dokploy'da sürdüğü için yarım yayın işareti ilk yazımdan önce diske yazılır. Rotator kilidinin ve ortak
 kilidin durumu kilidi almadan, çekirdeğin kilit tablosundan (`/proc/locks`) okunur: bir anlığına almak bile o anda
 başlayan bir sihirbazı ya da rotasyonu durdurabilirdi. Gölge kipte ajanın ana döngüsü ortak kilidi hiç almaz, yalnız
-durumunu okur; sihirbazın yayını sırasında yanında koşabilsin. Veritabanına dokunan okumalar (göçlü ürünlerin hazırlığındaki döküm,
-bilet 15) bir göçü bekletebileceği için gölge kipte de yazan adım sayılmalı.
+durumunu okur; sihirbazın yayını sırasında yanında koşabilsin. Veritabanındaki bir okuma sihirbazın o an koşan göçünü
+bekletebilir: gölge kipte veritabanına yalnız ortak kilit boşken bakılır, döküm hiç alınmaz.
 
 ## Günlük ve kaldığı yerden sürme
 
