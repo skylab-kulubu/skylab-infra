@@ -15,6 +15,8 @@ import (
 
 type sahte struct {
 	ozet, alan, guncelleme, dagitim, saglik string
+	dagitimYok                              bool
+	ghcrHatasi, dockerHatasi, izHatasi      error
 	kodlar                                  []int
 	n                                       int
 	uygulamaHatasi                          error
@@ -29,15 +31,15 @@ func (s *sahte) UygulamaBul(_ context.Context, ad string) (dokploy.Uygulama, err
 }
 func (s *sahte) SonDagitim(context.Context, string) (dokploy.Dagitim, bool, error) {
 	s.dagitimOkuma++
-	return dokploy.Dagitim{Durum: s.dagitim}, true, nil
+	return dokploy.Dagitim{Durum: s.dagitim}, !s.dagitimYok, nil
 }
 func (s *sahte) Servis(context.Context, string) (docker.Servis, error) {
-	return docker.Servis{Imaj: "ghcr.io/skylab-kulubu/skymail-frontend@" + s.ozet, Guncelleme: s.guncelleme}, nil
+	return docker.Servis{Imaj: "ghcr.io/skylab-kulubu/skymail-frontend@" + s.ozet, Guncelleme: s.guncelleme}, s.dockerHatasi
 }
 func (s *sahte) KosanGorevler(context.Context, string, string) ([]docker.Gorev, error) {
 	return []docker.Gorev{{Ozet: s.ozet, Saglik: s.saglik}, {Ozet: s.ozet, Saglik: "healthy"}}, nil
 }
-func (s *sahte) Ozet(context.Context, string, string) (string, error) { return s.ozet, nil }
+func (s *sahte) Ozet(context.Context, string, string) (string, error) { return s.ozet, s.ghcrHatasi }
 func (s *sahte) Kod(context.Context, string) (int, error) {
 	if s.n >= len(s.kodlar) {
 		return 0, errors.New("dial tcp 192.0.2.1:443")
@@ -45,7 +47,11 @@ func (s *sahte) Kod(context.Context, string) (int, error) {
 	s.n++
 	return s.kodlar[s.n-1], nil
 }
-func (s *sahte) ProductionKonusu(context.Context, string) (string, error) { return "x (toplu 7)", nil }
+func (s *sahte) ProductionKonusu(context.Context, string) (string, error) {
+	return "x (toplu 7)", s.izHatasi
+}
+
+func metin(r Sonuc) string { return rapor.Ozet(r.Satirlar) }
 
 func TestDogrulamaDusenDenetimler(t *testing.T) {
 	u, _ := politika.UrunBul("skymail-frontend")
@@ -120,6 +126,74 @@ func TestDogrulamaDusenDenetimler(t *testing.T) {
 	s.dagitim = "error"
 	if r := d(s).Dogrulama(context.Background(), u, p, 7, false); r.Gecti || r.Gecici {
 		t.Error("canlıda düşmüş Dokploy dağıtımı geçti")
+	}
+}
+
+// "Kayıt yok" ile "düşmüş" ayrı yazılır; canlıda ikisi de düşüştür.
+func TestDokployKaydiYokVeDusmus(t *testing.T) {
+	u, _ := politika.UrunBul("skymail-frontend")
+	h := "sha256:" + strings.Repeat("d", 64)
+	p := plan.Urun{HedefOzet: h, OncekiOzet: "sha256:" + strings.Repeat("e", 64)}
+	for _, tc := range []struct {
+		yok, golge, gecti bool
+		ileti             string
+	}{
+		{true, true, true, "Dokploy'da dağıtım kaydı yok; görevler hedefte"},
+		{false, true, true, "son Dokploy dağıtımı düşmüş; görevler hedefte"},
+		{true, false, false, "Dokploy'da dağıtım kaydı yok\n"},
+		{false, false, false, "son Dokploy dağıtımı düşmüş\n"},
+	} {
+		s := &sahte{ozet: h, alan: u.Imaj + "@" + h, guncelleme: "completed", dagitim: "error", dagitimYok: tc.yok, saglik: "healthy", kodlar: []int{200, 200, 200}}
+		r := (&Denetci{Dokploy: s, Docker: s, GHCR: s, Saglik: s, Iz: s}).Dogrulama(t.Context(), u, p, 7, tc.golge)
+		if r.Gecti != tc.gecti || !strings.Contains(metin(r), tc.ileti) {
+			t.Errorf("%+v: geçti=%v\n%s", tc, r.Gecti, metin(r))
+		}
+	}
+}
+
+// Canlıda bir kaynağın o an okunamaması iyi bir yayını düşürmez.
+func TestCanlidaOkunamayanKaynak(t *testing.T) {
+	u, _ := politika.UrunBul("skymail-frontend")
+	h, e := "sha256:"+strings.Repeat("d", 64), "sha256:"+strings.Repeat("e", 64)
+	p := plan.Urun{HedefOzet: h, OncekiOzet: e}
+	iyi := func(ozet string) *sahte {
+		return &sahte{ozet: ozet, alan: u.Imaj + "@" + ozet, guncelleme: "completed", dagitim: "done", saglik: "healthy", kodlar: []int{200, 200, 200}}
+	}
+	d := func(s *sahte) *Denetci { return &Denetci{Dokploy: s, Docker: s, GHCR: s, Saglik: s, Iz: s} }
+	ag := errors.New("dial tcp 192.0.2.1:443")
+
+	// Dışarıdaki kesinti (GHCR, GitHub): yazımdan önce doğrulanmıştı, yalnız bilgi. Gölgede GHCR okunamazsa düşer.
+	s := iyi(h)
+	s.ghcrHatasi, s.izHatasi = ag, ag
+	if r := d(s).Dogrulama(t.Context(), u, p, 7, false); !r.Gecti || r.Gecici {
+		t.Errorf("dış kesinti düşürdü:\n%s", metin(r))
+	}
+	if r := d(s).Dogrulama(t.Context(), u, p, 7, true); r.Gecti {
+		t.Error("gölgede okunamayan GHCR geçti")
+	}
+	// Sunucudaki kaynak okunamıyor: geçici, dış sağlığa bakılmaz.
+	s = iyi(h)
+	s.dockerHatasi = ag
+	if r := d(s).Dogrulama(t.Context(), u, p, 7, false); r.Gecti || !r.Gecici || s.n != 0 {
+		t.Errorf("geçti=%v geçici=%v", r.Gecti, r.Gecici)
+	}
+	s = iyi(e)
+	s.ghcrHatasi = ag
+	if r := d(s).Hazirlik(t.Context(), u, p, false); r.Gecti || !r.Gecici {
+		t.Errorf("hazırlık: geçti=%v geçici=%v", r.Gecti, r.Gecici)
+	}
+
+	// Geri dönüş yayın öncesi özete bakar; GHCR ve dal düşen yayını gösterse de geçer.
+	if r := d(iyi(e)).GeriDonusDogrulama(t.Context(), u, p); !r.Gecti {
+		t.Errorf("geri dönüş:\n%s", metin(r))
+	}
+	if r := d(iyi(h)).GeriDonusDogrulama(t.Context(), u, p); r.Gecti {
+		t.Error("hedef özette kalan ürün geri dönmüş sayıldı")
+	}
+	s = iyi(e)
+	s.kodlar = []int{503}
+	if r := d(s).GeriDonusDogrulama(t.Context(), u, p); r.Gecti {
+		t.Error("sağlıksız geri dönüş geçti")
 	}
 }
 
