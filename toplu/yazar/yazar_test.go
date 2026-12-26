@@ -41,10 +41,15 @@ type sahteGitHub struct {
 	yanitla func(yol string) (int, bool) // İşlemeden bu kodu döndür (0: ağ hatası).
 	kaybet  func(yol string) bool        // İsteği işle ama yanıtı kaybet.
 	eksik   int
-	iptal   func() // Birleştirme işlenirken çağrılır.
+	iptal   func()         // Birleştirme işlenirken çağrılır.
+	okunan  map[string]any // Sabit GET yanıtları.
+	etiket  map[string]string
 }
 
 func (g *sahteGitHub) Ozet(_ context.Context, imaj, etiket string) (string, error) {
+	if g.etiket != nil {
+		return g.etiket[etiket], nil
+	}
 	return imaj + ":" + etiket, nil
 }
 func (g *sahteGitHub) Dogrula(context.Context, string, string) error { return nil }
@@ -98,6 +103,15 @@ func yanit(r *http.Request, kod int, v any) (*http.Response, error) {
 }
 
 func (g *sahteGitHub) isle(r *http.Request, ad string, b nesne) (int, any) {
+	if v, ok := g.okunan[strings.TrimPrefix(ad, "GET ")]; ok {
+		return 200, v
+	}
+	if ad == "POST /releases" {
+		return 201, g.surumAcildi(b)
+	}
+	if g.okunan != nil && r.Method == http.MethodGet {
+		return 404, nesne{}
+	}
 	switch ad {
 	case "POST /git/commits":
 		return 201, commitYaniti(adaySHA, b["tree"].(string), b["parents"].([]any)[0].(string), b["message"].(string))
