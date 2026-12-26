@@ -8,6 +8,7 @@
 //	<kök>/<dağıtım>/plan.json       onaylanan plan (toplu yayın, görev)
 //	<kök>/<dağıtım>/adimlar.jsonl   adım adım sonuç ve kanıt (yalnız eklenir)
 //	<kök>/<dağıtım>/sonra.json      yayından sonra yapılacak salt okur denetimler
+//	<kök>/<dağıtım>/yarim-yazim.json ajan production'a yazmaya başladı, sonuç henüz doğrulanmadı (yarim.go)
 //	<kök>/<dağıtım>/elle-kurtarildi kurtarma sihirbazının işareti: "tamamlandi" ya da "geri-donuldu"
 //	<kök>/sahip/<tür>-<koşu>-<deneme>  bir onayın (koşu + deneme) hangi kayda verildiği
 //	<kök>/ayar-plan/<koşu>-<deneme>.json  ajanın bu ayar koşusu için hesapladığı planın özeti ve anı
