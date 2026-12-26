@@ -10,7 +10,5 @@ type GocKaydi struct {
 	KilitTutan int
 }
 
-// Temiz kaydın verilen sürümde durduğunu, yarıda kalmış ya da o an koşan göç olmadığını söyler.
-func (k GocKaydi) Temiz(surum string) bool {
-	return surum != "" && k.Surum == surum && !k.Kirli && k.KilitTutan == 0
-}
+// Temiz yarıda kalmış ya da o an koşan göç olmadığını söyler.
+func (k GocKaydi) Temiz() bool { return k.Surum != "" && !k.Kirli && k.KilitTutan == 0 }
