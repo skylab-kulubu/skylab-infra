@@ -68,6 +68,8 @@ type Ajan struct {
 	YenidenDenetle bool
 
 	bizimDegil, susturulan map[int64]bool
+	// sagliksiz: ilk yazımı bekletirken sitenin ilk sağlıksız yanıtının zamanı ("kayıt/ürün").
+	sagliksiz map[string]time.Time
 }
 
 func (a *Ajan) simdi() time.Time {

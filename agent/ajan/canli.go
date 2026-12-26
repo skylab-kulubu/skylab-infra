@@ -52,6 +52,9 @@ const (
 	bildirimDenemes = time.Hour
 	// baslamaDenemesi: Dokploy istenen dağıtımı bu kadar kez başlatmazsa ajan durur.
 	baslamaDenemesi = 3
+	// sagliksizSuresi: hazırlıktan geçmiş site ilk yazımdan hemen önce bu kadar süre sağlıksız yanıt verirse ajan durur.
+	// İmaj o sırada terfi etmiştir; tek bir yanlış yanıt yüzünden sunucuya yazılmadan bırakılmasın.
+	sagliksizSuresi = 5 * time.Minute
 )
 
 // Günlükteki adım adları.
@@ -490,9 +493,35 @@ func (a *Ajan) urunuUygula(ctx context.Context, k *gunluk.Kayit, b gunluk.Bilgi,
 		}
 		return "", &adim.Bekle{Neden: s.Neden + "; yeniden denenecek"}
 	case uygula.Bekle:
+		if a.sagliksizKaldi(k.ID, u.Ad, s.Sagliksiz) {
+			return "", &durma{fmt.Sprintf("site yayından önce sağlıklı değil (%d dakikadır)", int(sagliksizSuresi.Minutes()))}
+		}
 		return "", &adim.Bekle{Neden: s.Neden + "; yeniden denenecek"}
 	}
 	return s.Neden, &durma{s.Neden}
+}
+
+// sagliksizKaldi sitenin sagliksizSuresi boyunca aralıksız sağlıksız yanıt verdiğini söyler. Başlangıç bellektedir: ajan
+// yeniden başlarsa süre de yeniden başlar.
+func (a *Ajan) sagliksizKaldi(id int64, urun string, satirlar []rapor.Satir) bool {
+	ad := fmt.Sprintf("%d/%s", id, urun)
+	bas, var_ := a.sagliksiz[ad]
+	if len(satirlar) == 0 {
+		delete(a.sagliksiz, ad)
+		return false
+	}
+	if !var_ {
+		if a.sagliksiz == nil {
+			a.sagliksiz = map[string]time.Time{}
+		}
+		bas = a.simdi()
+		a.sagliksiz[ad] = bas
+	}
+	kaldi := a.simdi().Sub(bas) >= sagliksizSuresi
+	if !var_ || kaldi {
+		a.yaz(id, satirlar...)
+	}
+	return kaldi
 }
 
 func denemeler(k *gunluk.Kayit, ad string) (n int, err error) {

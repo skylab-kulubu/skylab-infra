@@ -143,7 +143,11 @@ func hesapla(ctx context.Context, g Girdi, o Okuyucu, ortam string, zaman time.T
 		Kosu: g.Kosu, Deneme: g.Deneme, KaynakCommit: g.KaynakCommit, AjanSurumu: g.AjanSurumu,
 		Olusturma: zaman, SonGecerlilik: zaman.Add(politika.EnUzunPlanOmru),
 	}
-	for i, k := range kanitlar {
+	kanitlar = slices.Clone(kanitlar)
+	for i := range kanitlar {
+		// Düzeltme işareti kaynaklardan okunmaz, yayını başlatan kişinin seçimidir.
+		kanitlar[i].Urun.Duzeltme = g.Urunler[i].Duzeltme
+		k := kanitlar[i]
 		if !g.Urunler[i].eslesir(k.Urun) || !k.gecerli() {
 			return Cikti{}, ErrKanit
 		}
@@ -190,6 +194,10 @@ func onayMetni(c Cikti, p plan.Plan, geriAl bool, kanitlar []Kanit) string {
 		u := k.Urun
 		fmt.Fprintf(&b, "### %s\n\nKaynak `%s`, ağaç `%s`.\n\nProduction başı `%s`.\n\nİmaj `%s` → `%s`.\n\n",
 			u.Ad, u.KaynakSHA, u.Agac, u.OncekiProduction, u.OncekiOzet, u.HedefOzet)
+		if u.Duzeltme {
+			b.WriteString("**Düzeltme yayını: site şu an sağlıksız.** Yayından önceki sağlık denetimi yalnız bilgi olarak yazılır, yayını durdurmaz. " +
+				"Yayın tutmazsa önceki imaja kendiliğinden dönülmez, bir kişinin bakması gerekir. Site sağlıklıysa bu planı reddedin.\n\n")
+		}
 		b.WriteString("**Kapsam**\n\n")
 		for _, pr := range k.Kapsam {
 			fmt.Fprintf(&b, "- [#%d](https://github.com/%s/%s/pull/%d) · Yazar `%s` · Birleştiren `%s` · `%.12s`\n",

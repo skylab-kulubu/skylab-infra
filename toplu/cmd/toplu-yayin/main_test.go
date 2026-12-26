@@ -44,7 +44,7 @@ func kosu(t *testing.T) {
 		"GITHUB_WORKFLOW_REF": politika.TamDepo + "/.github/workflows/toplu-yayin.yml@refs/heads/main",
 		"GITHUB_WORKFLOW_SHA": strings.Repeat("1", 40), "GITHUB_SHA": strings.Repeat("1", 40),
 		"GITHUB_REPOSITORY": politika.TamDepo, "GITHUB_RUN_ID": "55", "GITHUB_RUN_ATTEMPT": "2",
-		"URUNLER": "skymail-frontend", "KAYNAK_SHA": "", "YASAK_GOC": "", "GERI_AL": "false",
+		"URUNLER": "skymail-frontend", "KAYNAK_SHA": "", "YASAK_GOC": "", "GERI_AL": "false", "DUZELTME": "false",
 		"GITHUB_STEP_SUMMARY": "ozet", "GITHUB_OUTPUT": "cikti", "GH_TOKEN": "yerel",
 	} {
 		t.Setenv(ad, deger)
@@ -67,7 +67,7 @@ func TestGirdi(t *testing.T) {
 		"GITHUB_WORKFLOW_REF": "yan", "GITHUB_WORKFLOW_SHA": strings.Repeat("2", 40),
 		"GITHUB_REPOSITORY": "catal/skylab-infra", "GITHUB_RUN_ID": "0", "GITHUB_RUN_ATTEMPT": "1\nX=2",
 		"GITHUB_SHA": "ana", "URUNLER": "skymail-frontend,skymail-frontend", "KAYNAK_SHA": "abcd", "YASAK_GOC": "V1",
-		"GERI_AL": "true", "GH_TOKEN": "",
+		"GERI_AL": "true", "DUZELTME": "evet", "GH_TOKEN": "",
 	} {
 		t.Run(ad, func(t *testing.T) {
 			t.Setenv(ad, deger)
@@ -84,6 +84,13 @@ func TestGirdi(t *testing.T) {
 	g, err := girdi("plan")
 	if err != nil || !g.GeriAl || g.Urunler[0].KaynakSHA != os.Getenv("KAYNAK_SHA") {
 		t.Fatal("açık geri alma hedefi taşınmadı")
+	}
+	if g.Urunler[0].Duzeltme {
+		t.Fatal("istenmeyen düzeltme işareti")
+	}
+	t.Setenv("DUZELTME", "true")
+	if g, err = girdi("plan"); err != nil || !g.GeriAl || !g.Urunler[0].Duzeltme {
+		t.Fatal("düzeltme işareti taşınmadı")
 	}
 	if _, err := girdi("yayinla"); err == nil {
 		t.Fatal("bilinmeyen kip kabul edildi")

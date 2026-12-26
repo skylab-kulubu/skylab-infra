@@ -24,6 +24,7 @@ kişi GitHub arayüzünden verir.
 | `kaynak_sha` | İsteğe bağlı, 40 küçük onaltılık karakter. Boşsa main'in ilk ebeveyn zincirindeki uygun son kaynak aranır. Açık hedef verilmişse başka bir commit seçilmez. |
 | `yasak_goc` | Boş bırakılır. Göçsüz üründe bir göç ya da dolu bir yasak listesi denemeyi durdurur. |
 | `geri_al` | Varsayılan kapalıdır. Açıkken daha eski bir kaynak için tam SHA zorunludur. Yalnız geri alma planı doğrulanır. |
+| `duzeltme` | Varsayılan kapalıdır. Site şu an sağlıksızsa ve yayın onu düzeltiyorsa açılır. Plana ve onay metnine yazılır. Ajan yayından önceki sağlığı yalnız bilgi olarak yazar ve yayın tutmazsa önceki imaja kendiliğinden dönmez. |
 
 Main ile production dallarının uçları aynı ağacı taşıyorsa ve seçilen kaynak
 da bu ağaçtaysa `plan` işi "Ana dal ile canlı aynı, yayınlanacak değişiklik
