@@ -5,6 +5,7 @@ package veritabani
 import (
 	"bufio"
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -133,8 +134,58 @@ func TestTumlesikDogrulaSaltOkur(t *testing.T) {
 			t.Errorf("%s: kabul edildi (%v)", ad, v)
 		}
 	}
-	if v, err := i.Dogrula(t.Context(), db, "SELECT CASE WHEN (SELECT count(*) FROM mail_task_links) = 1 AND to_regclass('public.sizan') IS NULL THEN 1 ELSE 0 END"); err != nil || !v {
+	if v, err := i.Dogrula(t.Context(), db, "SELECT CASE WHEN (SELECT count(*) FROM mail_task_links) = 1 THEN 1 ELSE 0 END"); err != nil || !v {
 		t.Fatalf("doğrulama sorgusu yazdı: %v %v", v, err)
+	}
+}
+
+// Biçim denetimini atlatmış bir metin varsayılır: Postgres ikinci deyimi kendisi reddetmeli. Her metnin gerçekten iki deyim
+// olduğu, aynı metin ajanın yolu dışından koşulup tabloyu açtığında görülür.
+func TestTumlesikDogrulaTekDeyim(t *testing.T) {
+	i := gercek(t)
+	sifirla(t, i)
+	surum, err := tek(i.oku(t.Context(), db, "SHOW server_version"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("Postgres %s", surum)
+	sizan := func() bool {
+		t.Helper()
+		b, err := yazan(t, i, "SELECT count(*) FROM pg_class WHERE relname = 'sizan';").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(b)) != "0"
+	}
+	const ikinci = "; COMMIT; CREATE TABLE public.sizan();"
+	for ad, sql := range map[string]string{
+		"düz":                     "SELECT CASE WHEN true THEN 1 ELSE 0 END" + ikinci,
+		"satır başıyla":           "SELECT CASE WHEN true THEN 1 ELSE 0 END --x\r" + ikinci,
+		"iç içe blok yorumla":     "SELECT CASE WHEN true /* /* */ ' */ THEN 1 ELSE 0 END" + ikinci + " --' THEN 1 ELSE 0 END",
+		"dizeyle":                 "SELECT CASE WHEN '--' = '' THEN 1 ELSE 0 END" + ikinci + " --' THEN 1 ELSE 0 END",
+		"işlem sonuyla":           "SELECT 1; ROLLBACK; CREATE TABLE public.sizan(); BEGIN; SELECT 1",
+		"yazılabilir işlemle":     "SELECT 1; SET TRANSACTION READ WRITE; CREATE TABLE public.sizan(); COMMIT;",
+		"ajanın bloğunu kapatıp":  "SELECT 1; END $$; COMMIT; CREATE TABLE public.sizan(); DO $$ BEGIN PERFORM 1",
+		"ajanın dizesini kapatıp": "SELECT 1'; COMMIT; CREATE TABLE public.sizan(); SELECT '1",
+	} {
+		if v, err := i.Dogrula(t.Context(), db, sql); !errors.Is(err, ErrSorgu) {
+			t.Errorf("%s: %v %v", ad, v, err)
+		}
+		if sizan() {
+			t.Fatalf("%s: ikinci deyim koştu", ad)
+		}
+	}
+	for ad, sql := range map[string]string{
+		"düz":                 "SELECT CASE WHEN true THEN 1 ELSE 0 END" + ikinci,
+		"satır başıyla":       "SELECT CASE WHEN true THEN 1 ELSE 0 END --x\r" + ikinci,
+		"iç içe blok yorumla": "SELECT CASE WHEN true /* /* */ ' */ THEN 1 ELSE 0 END" + ikinci + " --' THEN 1 ELSE 0 END",
+		"dizeyle":             "SELECT CASE WHEN '--' = '' THEN 1 ELSE 0 END" + ikinci + " --' THEN 1 ELSE 0 END",
+	} {
+		yaz(t, i, "BEGIN;"+sql)
+		if !sizan() {
+			t.Errorf("%s: metin ikinci deyimi taşımıyor, test bir şey göstermez", ad)
+		}
+		yaz(t, i, "DROP TABLE IF EXISTS public.sizan;")
 	}
 }
 
