@@ -190,6 +190,12 @@ func Ozetler(g []Gorev) []string {
 	return s
 }
 
+// HepsiOzette en az bir görev koştuğunu ve hepsinin bu özette olduğunu söyler.
+func HepsiOzette(g []Gorev, ozet string) bool {
+	oz := Ozetler(g)
+	return len(oz) == 1 && oz[0] == ozet
+}
+
 // DokployPortu, dokploy servisinin 3000/TCP için yayınladığı portu verir.
 // Tek bir eşleşme doğrulanamazsa 0 döner. Bu durumda bağlantı kurulmaz.
 func (i *Istemci) DokployPortu(ctx context.Context) int {

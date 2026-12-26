@@ -70,7 +70,10 @@ type Sonuc struct {
 
 type toplayici struct {
 	adim, urun string
-	s          Sonuc
+	// canli: ajanın kararı bu denetime bağlı. Bir kaynağın o an okunamaması düşüş değil geçicidir: tek bir ağ
+	// kesintisi iyi bir yayını geri aldırmamalı. Çağıran süresi dolana dek yeniden dener.
+	canli bool
+	s     Sonuc
 }
 
 func (t *toplayici) iyi(ileti string, a ...any) {
@@ -85,6 +88,14 @@ func (t *toplayici) kotu(ileti string, a ...any) {
 func (t *toplayici) gecici(ileti string, a ...any) {
 	t.s.Gecti, t.s.Gecici = false, true
 	t.s.Satirlar = append(t.s.Satirlar, rapor.Yeni(t.adim, t.urun, rapor.Bekle, fmt.Sprintf(ileti, a...)))
+}
+
+func (t *toplayici) okunamadi(ileti string, a ...any) {
+	if t.canli {
+		t.gecici(ileti, a...)
+		return
+	}
+	t.kotu(ileti, a...)
 }
 
 func (t *toplayici) bilgi(ileti string, a ...any) {
@@ -109,7 +120,7 @@ func hataSinifi(err error) string {
 func (d *Denetci) uygulama(ctx context.Context, t *toplayici, u politika.Urun) (dokploy.Uygulama, bool) {
 	a, err := d.Dokploy.UygulamaBul(ctx, u.Uygulama)
 	if err != nil {
-		t.kotu("Dokploy uygulaması okunamadı (%s)", hataSinifi(err))
+		t.okunamadi("Dokploy uygulaması okunamadı (%s)", hataSinifi(err))
 		return dokploy.Uygulama{}, false
 	}
 	if a.Kaynak != "docker" {
@@ -125,7 +136,7 @@ func (d *Denetci) uygulama(ctx context.Context, t *toplayici, u politika.Urun) (
 func (d *Denetci) gorevler(ctx context.Context, t *toplayici, u politika.Urun, beklenen string) {
 	g, err := d.Docker.KosanGorevler(ctx, u.Uygulama, u.Imaj)
 	if err != nil {
-		t.kotu("koşan görevler okunamadı (%s)", hataSinifi(err))
+		t.okunamadi("koşan görevler okunamadı (%s)", hataSinifi(err))
 		return
 	}
 	if len(g) == 0 {
@@ -159,12 +170,13 @@ func (d *Denetci) gorevler(ctx context.Context, t *toplayici, u politika.Urun, b
 
 // Hazirlik yayından önceki denetimlerdir. golge doğruysa ve terfi zaten olmuşsa (GHCR :production plandaki hedef
 // özet: sihirbaz ajandan önce davrandı), yayın öncesi durum artık okunamaz; hazırlık atlanır ve bu bilgi olarak yazılır.
+// Canlı kipte (golge yanlış) okunamayan bir kaynak geçicidir (Gecici).
 func (d *Denetci) Hazirlik(ctx context.Context, u politika.Urun, p plan.Urun, golge bool) Sonuc {
-	t := &toplayici{adim: "hazirlik", urun: u.Ad, s: Sonuc{Gecti: true}}
+	t := &toplayici{adim: "hazirlik", urun: u.Ad, canli: !golge, s: Sonuc{Gecti: true}}
 	prod, err := d.GHCR.Ozet(ctx, u.Imaj, "production")
 	switch {
 	case err != nil:
-		t.kotu("GHCR :production okunamadı")
+		t.okunamadi("GHCR :production okunamadı")
 	case golge && prod == p.HedefOzet:
 		t.bilgi("terfi ajanın hazırlığından önce olmuş; yayın öncesi denetimler okunamadı (sihirbaz önde)")
 		return t.s
@@ -182,7 +194,7 @@ func (d *Denetci) Hazirlik(ctx context.Context, u politika.Urun, p plan.Urun, go
 		}
 	}
 	if s, err := d.Docker.Servis(ctx, u.Uygulama); err != nil {
-		t.kotu("Swarm servisi okunamadı (%s)", hataSinifi(err))
+		t.okunamadi("Swarm servisi okunamadı (%s)", hataSinifi(err))
 	} else if !strings.HasPrefix(s.Imaj, u.Imaj+":production") && !strings.HasPrefix(s.Imaj, u.Imaj+"@sha256:") {
 		t.kotu("Swarm servisinin imajı bu ürünün değil")
 	}
@@ -197,59 +209,36 @@ func (d *Denetci) HedefteMi(ctx context.Context, u politika.Urun, p plan.Urun) (
 	if err != nil {
 		return false, err
 	}
-	oz := docker.Ozetler(g)
-	return len(g) > 0 && len(oz) == 1 && oz[0] == p.HedefOzet, nil
+	return docker.HepsiOzette(g, p.HedefOzet), nil
 }
 
 // Dogrulama dağıtımdan sonraki denetimlerdir. Swarm güncellemesi sürüyorsa, yeni görevin sağlık denetimi başlıyorsa ya
-// da Dokploy dağıtımı koşuyorsa sonuç geçicidir (Gecici); o zaman dış sağlığa bakılmaz, çağıran bekler. Gölge kipte
-// (yayını sihirbaz yaptı) iki fark var: ürünün production dalındaki iz yalnız bilgidir ve düşmüş bir son Dokploy
-// dağıtımı yalnız bilgidir (sihirbaz, koşan özet zaten hedefteyse dağıtım istemez; son Dokploy kaydı eski olabilir).
+// da Dokploy dağıtımı koşuyorsa sonuç geçicidir (Gecici); o zaman dış sağlığa bakılmaz, çağıran bekler.
+//
+// Canlı kipte (golge yanlış) sunucuda okunamayan bir kaynak da geçicidir. GHCR ya da GitHub o an okunamazsa yalnız bilgi
+// yazılır: ajan ikisini ilk yazımdan önce doğrulamıştır (uygula paketi) ve dışarıdaki bir kesinti sağlıklı bir yayını geri
+// aldırmamalı. Okunup farklı çıkarsa düşüştür.
+//
+// Gölge kipte (yayını sihirbaz yaptı) iki fark var: ürünün production dalındaki iz yalnız bilgidir ve düşmüş bir son
+// Dokploy dağıtımı yalnız bilgidir (sihirbaz, koşan özet zaten hedefteyse dağıtım istemez; son Dokploy kaydı eski
+// olabilir).
 func (d *Denetci) Dogrulama(ctx context.Context, u politika.Urun, p plan.Urun, kosu int64, golge bool) Sonuc {
-	t := &toplayici{adim: "dogrulama", urun: u.Ad, s: Sonuc{Gecti: true}}
+	t := &toplayici{adim: "dogrulama", urun: u.Ad, canli: !golge, s: Sonuc{Gecti: true}}
 	prod, err := d.GHCR.Ozet(ctx, u.Imaj, "production")
 	switch {
-	case err != nil:
+	case err != nil && golge:
 		t.kotu("GHCR :production okunamadı")
+	case err != nil:
+		t.bilgi("GHCR :production okunamadı; yazımdan önce doğrulanmıştı")
 	case prod != p.HedefOzet:
 		t.kotu("GHCR :production test edilmiş özet değil (%s)", rapor.KisaOzet(prod))
 	default:
 		t.iyi("GHCR :production test edilmiş özet (%s)", rapor.KisaOzet(prod))
 	}
-	if a, ok := d.uygulama(ctx, t, u); ok {
-		if a.Imaj == u.Imaj+"@"+p.HedefOzet {
-			t.iyi("Dokploy imaj alanı test edilmiş özet")
-		} else {
-			t.kotu("Dokploy imaj alanı test edilmiş özet değil")
-		}
-		son, var_, err := d.Dokploy.SonDagitim(ctx, a.ID)
-		switch {
-		case err != nil:
-			t.kotu("Dokploy dağıtım kaydı okunamadı (%s)", hataSinifi(err))
-		case var_ && son.Durum == "running":
-			t.gecici("son Dokploy dağıtımı sürüyor")
-		case var_ && son.Durum == "done":
-			t.iyi("son Dokploy dağıtımı bitti")
-		case golge:
-			t.bilgi("son Dokploy dağıtımı bitmiş görünmüyor; görevler hedefte (yayını sihirbaz yaptı)")
-		default:
-			t.kotu("son Dokploy dağıtımı düşmüş ya da yok")
-		}
-	}
-	if s, err := d.Docker.Servis(ctx, u.Uygulama); err != nil {
-		t.kotu("Swarm servisi okunamadı (%s)", hataSinifi(err))
-	} else if s.Guncelleme == "updating" {
-		t.gecici("Swarm güncellemesi sürüyor")
-	} else if s.Guncelleme != "" && s.Guncelleme != "completed" {
-		t.kotu("Swarm güncellemesi tamam değil (%s)", swarmDurumu(s.Guncelleme))
-	} else {
-		t.iyi("Swarm güncellemesi tamam")
-	}
-	d.gorevler(ctx, t, u, p.HedefOzet)
+	d.dagitim(ctx, t, u, p.HedefOzet, "test edilmiş özet", golge)
 	if t.s.Gecici {
 		return t.s
 	}
-	d.disSaglik(ctx, t, u)
 	iz := fmt.Sprintf("(toplu %d)", kosu)
 	if d.Iz != nil {
 		konu, err := d.Iz.ProductionKonusu(ctx, u.Ad)
@@ -258,11 +247,64 @@ func (d *Denetci) Dogrulama(ctx context.Context, u politika.Urun, p plan.Urun, k
 			t.iyi("production dalının başı bu toplu yayının izini taşıyor")
 		case golge:
 			t.bilgi("production dalının başı bu toplu yayının izini taşımıyor (yayını sihirbaz yaptı)")
+		case err != nil:
+			t.bilgi("production dalının başı okunamadı; iz yazımdan önce doğrulanmıştı")
 		default:
 			t.kotu("production dalının başı bu toplu yayının izini taşımıyor; araya başka yayın girmiş olabilir")
 		}
 	}
+	d.disSaglik(ctx, t, u)
 	return t.s
+}
+
+// GeriDonusDogrulama, ajan ürünü yayın öncesi özete döndürdükten sonraki denetimlerdir: Dokploy imaj alanı, son
+// dağıtım, Swarm güncellemesi, görevlerin özeti ve sağlığı, dış sağlık. GHCR :production'a ve production dalına
+// bakılmaz: ikisi de düşen yayını gösterir, onları geri almak ayrı onaylı bir yayındır.
+func (d *Denetci) GeriDonusDogrulama(ctx context.Context, u politika.Urun, p plan.Urun) Sonuc {
+	t := &toplayici{adim: "geri-alma", urun: u.Ad, canli: true, s: Sonuc{Gecti: true}}
+	d.dagitim(ctx, t, u, p.OncekiOzet, "yayın öncesi özet", false)
+	if !t.s.Gecici {
+		d.disSaglik(ctx, t, u)
+	}
+	return t.s
+}
+
+// dagitim bir dağıtımın sunucudaki sonucudur: imaj alanı, son Dokploy dağıtımı, Swarm güncellemesi, koşan görevler.
+func (d *Denetci) dagitim(ctx context.Context, t *toplayici, u politika.Urun, ozet, ozetAdi string, golge bool) {
+	if a, ok := d.uygulama(ctx, t, u); ok {
+		if a.Imaj == u.Imaj+"@"+ozet {
+			t.iyi("Dokploy imaj alanı %s", ozetAdi)
+		} else {
+			t.kotu("Dokploy imaj alanı %s değil", ozetAdi)
+		}
+		son, var_, err := d.Dokploy.SonDagitim(ctx, a.ID)
+		switch {
+		case err != nil:
+			t.okunamadi("Dokploy dağıtım kaydı okunamadı (%s)", hataSinifi(err))
+		case var_ && son.Durum == "running":
+			t.gecici("son Dokploy dağıtımı sürüyor")
+		case var_ && son.Durum == "done":
+			t.iyi("son Dokploy dağıtımı bitti")
+		case golge && !var_:
+			t.bilgi("Dokploy'da dağıtım kaydı yok; görevler hedefte (yayını sihirbaz yaptı)")
+		case golge:
+			t.bilgi("son Dokploy dağıtımı düşmüş; görevler hedefte (yayını sihirbaz yaptı)")
+		case !var_:
+			t.kotu("Dokploy'da dağıtım kaydı yok")
+		default:
+			t.kotu("son Dokploy dağıtımı düşmüş")
+		}
+	}
+	if s, err := d.Docker.Servis(ctx, u.Uygulama); err != nil {
+		t.okunamadi("Swarm servisi okunamadı (%s)", hataSinifi(err))
+	} else if s.Guncelleme == "updating" {
+		t.gecici("Swarm güncellemesi sürüyor")
+	} else if s.Guncelleme != "" && s.Guncelleme != "completed" {
+		t.kotu("Swarm güncellemesi tamam değil (%s)", swarmDurumu(s.Guncelleme))
+	} else {
+		t.iyi("Swarm güncellemesi tamam")
+	}
+	d.gorevler(ctx, t, u, ozet)
 }
 
 // swarmDurumu Swarm güncelleme durumunu bilinen adlarla sınırlar.
