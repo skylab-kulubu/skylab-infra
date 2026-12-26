@@ -159,3 +159,51 @@ func TestGocsuzYayinVeritabanliUrun(t *testing.T) {
 		})
 	}
 }
+
+// Ajan göçü başlatacak dağıtımdan önce ölürse kapıların geçerliliği kalmamıştır: yazılan imaj alanı geri alınır ve yayın
+// baştan denenir. Dağıtım başlamışsa sonucu izlenir.
+func TestGocluYaridaKesilme(t *testing.T) {
+	t.Run("dağıtım istenmedi", func(t *testing.T) {
+		d := yeni(t)
+		u, p := goclu(d, yeniGoc)
+		d.imajYaz = func() error { d.alan = alanHedef; panic(oldu{}) }
+		if _, oldu_ := d.kosPlan(u, p); !oldu_ {
+			t.Fatal("süreç ölmedi")
+		}
+		d.imajYaz = nil
+		d.goc.mesgul.UzunIslem = 1 // o arada uzun bir işlem başlamış
+		s, _ := d.kosPlan(u, p)
+		d.bek(s, Baslamadi, false, alanOnceki, onceki)
+		s, _ = d.kosPlan(u, p)
+		d.bek(s, Bekle, false, alanOnceki, onceki)
+		d.goc.mesgul.UzunIslem = 0
+		s, _ = d.kosPlan(u, p)
+		d.bek(s, Yayinda, false, alanHedef, hedef)
+		if d.dagitimSayisi() != 1 {
+			t.Fatalf("yazımlar %v", d.yazimlar)
+		}
+	})
+	t.Run("dağıtım sürüyor", func(t *testing.T) {
+		d := yeni(t)
+		u, p := goclu(d, yeniGoc)
+		d.olum = func() bool { return d.dagitimSayisi() == 1 }
+		if _, oldu_ := d.kosPlan(u, p); !oldu_ {
+			t.Fatal("süreç ölmedi")
+		}
+		d.olum = nil
+		s, _ := d.kosPlan(u, p)
+		d.bek(s, Yayinda, false, alanHedef, hedef)
+		if d.dagitimSayisi() != 1 {
+			t.Fatalf("yazımlar %v", d.yazimlar)
+		}
+	})
+}
+
+// Yeni görev göçleri uygularken geçen süre düşüş sayılmaz: veritabanı olan üründe yerleşme daha uzun beklenir.
+func TestGocluSure(t *testing.T) {
+	d := yeni(t)
+	u, p := goclu(d, yeniGoc)
+	d.gorevler = yavasGorevler(d, 9*time.Minute)
+	s, _ := d.kosPlan(u, p)
+	d.bek(s, Yayinda, false, alanHedef, hedef)
+}

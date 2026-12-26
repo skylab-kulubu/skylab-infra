@@ -131,6 +131,7 @@ uygulandığına bakar. Kapılar hazırlıkta ve ilk yazımdan hemen önce koşa
 | O sürüme kadar olan göçlerin doğrulama sorgusu 1, sonrakilerin 0; yasak göçlerin 0 | durur |
 | Göç kipi (`DATABASE_MIGRATIONS_MODE`) hem koşan serviste hem Dokploy kaydında `apply` | durur |
 | Docker'ın diskinde en az 15 GB boş | durur |
+| Döküm alınabilir: `age` kurulu, alıcı dosyasında tek bir açık anahtar var | durur |
 | Beş dakikadan uzun açık işlem, göçün tablolarında beş saniyeden eski kilit, o an kurulan indeks yok | bekler |
 | Tamamlanmamış indeks yok | durur |
 | Göçlerin tahmini süresinin iki katı, sağlık denetiminin yeni göreve tanıdığı süreye sığıyor | durur |
@@ -175,7 +176,8 @@ denetimini o tablolarla sınırlar; başlık yoksa veritabanının bütün tablo
 
 ## Yayın öncesi döküm
 
-Göç taşıyan yayından önce ajan ürünün veritabanının dökümünü alır. Döküm diske açık inmez: `pg_dump` çıktısı doğrudan
+Göç taşıyan yayından önce ajan ürünün veritabanının dökümünü alır: hazırlığın sonunda, imaj terfi etmeden. İlk yazım
+başlarken döküm bir saatten eskiyse ya da dosyası değişmişse yenisi alınır. Üç denemede alınamazsa ajan durur. Döküm diske açık inmez: `pg_dump` çıktısı doğrudan
 `age`'e akar, alıcı gece yedeğininkidir (`/etc/skylab-db-backup/age-recipient.txt`) ve özel anahtar sunucuda yoktur. Aynı
 akış `pg_restore -l`'ye de verilir; ürünün tablolarının verisi listede yoksa ya da üç programdan biri düşerse dosya silinir
 ve yayın başlamaz. Dosyalar `/var/lib/skylab-deployer/dokum` altındadır (0600, özeti kayıtta), 14 gün sonra ajan siler.
@@ -226,6 +228,7 @@ Günlük `/var/lib/skylab-deployer/gunluk` altındadır (dizinler 0700, dosyalar
 <dağıtım>/adimlar.jsonl    adım adım sonuç ve kanıt
 <dağıtım>/sonra.json       yayından saatler sonra yapılacak denetimler
 <dağıtım>/yarim-yazim.json ajan production'a yazmaya başladı, sonuç henüz doğrulanmadı (yalnız canlı kip)
+<dağıtım>/geri-alma.txt    veritabanı olan üründe yarım kalan yayının elle izlenecek komutları
 <dağıtım>/elle-kurtarildi  kurtarma sihirbazının işareti: "tamamlandi" ya da "geri-donuldu"
 sahip/<tür>-<koşu>-<deneme>  bu onayın hangi kayda verildiği (içinde kayıt kimliği)
 ayar-plan/<koşu>-<deneme>.json  ajanın o ayar koşusu için hesapladığı planın özeti ve anı
@@ -274,7 +277,7 @@ Toplu yayın kaydı için adımlar:
 
 1. **Hazırlık** (ortak kilit altında): planın süresi dolmamış, yarım kalmış bir yayın yok, Dokploy anahtarı kabul ediyor,
    ürün başına yayın öncesi denetimler geçiyor. O an okunamayan bir kaynak en çok bir saat beklenir. Kilit ilk kez
-   beklenirse kayda bir kez `queued` yazılır ("ortak kilit bekleniyor").
+   beklenirse kayda bir kez `queued` yazılır ("ortak kilit bekleniyor"). Göç taşıyan yayında en sonda döküm alınır.
 2. **"hazırlık tamam"**: kayda `in_progress` yazılır. Kilit bırakılır.
 3. **Terfi**: toplu yayının imajı terfi ettirip aynı kayda "terfi tamam" yazması beklenir. Hazırlık üç saatten eskiyse ya
    da planın süresi dolduysa ajan yazmadan durur.
@@ -287,9 +290,9 @@ Toplu yayın kaydı için adımlar:
    yüzünden sunucuya yazılmadan kalmasın. Beş dakika aralıksız kötüyse ajan yazmadan durur.
 5. **Geri dönüş**: denetim tutmazsa ürün hazırlıkta koşan özete döner ve o da doğrulanır; yayın düşmüş sayılır. Araya
    başka bir yayın girdiyse geri dönülmez. Yayının özeti önceden de koşuyorsa dönülecek yer yoktur; ajan durur. Göç
-   taşıyan yayında da durur ve elle geri alma adımlarını yazar. Veritabanı olan üründe planda göç olmaması yetmez: göç
-   kaydı dönüşten hemen önce okunur, yayından önceki sürümde ve temiz değilse ajan dönmez. Görevler zaten eski özette ve sağlıklıysa, servis tanımı da o özete sabitse yalnız
-   imaj alanı döner. Tanım hâlâ `:production` diyorsa (Swarm kendisi geri dönmüş ya da dağıtım düşmüş olabilir) eski özet
+   taşıyan yayında da durur (aşağıda). Veritabanı olan üründe planda göç olmaması yetmez: göç kaydı dönüşten hemen önce
+   okunur, yayından önceki sürümde ve temiz değilse ajan dönmez. Görevler zaten eski özette ve sağlıklıysa, servis tanımı
+   da o özete sabitse yalnız imaj alanı döner. Tanım hâlâ `:production` diyorsa (Swarm kendisi geri dönmüş ya da dağıtım düşmüş olabilir) eski özet
    yeniden dağıtılır: yoksa sonradan yeniden başlayan bir görev düşen imajla gelirdi.
 6. **Sonuç**: kayda bir `success` ya da `failure`, commit'e bir check run, düşmüşse platform sorumlusuna posta. GitHub'a
    ulaşılamazsa sonuç günlükte durur ve yeniden denenir (durum 24 saat, check run ve posta bir saat).
@@ -302,7 +305,8 @@ doğrulama 2), tutmazsa geri dönüş için ayrıca 10 dakika. Bu kesin bir sın
 kesilmez, yanıt vermeyen bir sitede süre yaklaşık 3 dakika aşılabilir. Yanlış yanıt düşüştür; siteye bağlanılıp yanıt alınamaması da
 öyle sayılır. Görevler yeni özette sağlıklıyken yalnız siteye dışarıdan bağlanılamıyorsa 10 dakikanın sonuna dek
 yinelenir ve geri dönülmez: eski imaj da aynı kesintinin arkasında kalırdı. Süre dolarsa yayın yarım kalmış sayılır,
-insan bakar. Süreler ajanın o işe başladığı andan sayılır, kapalı kaldığı zaman sayılmaz.
+insan bakar. Süreler ajanın o işe başladığı andan sayılır, kapalı kaldığı zaman sayılmaz. Veritabanı olan üründe yeni
+görev göçleri açılırken uygular: dağıtım ve yerleşme 12'şer dakika beklenir, yön başına 26 dakika eder.
 
 Site kaydı ileride Cloudflare vekiline alınırsa "yanıt yok arızadır" kuralı yeniden düşünülmeli: bağlantıyı o zaman site
 değil vekil kurar, vekil ile sunucu arasındaki kesinti de sitenin arızası gibi görünür.
@@ -328,11 +332,19 @@ alanı, dalın izi, Dokploy kuyruğu) ve yayından sonraki denetimler aynen kal�
 
 **Ajan arada ölürse** dağıtım Dokploy'da sürer. Yeniden başlayan ajan kilidi alır, yarım yayın işaretini görür, önce
 Dokploy'daki dağıtımın durumunu ve koşan özeti okur; aynı dağıtımı ikinci kez istemez. Okunamayan bir kaynağı süresi
-dolana dek yeniden okur. Geri dönüş sırasında öldüyse dönüşü sürdürür.
+dolana dek yeniden okur. Geri dönüş sırasında öldüyse dönüşü sürdürür. Göç taşıyan yayında dağıtım daha istenmemişse
+kaldığı yerden sürmez: göçü dağıtım başlatır ve kapılar ölmeden önceki an için geçerliydi. İmaj alanını eski özete
+döndürür, yayını kapıları yeniden okuyarak baştan dener.
 
 **Yayın yarım kaldıysa** (ne yeni ne eski özet doğrulanabildi ya da süre doldu) ajan durur, işaret yerinde kalır ve yeni
 bir yayın başlatmaz. İmaj terfi edilmiş ama sunucuya hiç yazılmamışsa sonuç satırı ve posta bunu
 ayrıca söyler. Kurtarma sihirbazı işi bitirip kendi işaretini koyunca ajan kaydı "elle kurtarıldı" diye kapatır.
+
+**Göç taşıyan yayın tutmazsa** ajan geri dönmez ve veritabanına yazmaz. Göç yarıda kalmışsa önceki imaj da açılmaz; hangi
+adımın gerektiğine veritabanına bakan bir kişi karar verir. Check run ve posta adımları kısaca söyler. Komutların tamamı
+(göç kaydının onarımı, önceki imajın tam özeti, kaydı kapatan işaret, dökümün yeri) yalnız sunucudadır:
+`/var/lib/skylab-deployer/gunluk/<dağıtım>/geri-alma.txt` (0600). Metin, durduğu anda göç kaydına, yarıda kalan göçün
+doğrulama sorgusuna ve tamamlanmamış indekslere bakılarak yazılır.
 
 ## Gölge kipte ne yapar
 
@@ -503,4 +515,6 @@ yazar. GitHub'ın verdiği token'ın izinleri ya da depoları istenenden farklı
   onaylananla aynı değilse durur. Kalan etki erken tetikleme ya da asıl kaydı "işlendi" diye düşürmektir.
 - Onay anı GitHub API'sinde yok. "Plan onaydan önce hazırdı" kanıtı, onay bekleyen işin oluşturulma anıdır (GitHub bir işi
   beklediği işler bitince oluşturur).
+- Göçü bekleten kapılar yazımdan hemen önce koşar ama o an başlayan bir işlem göçün tablo kilidini almasını yine
+  engelleyebilir. Ajan aynı imajı kendiliğinden yeniden dağıtmaz; görev kendisi yeniden denemezse durur.
 - Yoklama ile çalışır (webhook yok): sunucuya gelen bağlantı açılmaz.

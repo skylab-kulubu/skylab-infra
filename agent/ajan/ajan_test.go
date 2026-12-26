@@ -92,7 +92,7 @@ func topluPlan(t *testing.T, gh *sahtegithub.Sunucu, degistir func(urun map[stri
 		"surum": 1, "tur": "toplu", "ortam": "production", "kosu": kosuNo, "deneme": 1, "kaynak_commit": sha,
 		"ajan_surumu": ajanSurumu, "olusturma": z(4), "son_gecerlilik": saat0.Add(8 * time.Hour).Format(time.RFC3339),
 		"urunler": []any{u},
-		"sonra":   []any{map[string]any{"urun": "skymail-frontend", "denetim": "dis-saglik", "saat": 6}},
+		"sonra":   []any{map[string]any{"urun": u["ad"], "denetim": "dis-saglik", "saat": 6}},
 	})
 	gh.Zip[77] = sahtegithub.Zip(t, []string{"plan.json"}, map[string][]byte{"plan.json": p})
 	yuk, _ := json.Marshal(map[string]any{"surum": 1, "kosu": kosuNo, "deneme": 1, "plan_sha256": plan.Ozet(p)})

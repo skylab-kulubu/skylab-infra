@@ -96,7 +96,8 @@ func (s sahteGocDocker) KokDizin(context.Context) (string, error) {
 
 func (s *sahteGoc) kaynaklar() *GocKaynaklari {
 	return &GocKaynaklari{Veritabani: s, Dokploy: sahteGocDokploy{s}, Docker: sahteGocDocker{s},
-		BosAlan: func(string) (int64, error) { return s.bos, nil }, KilitBos: func() bool { return !s.dolu }}
+		BosAlan: func(string) (int64, error) { return s.bos, nil }, KilitBos: func() bool { return !s.dolu },
+		DokumHazir: func() error { return s.hata["dokum"] }}
 }
 
 func gocPlani() plan.Urun {
@@ -151,6 +152,7 @@ func TestGocOncesi(t *testing.T) {
 		"indeks kuruluyor":               {func(s *sahteGoc, _ *plan.Gocler) { s.indeks.Kurulan = 1 }, false, true, "1 indeks o an kuruluyor"},
 		"tamamlanmamış indeks":           {func(s *sahteGoc, _ *plan.Gocler) { s.indeks.Gecersiz = []string{"i"} }, false, false, "1 tamamlanmamış indeks"},
 		"disk dar":                       {func(s *sahteGoc, _ *plan.Gocler) { s.bos = 14 * gb }, false, false, "diskte 14 GB boş"},
+		"döküm alınamaz":                 {func(s *sahteGoc, _ *plan.Gocler) { s.hata["dokum"] = ag }, false, false, "yayın öncesi döküm alınamaz"},
 		"süre yetmez":                    {func(s *sahteGoc, _ *plan.Gocler) { s.boylar["mail_queue"] = 900 * mb }, false, false, "elle yayınlanır"},
 		"muaf göç, büyük tablo":          {func(s *sahteGoc, p *plan.Gocler) { p.Yeni[0].Agir, s.boylar["mail_queue"] = true, 65*mb }, false, false, "kilit kurallarından muaf"},
 		"muaf göç, başlığı yok":          {func(s *sahteGoc, p *plan.Gocler) { p.Yeni[0].Agir, p.Yeni[0].Kilit = true, nil }, false, false, "kilit kurallarından muaf"},

@@ -10,6 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -61,6 +62,14 @@ var (
 	reAlici    = regexp.MustCompile(`^age1[0-9a-z]{58}$`)
 	reDokumAdi = regexp.MustCompile(`^db-[a-z0-9_]+-oncesi-[0-9]{8}T[0-9]{6}Z\.dump\.age(\.yarim)?$`)
 )
+
+// Hazir dökümün alınabileceğini, döküm almadan denetler: age kurulu ve alıcısı yerinde.
+func (d *Dokumcu) Hazir() error {
+	if _, err := exec.LookPath("age"); err != nil {
+		return errors.New("döküm: age kurulu değil")
+	}
+	return d.AliciHazir()
+}
 
 // AliciHazir alıcı dosyasında tam bir açık anahtar olduğunu denetler. Özel anahtar bulunursa durur: sunucuda olmamalı.
 func (d *Dokumcu) AliciHazir() error {

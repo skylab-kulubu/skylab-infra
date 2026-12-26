@@ -96,11 +96,16 @@ type Sureler struct {
 }
 
 // UrunSureleri ürünün süreleridir; ortak kilit bir üründe iki Yon süresi kadar tutulur (kuyruk beklemesi ve süreyi aşan
-// son denetim hariç). Göçsüz üründe dağıtım 4, yerleşme 4, doğrulama 2 dakika: yön başına 10, toplam 20 dakika. Göçlü bir
-// ürün canlı kipe alınırken kendi değerini burada alır.
-func UrunSureleri(politika.Urun) Sureler {
-	return Sureler{Aralik: 10 * time.Second, Dagitim: 4 * time.Minute, Yerlesme: 4 * time.Minute, Dogrulama: 2 * time.Minute,
-		Sira: 5 * time.Minute, Yon: 10 * time.Minute}
+// son denetim hariç). Göçsüz üründe dağıtım 4, yerleşme 4, doğrulama 2 dakika: yön başına 10, toplam 20 dakika. Veritabanı
+// olan üründe yeni görev açılırken göçleri uygular; dağıtım ve yerleşme üç kat uzun beklenir, yön başına 26 dakika.
+func UrunSureleri(u politika.Urun) Sureler {
+	s := Sureler{Aralik: 10 * time.Second, Dagitim: 4 * time.Minute, Yerlesme: 4 * time.Minute, Dogrulama: 2 * time.Minute,
+		Sira: 5 * time.Minute}
+	if u.Goc {
+		s.Dagitim, s.Yerlesme = 3*s.Dagitim, 3*s.Yerlesme
+	}
+	s.Yon = s.Dagitim + s.Yerlesme + s.Dogrulama
+	return s
 }
 
 // kayipOkuma: kuyrukta da dağıtım kayıtlarında da olmayan bir istek art arda bu kadar okumadan sonra kaybolmuş sayılır.
@@ -345,6 +350,11 @@ func (i *is) getir(ctx context.Context, yon string) error {
 			if dagitimBitti {
 				i.yaz(rapor.Bilgi, "önceden istenmiş Dokploy dağıtımı bitmiş; ikinci kez istenmedi")
 			}
+		}
+		if yon == gunluk.YonIleri && !dagitimBitti && i.p.Gocler.Var() {
+			// Göçü dağıtım başlatır ve kapılar yazımdan hemen önceki an için geçerliydi: istek geri alınır, yayın baştan
+			// (taze döküm ve kapılarla) denenir.
+			return &baslamadi{"ajan göçü başlatacak dağıtımdan önce durmuştu"}
 		}
 		if err := i.okuyana(ctx, func() error { a, err = i.kapilar(ctx, yon, true); return err }); err != nil {
 			return err

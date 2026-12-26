@@ -31,6 +31,8 @@ type GocKaynaklari struct {
 	}
 	// BosAlan yolun durduğu diskteki boş bayt sayısıdır.
 	BosAlan func(yol string) (int64, error)
+	// DokumHazir yayın öncesi dökümün alınabileceğini denetler (veritabani.Dokumcu.Hazir); döküm almaz.
+	DokumHazir func() error
 	// KilitBos ortak yayın kilidinin boş olduğunu söyler. Yalnız gölge kipte sorulur: orada kilit ajanda değildir ve bir
 	// okuma sihirbazın o an koşan göçünü bekletebilir. Canlı kipte kilidi ajanın kendisi tutar.
 	KilitBos func() bool
@@ -93,6 +95,9 @@ func (d *Denetci) GocOncesi(ctx context.Context, u politika.Urun, p plan.Urun, a
 	}
 	d.gocKipi(ctx, t, u)
 	d.disk(ctx, t)
+	if err := d.Goc.DokumHazir(); err != nil {
+		t.kotu("yayın öncesi döküm alınamaz: şifreleme aracı ya da alıcısı hazır değil")
+	}
 
 	// Başlığı olmayan tek bir göç bile varsa hangi tabloya dokunulacağı bilinmez: hepsine bakılır.
 	var tablolar []string

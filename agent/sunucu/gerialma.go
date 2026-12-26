@@ -1,0 +1,119 @@
+package sunucu
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/skylab-kulubu/skylab-infra/agent/plan"
+	"github.com/skylab-kulubu/skylab-infra/agent/politika"
+	"github.com/skylab-kulubu/skylab-infra/agent/veritabani"
+)
+
+// GeriAlmaKomutlari yarım kalan yayında sorumlunun sırayla izleyeceği adımların tam halidir: GeriAlma'nın satırları public
+// rapora girer ve kısadır; bu metin tam özetleri, onarım komutlarını ve dökümün yerini taşır, yalnız sunucuda durur.
+// Veritabanı ortak kilit altında bir kez daha okunur; ajan hiçbir şey onarmaz. dokum alınmadıysa nil, kapat kurtarma
+// işaretinin yoludur.
+func (d *Denetci) GeriAlmaKomutlari(ctx context.Context, u politika.Urun, p plan.Urun, dokum *veritabani.Dokum, kapat string) string {
+	var b strings.Builder
+	yaz := func(f string, a ...any) { fmt.Fprintf(&b, f+"\n", a...) }
+	yaz("%s yayını yarım kaldı. Ajan bu ürüne yeniden dokunmaz.", u.Ad)
+	yaz("Komutlar bu sunucuda, root kabukta, sırayla. Biri beklenen yanıtı vermezse sonrakine geçilmez.")
+	yaz("")
+	yaz("  yayınlanan özet  %s@%s", u.Imaj, p.HedefOzet)
+	yaz("  yayından önceki  %s@%s", u.Imaj, p.OncekiOzet)
+	yaz("")
+	yaz("1) GÖÇ KAYDI")
+	for _, s := range d.onarim(ctx, u, p) {
+		yaz("   %s", s)
+	}
+	yaz("")
+	yaz("2) ÖNCEKİ İMAJ")
+	yaz("   Dokploy, %s, Docker Image alanı tam olarak şu olur (production etiketi yazılmaz, o yeni imajı gösterir):", u.Ad)
+	yaz("     %s@%s", u.Imaj, p.OncekiOzet)
+	yaz("   Kaydedilir, sonra Deploy. Göçler geri alınmaz: önceki imaj yeni şemayla açılır.")
+	yaz("   Denetim (beklenen yanıt: %d):", u.SaglikKod)
+	yaz("     curl -sS -o /dev/null -w '%%{http_code}\\n' '%s'", u.Saglik)
+	yaz("")
+	yaz("3) KAYDIN KAPANMASI (kapanmadan yeni bir yayın başlamaz)")
+	yaz("     (umask 077; echo geri-donuldu > '%s')", kapat)
+	yaz("   Onarımdan sonra yeni imaj kendiliğinden sağlıklı açıldıysa 2. adım atlanır, geri-donuldu yerine tamamlandi yazılır.")
+	yaz("   Geri dönüldüyse production dalı için toplu yayın geri_al ile çalıştırılır.")
+	yaz("")
+	yaz("YAYIN ÖNCESİ DÖKÜM (geri almanın parçası değildir: yüklemek yayından sonraki bütün veriyi siler)")
+	if dokum == nil {
+		yaz("   bu kayıtta döküm yok")
+		return b.String()
+	}
+	yaz("   %s", dokum.Yol)
+	yaz("   %s, %d bayt, sha256 %s", dokum.Zaman.UTC().Format(time.RFC3339), dokum.Boyut, dokum.SHA256)
+	yaz("   Şifresini açan age anahtarı sunucuda yoktur, parola yöneticisindedir. Çözülen döküm diske yazılmaz. Sağlamlığı:")
+	yaz("     read -rs K      (anahtar yapıştırılır, Enter; ekranda görünmez)")
+	yaz("     age -d -i <(printf '%%s\\n' \"$K\") '%s' | %s pg_restore -l | grep -c 'TABLE DATA'", dokum.Yol, kapKomutu("-i "))
+	yaz("     unset K")
+	return b.String()
+}
+
+func kapKomutu(secenek string) string {
+	return fmt.Sprintf(`docker exec %s"$(docker ps -q --filter name=%s)"`, secenek, politika.PostgresKabi)
+}
+
+func sqlKomutu(veritabani, sql string) string {
+	return fmt.Sprintf(`  %s sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" exec psql -X -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-postgres}" -d %s -c "%s"'`,
+		kapKomutu(""), veritabani, sql)
+}
+
+// onarim göç kaydının durumuna göre yapılacaklardır.
+func (d *Denetci) onarim(ctx context.Context, u politika.Urun, p plan.Urun) []string {
+	vt := u.Veritabani
+	bak := []string{"Kayda bakmak için:", sqlKomutu(vt.Ad, "SELECT version, dirty FROM schema_migrations;")}
+	sor := func(neden string) []string {
+		return append([]string{neden, "Kayıt dirty görünüyorsa onarım ürün deposundaki göç belgesindedir; elle hesaplanmadan başka adıma geçilmez."}, bak...)
+	}
+	k, err := d.GocKaydi(ctx, u)
+	switch {
+	case err != nil || k == nil || p.Gocler == nil:
+		return sor("Göç kaydı okunamadı.")
+	case k.KilitTutan > 0:
+		return sor(fmt.Sprintf("Kayıt %s ve göç hâlâ sürüyor. Bitmeden hiçbir şey yapılmaz; iki dakika sonra yeniden bakılır.", k.Surum))
+	case !k.Kirli && k.Surum == p.Gocler.ProductionSon:
+		return []string{"Kayıt " + k.Surum + " ve temiz: yayının göçleri uygulanmamış, şema yayından önceki gibi. Onarım gerekmez."}
+	case !k.Kirli:
+		return []string{"Kayıt " + k.Surum + " ve temiz: göçler bu sürüme kadar uygulanmış ve öyle kalır. Onarım gerekmez."}
+	}
+	n := slices.IndexFunc(p.Gocler.Yeni, func(x plan.Goc) bool { return x.Surum == k.Surum })
+	if n < 0 {
+		return sor("Göç " + k.Surum + " yarıda kalmış (dirty) ama bu yayının göçlerinden değil.")
+	}
+	x, err := d.Goc.Veritabani.Indeksler(ctx, vt.Ad)
+	bitmis, derr := d.Goc.Veritabani.Dogrula(ctx, vt.Ad, p.Gocler.Yeni[n].Dogrulama)
+	switch {
+	case err != nil || derr != nil:
+		return sor("Göç " + k.Surum + " yarıda kalmış (dirty); ne kadarının uygulandığı okunamadı.")
+	case x.Kurulan > 0:
+		return sor(fmt.Sprintf("Göç %s yarıda kalmış (dirty) ama %d indeks kurulumu hâlâ sürüyor. Bitmeden hiçbir şey yapılmaz.", k.Surum, x.Kurulan))
+	}
+	hedef := p.Gocler.ProductionSon
+	if n > 0 {
+		hedef = p.Gocler.Yeni[n-1].Surum
+	}
+	l := []string{"Göç " + k.Surum + " yarıda kalmış (dirty). Onarılmadan hiçbir imaj açılmaz; aynı gün, gece sır yenilemesinden önce biter:",
+		"yenileme servisi yeniden başlatır."}
+	if bitmis {
+		hedef = k.Surum
+		l = append(l, "Göçün nesneleri yerinde, yalnız kaydı kapanmamış: kayıt kendi sürümünde temizlenir.")
+	} else {
+		l = append(l, "Göçün nesneleri yerinde değil: kayıt bir önceki göçe çekilir. Birden çok deyimli bir göçün bir bölümü kalmış",
+			"olabilir; kaydı değiştirmeden önce göç dosyasındaki öbür nesnelere de bakılır.")
+		for _, ad := range x.Gecersiz {
+			l = append(l, "Yarım kalan indeks düşürülür (beklenen yanıt: DROP INDEX):", sqlKomutu(vt.Ad, "DROP INDEX CONCURRENTLY IF EXISTS "+ad+";"))
+		}
+	}
+	l = append(l, "Kayıt onarılır (beklenen yanıt: UPDATE 1):",
+		sqlKomutu(vt.Ad, fmt.Sprintf("UPDATE schema_migrations SET version = %s, dirty = false WHERE version = %s AND dirty;", hedef, k.Surum)),
+		"Kayıt temizlenince Docker yeni imajı kendiliğinden yeniden açıp göçü bir daha deneyebilir. 2. adımdan önce yeniden bakılır,",
+		"dirty yanıtı f olmalı:", bak[1])
+	return l
+}

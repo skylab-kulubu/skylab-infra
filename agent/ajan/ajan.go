@@ -510,6 +510,7 @@ func (a *Ajan) Calis(ctx context.Context, aralik time.Duration) error {
 		islenen := a.Yokla(ctx)
 		a.SurenleriSur(ctx, islenen)
 		a.SonraKos(ctx)
+		a.dokumTemizle()
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
