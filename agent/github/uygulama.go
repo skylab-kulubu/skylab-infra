@@ -101,6 +101,12 @@ func GolgeIzinleri() Izinler {
 	return Izinler{"actions": "read", "contents": "read", "deployments": "read", "metadata": "read"}
 }
 
+// CanliIzinleri canlı kipin izinleridir: gölge kipin okumaları, dağıtım durumu ve check run yazma. İçeriğe, iş akışına ya
+// da başka bir depoya yazma yoktur.
+func CanliIzinleri() Izinler {
+	return Izinler{"actions": "read", "checks": "write", "contents": "read", "deployments": "write", "metadata": "read"}
+}
+
 // Uygulama App JWT'siyle kurulum token'ı üretir ve süresi dolmadan yeniler. Token yalnız bellekte durur; diske, ortama
 // ya da günlüğe yazılmaz. Token yalnız Depolar'a ve Izinler'e daraltılır (GitHub daha genişini veremez).
 type Uygulama struct {

@@ -52,8 +52,12 @@ func (i *Istemci) DurumYaz(ctx context.Context, id int64, durum string, s rapor.
 	if !slices.Contains(durumlar, durum) {
 		return errors.New("bilinmeyen dağıtım durumu")
 	}
+	return i.durumYaz(ctx, id, durum, rapor.DurumAciklamasi(temizSatir(s)))
+}
+
+func (i *Istemci) durumYaz(ctx context.Context, id int64, durum, aciklama string) error {
 	return i.yaz(ctx, fmt.Sprintf("%s/deployments/%d/statuses", i.depoYolu(), id), map[string]any{
-		"state": durum, "description": rapor.DurumAciklamasi(temizSatir(s)), "auto_inactive": false,
+		"state": durum, "description": aciklama, "auto_inactive": false,
 	})
 }
 
