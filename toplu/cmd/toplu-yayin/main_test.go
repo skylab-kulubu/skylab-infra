@@ -28,7 +28,8 @@ func kanit(g akis.Girdi) ([]akis.Kanit, error) {
 		return nil, errors.New("girdi uyuşmadı")
 	}
 	u := plan.Urun{Ad: "skymail-frontend", KaynakSHA: strings.Repeat("a", 40), Agac: strings.Repeat("b", 40), HedefOzet: "sha256:" + strings.Repeat("c", 64), OncekiOzet: "sha256:" + strings.Repeat("d", 64), OncekiProduction: strings.Repeat("e", 40)}
-	return []akis.Kanit{{Urun: u, Kapsam: []akis.PR{{No: 12, Yazar: "ornek", Birlestiren: "ekip", SHA: u.KaynakSHA, BasSHA: strings.Repeat("f", 40), KanitOzeti: strings.Repeat("2", 64)}}}}, nil
+	return []akis.Kanit{{Urun: u, Kapsam: []akis.PR{{No: 12, Yazar: "ornek", Birlestiren: "ekip", SHA: u.KaynakSHA, BasSHA: strings.Repeat("f", 40), KanitOzeti: strings.Repeat("2", 64)}},
+		Surum: "v1.2.0", SurumNotu: "- örnek (#12)\n"}}, nil
 }
 
 func kosu(t *testing.T) {
@@ -128,7 +129,7 @@ func TestDegisiklikYok(t *testing.T) {
 	if err := errors.Join(err, f.Close()); err != nil {
 		t.Fatal(err)
 	}
-	if s := oku(t, "gunluk"); s != "Ana dal ile canlı aynı, yayınlanacak değişiklik yok.\n" {
+	if s := oku(t, "gunluk"); s != akis.ErrDegisiklikYok.Error()+"\n" || !strings.Contains(s, "`geri_al`") && !strings.Contains(s, "geri_al") {
 		t.Fatalf("ileti: %q", s)
 	}
 	// Özetler boş kalınca iş akışı yapıt yüklemez ve onay işini atlar.
@@ -332,7 +333,7 @@ func TestRapor(t *testing.T) {
 		}
 	}
 	neden := errors.New("neden")
-	for evre, x := range map[akis.Evre]string{akis.EvreYok: "sunucu değişmedi. Yeni deneme", akis.EvreBirlesti: "kurtarma elle",
+	for evre, x := range map[akis.Evre]string{akis.EvreYok: "sunucu değişmedi. Yeni deneme", akis.EvreBirlesti: "kurtarma sihirbazını",
 		akis.EvreTeslim: "dağıtım kaydına", akis.EvreYayinda: "yalnız sürüm adımı"} {
 		t.Setenv("GITHUB_STEP_SUMMARY", "yok/ozet") // Özet yazılamasa da neden kaybolmaz.
 		if err := raporla(akis.Sonuc{Evre: evre, Kayit: 9}, neden); !errors.Is(err, neden) || !errors.As(err, new(yarimYayin)) {

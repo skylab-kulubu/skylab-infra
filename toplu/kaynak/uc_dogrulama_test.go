@@ -26,11 +26,12 @@ type ucProvasi struct {
 	oncekiHatasi  error
 	saglikHatasi  error
 	imzaSayisi    int
+	kosan         string // Sandbox'ın çalıştırdığı commit.
 }
 
 func yeniUcProvasi(t *testing.T) *ucProvasi {
 	p := &ucProvasi{t: t, github: sahteGitHub(oncekiSHA),
-		hedef: "sha256:" + strings.Repeat("1", 64), onceki: "sha256:" + strings.Repeat("2", 64)}
+		hedef: "sha256:" + strings.Repeat("1", 64), onceki: "sha256:" + strings.Repeat("2", 64), kosan: oncekiSHA}
 	// #11 ekip dışından. #12 ise kaynak sınırının ötesinde, etiket aranmaz.
 	p.etiket("yayina-hazir", "ornekyazar")
 	return p
@@ -89,6 +90,8 @@ func (p *ucProvasi) Saglik(_ context.Context, adres string) (int, error) {
 	return http.StatusOK, p.saglikHatasi
 }
 
+func (p *ucProvasi) Derleme(context.Context, string) (string, error) { return p.kosan, nil }
+
 func (p *ucProvasi) okuyucu() akis.Okuyucu {
 	i := Yeni("deneme")
 	i.tasiyici, i.dis = p, p
@@ -118,6 +121,13 @@ func TestGolgePilotUctanUca(t *testing.T) {
 	kapsam, disarida, ok := strings.Cut(c.OnayMetni, "Girmeyen")
 	if !ok || !strings.Contains(kapsam, "#11") || strings.Contains(kapsam, "#12") || !strings.Contains(disarida, "#12") {
 		t.Fatal("onay özeti seçilen kaynak sınırını göstermiyor")
+	}
+
+	// b, v1.0.0'dan (d) sonraki tek commit'tir.
+	if want := "**Sürüm** · Yayın doğrulanınca `v1.0.1` açılır. Notun tam metni:\n\n```text\nproduction <birleşince belli olur> (ağaç " + oncekiAgac +
+		") = main " + oncekiSHA + "\nproduction özeti: ghcr.io/" + ornekDepo + "@" + p.hedef + "\n\n### Düzeltme\n\n- örnek (#11)\n\n" +
+		"Önceki sürüm: v1.0.0 · https://github.com/" + ornekDepo + "/compare/v1.0.0...v1.0.1\n```\n"; !strings.Contains(c.OnayMetni, want) {
+		t.Fatalf("onay metninde sürüm notu yok:\n%s", c.OnayMetni)
 	}
 
 	sonra := g
@@ -217,7 +227,11 @@ func TestGolgePilotUctanUca(t *testing.T) {
 		"production imajı değişti":   func(p *ucProvasi) { p.onceki = "sha256:" + strings.Repeat("3", 64) },
 		"production özeti okunamadı": func(p *ucProvasi) { p.oncekiHatasi = errors.New("özet okunamadı") },
 		"imzalı hedef değişti":       func(p *ucProvasi) { p.hedef = "sha256:" + strings.Repeat("4", 64) },
-		"imza artık doğrulanmıyor":   func(p *ucProvasi) { p.imzaHatasi = errors.New("kanıt yok") },
+		"araya sürüm girdi": func(p *ucProvasi) {
+			p.github["/releases"] = append(p.github["/releases"].([]any), ucNesne{"tag_name": "v1.0.1"})
+			p.github["/commits/v1.0.1"] = ucNesne{"sha": oncekiSHA}
+		},
+		"imza artık doğrulanmıyor": func(p *ucProvasi) { p.imzaHatasi = errors.New("kanıt yok") },
 	} {
 		t.Run(ad, func(t *testing.T) {
 			p := yeniUcProvasi(t)

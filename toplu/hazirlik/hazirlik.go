@@ -61,8 +61,14 @@ type Goc struct {
 
 // ErrDegisiklikYok ileri yönlü yayında hem main ucu hem seçilen kaynak
 // production ile aynı ağacı taşıdığında döner. Geri almada kullanılmaz. Orada
-// yalnız seçilen kaynağın ağacı production ile aynıysa başka bir hata döner.
-var ErrDegisiklikYok = errors.New("Ana dal ile canlı aynı, yayınlanacak değişiklik yok.")
+// yalnız seçilen kaynağın ağacı production ile aynıysa ErrAyniKaynak döner.
+var ErrDegisiklikYok = errors.New("Ana dal ile production dalı aynı, yayınlanacak değişiklik yok. " + cikis)
+
+// ErrAyniKaynak main ilerlemişken production'daki kaynak yeniden istendiğinde döner.
+var ErrAyniKaynak = errors.New("Seçilen kaynak zaten production dalında, ikinci kez yayımlanmaz. " + cikis)
+
+// cikis yarıda kalan bir yayını aynı kaynakla yinelemek isteyene öbür yolları söyler.
+const cikis = "Önceki yayın yarıda kaldıysa ve sunucu eski imajdaysa: kurtarma sihirbazını çalıştırın, main'e yeni bir commit birleştirin ya da geri_al ile eski bir kaynağa dönün."
 
 var (
 	kullanici = regexp.MustCompile(`^[A-Za-z0-9](-?[A-Za-z0-9])*$`)
@@ -155,7 +161,7 @@ func Aralik(g Girdi) (bas, son int, err error) {
 	case !g.GeriAl && g.Gecmis[0].Agac == g.ProductionAgac && g.Gecmis[kaynak].Agac == g.ProductionAgac:
 		return 0, 0, ErrDegisiklikYok
 	case g.Gecmis[kaynak].Agac == g.ProductionAgac:
-		return 0, 0, errors.New("kaynak zaten production ağacıyla aynı")
+		return 0, 0, ErrAyniKaynak
 	case g.GeriAl && kaynak > taban:
 		// Geri alınan PR'lar tekrar yayımlanmaz. Eski hedefin kendisi denetlenir.
 		return kaynak, kaynak + 1, nil

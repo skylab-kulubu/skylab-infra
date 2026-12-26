@@ -3,6 +3,7 @@ package yazar
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -11,8 +12,10 @@ import (
 	"github.com/skylab-kulubu/skylab-infra/agent/plan"
 	"github.com/skylab-kulubu/skylab-infra/agent/politika"
 	"github.com/skylab-kulubu/skylab-infra/toplu/akis"
-	"github.com/skylab-kulubu/skylab-infra/toplu/imaj"
+	"github.com/skylab-kulubu/skylab-infra/toplu/kaynak"
 )
+
+var ikinciSquash = strings.Repeat("d", 40)
 
 const kayitAdresi = "https://api.github.com/repos/skylab-kulubu/skylab-infra/deployments/86"
 
@@ -48,9 +51,24 @@ func (g *sahteGitHub) kayitli(ad string, b nesne) (int, any, bool) {
 		g.commitler[adaySHA] = c
 		return 201, c, true
 	case "PUT /pulls/41/merge":
-		c := g.commitler[adaySHA]
-		g.commitler[squashSHA] = commitYaniti(squashSHA, c["tree"].(nesne)["sha"].(string), g.uretim, b["commit_title"].(string)+"\n\n"+b["commit_message"].(string))
+		s, id := squashSHA, 2
+		if g.uretim == squashSHA {
+			s, id = ikinciSquash, 3
+		}
+		g.commitler[s] = commitYaniti(s, g.commitler[adaySHA]["tree"].(nesne)["sha"].(string), g.uretim, b["commit_title"].(string)+"\n\n"+b["commit_message"].(string))
 		g.etiket["production"] = g.etiket["sha-"+sha(5)[:7]]
+		g.pr["state"], g.pr["merged"], g.pr["merge_commit_sha"], g.uretim = "closed", true, s, s
+		depo := nesne{"full_name": politika.Sahip + "/" + pilot}
+		g.okunan["/actions/runs"] = append(g.okunan["/actions/runs"].([]any), nesne{"id": id, "run_number": id, "run_attempt": 1, "name": "GHCR",
+			"path": ".github/workflows/ghcr.yml", "event": "push", "head_branch": "production", "head_sha": s, "status": "completed",
+			"conclusion": "success", "repository": depo, "head_repository": depo})
+		is := func(no int, ad, sonuc string, adimlar ...any) nesne {
+			return nesne{"id": 10*id + no, "run_id": id, "run_attempt": 1, "head_sha": s, "status": "completed", "name": ad, "conclusion": sonuc, "steps": adimlar}
+		}
+		g.okunan[fmt.Sprintf("/actions/runs/%d/attempts/1/jobs", id)] = nesne{"total_count": 2, "jobs": []any{is(0, "imaj / derle", "skipped"),
+			is(1, "imaj / terfi", "success", nesne{"name": "Test edilmiş imajın kanıtını doğrula (attestation)", "conclusion": "success"},
+				nesne{"name": "Test edilmiş imajı terfi ettir (yeniden derleme yok)", "conclusion": "success"})}}
+		return 200, nesne{"sha": s, "merged": true}, true
 	}
 	if c, ok := g.commitler[strings.TrimPrefix(ad, "GET /git/commits/")]; ok {
 		return 200, c, true
@@ -70,20 +88,16 @@ func TestYayinUctanUca(t *testing.T) {
 		g.an, g.commitler = func() time.Time { return saat }, map[string]nesne{}
 		y.simdi = g.an
 		y.uyu = func(ctx context.Context, d time.Duration) error { saat = saat.Add(d); return ctx.Err() }
-		y.kosular = func(_ context.Context, sha string) ([]imaj.Kosu, error) {
-			if sha != squashSHA {
-				t.Errorf("başka commit'in koşusu soruldu: %s", sha)
-			}
-			return []imaj.Kosu{{ID: 2, Numara: 1, Deneme: 1, Ad: "GHCR", Yol: ".github/workflows/ghcr.yml", Olay: "push", Dal: "production",
-				SHA: sha, Durum: "completed", Sonuc: "success", Isler: []imaj.Is{{Ad: "imaj / derle", Sonuc: "skipped"},
-					{Ad: "imaj / terfi", Sonuc: "success", Adimlar: []imaj.Adim{
-						{Ad: "Test edilmiş imajın kanıtını doğrula (attestation)", Sonuc: "success"},
-						{Ad: "Test edilmiş imajı terfi ettir (yeniden derleme yok)", Sonuc: "success"}}}}}}, nil
-		}
+		// Koşu okuyucusu gerçektir, yalnız ağı değişir.
+		ag := http.DefaultTransport
+		http.DefaultTransport = g
+		t.Cleanup(func() { http.DefaultTransport = ag })
+		y.kosular = kaynak.Yeni("urun").UretimKosulari
 		eski, yeni := "sha256:"+strings.Repeat("d", 64), "sha256:"+strings.Repeat("c", 64)
 		g.etiket = map[string]string{"production": eski, "sha-" + sha(5)[:7]: yeni}
 		k := kanitlar{{Urun: plan.Urun{Ad: pilot, KaynakSHA: sha(5), Agac: hedefAgac, HedefOzet: yeni, OncekiOzet: eski, OncekiProduction: uretimUcu},
-			Kapsam: []akis.PR{{No: 8, Yazar: "ekip", Birlestiren: "ekip", SHA: sha(5), BasSHA: sha(7), KanitOzeti: strings.Repeat("2", 64)}}}}
+			Kapsam: []akis.PR{{No: 8, Yazar: "ekip", Birlestiren: "ekip", SHA: sha(5), BasSHA: sha(7), KanitOzeti: strings.Repeat("2", 64)}},
+			Surum:  "v1.1.4", SurumNotu: "- örnek (#8)\n"}}
 		girdi := akis.Girdi{Kosu: 312, Deneme: 2, KaynakCommit: strings.Repeat("1", 40), AjanSurumu: akis.AjanSurumu,
 			Urunler: []akis.Istek{{Ad: pilot}}, Ekip: []string{"ekip"}, Gercek: true, Simdi: saat}
 		c, err := akis.Hazirla(t.Context(), girdi, k)
@@ -108,6 +122,24 @@ func TestYayinUctanUca(t *testing.T) {
 			t.Fatalf("squash %v", b)
 		}
 	})
+	// Koşu var ama head_sha süzgeci göstermiyor. Son koşulara bakılmazsa ilki gereksiz bir ikinci commit açar, ikincisi
+	// yayını production ilerlemişken yarıda bırakır.
+	for ad, gizli := range map[string]map[string]bool{
+		"koşu bir kez gizli": {squashSHA: true},
+		"koşu iki kez gizli": {squashSHA: true, ikinciSquash: true},
+	} {
+		t.Run(ad, func(t *testing.T) {
+			y, g, girdi, k, c := kur(t)
+			g.gizli = gizli
+			s, err := akis.Yayinla(t.Context(), girdi, k, c.Plan, c.Ozet, c.KanitOzeti, y)
+			if err != nil || s.Evre != akis.EvreYayinda || s.Production != squashSHA || s.Surum != "v1.1.4" {
+				t.Fatalf("sonuç %+v, hata %v, yazımlar %v", s, err, g.yollar)
+			}
+			if i := slices.Index(g.yollar, "POST /pulls"); slices.Contains(g.yollar[i+1:], "POST /pulls") {
+				t.Fatalf("gereksiz ikinci PR: %v", g.yollar)
+			}
+		})
+	}
 	t.Run("denetim düşer", func(t *testing.T) {
 		y, g, girdi, k, c := kur(t)
 		g.isler = []nesne{is("checks", "completed", "failure")}

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/skylab-kulubu/skylab-infra/agent/ghcr"
+	"github.com/skylab-kulubu/skylab-infra/agent/sunucu"
 )
 
 var okunanEtiket = regexp.MustCompile(`^(production|latest|sha-[0-9a-f]{7}|v[0-9]+(\.[0-9]+){0,2})$`)
@@ -76,6 +77,13 @@ func (i Istemci) Saglik(ctx context.Context, adres string) (int, error) {
 	}
 	yanit.Body.Close()
 	return yanit.StatusCode, nil
+}
+
+func (i Istemci) Derleme(ctx context.Context, adres string) (string, error) {
+	if adres != sayfa {
+		return "", errors.New("beklenmeyen sandbox adresi")
+	}
+	return sunucu.HTTPSaglik{HTTP: i.httpIstemcisi()}.Derleme(ctx, adres)
 }
 
 // Dogrula ürünün ortak derleme akışındaki imza politikasını uygular.

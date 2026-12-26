@@ -54,6 +54,11 @@ func (o *okuma) kosular(ctx context.Context, sha, dal string) ([]imaj.Kosu, erro
 	if err != nil {
 		return nil, err
 	}
+	if !slices.ContainsFunc(kayitlar, func(k kosu) bool { return k.Ad == "GHCR" }) {
+		if kayitlar, err = o.gizliKosular(ctx, sha, dal, kayitlar); err != nil {
+			return nil, err
+		}
+	}
 	var sonuc []imaj.Kosu
 	goruldu := map[int64]bool{}
 	for _, k := range kayitlar {
@@ -74,6 +79,23 @@ func (o *okuma) kosular(ctx context.Context, sha, dal string) ([]imaj.Kosu, erro
 		sonuc = append(sonuc, k.Kosu)
 	}
 	return sonuc, nil
+}
+
+// gizliKosular head_sha süzgecinin göstermediği koşuları deponun son koşularında tam SHA ile arar.
+func (o *okuma) gizliKosular(ctx context.Context, sha, dal string, kayitlar []kosu) ([]kosu, error) {
+	var son struct {
+		Kosular []kosu `json:"workflow_runs"`
+	}
+	if err := o.al(ctx, fmt.Sprintf("/actions/runs?per_page=%d", sayfaBoyu), &son); err != nil {
+		return nil, err
+	}
+	for _, k := range son.Kosular {
+		ayni := func(b kosu) bool { return b.ID == k.ID }
+		if k.SHA == sha && k.Dal == dal && k.Olay == "push" && !slices.ContainsFunc(kayitlar, ayni) {
+			kayitlar = append(kayitlar, k)
+		}
+	}
+	return kayitlar, nil
 }
 
 // Yalnız kanıt işi yeniden koştuysa sandbox önceki denemede kalır.

@@ -383,7 +383,7 @@ func TestDuzeltmeYayini(t *testing.T) {
 		kosan string
 	}{
 		"site 503":              {sahte{ozet: eski, saglik: "healthy", kodlar: kotu503}, true, eski},
-		"siteye bağlanılamıyor": {sahte{ozet: eski, saglik: "healthy"}, true, eski},
+		"yalnız görev bozuk":    {sahte{ozet: eski, saglik: "unhealthy", kodlar: []int{200, 200, 200}}, true, eski},
 		"görev sağlıksız":       {sahte{ozet: eski, saglik: "unhealthy", kodlar: kotu503}, true, eski},
 		"görev başlıyor":        {sahte{ozet: eski, saglik: "starting", kodlar: kotu503}, true, eski},
 		"görev yok":             {sahte{ozet: eski, gorevler: []docker.Gorev{}, kodlar: kotu503}, true, eski},
@@ -415,6 +415,27 @@ func TestDuzeltmeYayini(t *testing.T) {
 				if rapor.Temiz(x.Ileti) != nil || r.Gecti && (x.Sonuc == rapor.Kaldi || x.Sonuc == rapor.Bekle) {
 					t.Errorf("%s: satır %v", ad, x)
 				}
+			}
+		}
+	}
+	// İşaret yalnız ölçülen sağlık kötüyse geçerlidir. Bağlanılamayan site ölçülmemiştir, çağıran bekler.
+	for ad, tc := range map[string]struct {
+		kodlar         []int
+		isaret, gecici bool
+	}{
+		"sağlıklı, işaretli":        {[]int{200, 200, 200}, true, false},
+		"sağlıklı, işaretsiz":       {[]int{200, 200, 200}, false, false},
+		"bağlanılamıyor, işaretli":  {nil, true, true},
+		"bağlanılamıyor, işaretsiz": {nil, false, true},
+	} {
+		s := &sahte{ozet: eski, prod: eski, alan: etiket, saglik: "healthy", kodlar: tc.kodlar}
+		r := (&Denetci{Dokploy: s, Docker: s, GHCR: s, Saglik: s, Isaret: s}).Hazirlik(t.Context(), u, plan.Urun{OncekiOzet: eski, HedefOzet: yeni, Duzeltme: tc.isaret}, false)
+		if r.Gecti != (!tc.isaret && !tc.gecici) || r.Gecici != tc.gecici {
+			t.Errorf("%s: geçti=%v geçici=%v\n%s", ad, r.Gecti, r.Gecici, metin(r))
+		}
+		for _, x := range r.Satirlar {
+			if rapor.Temiz(x.Ileti) != nil {
+				t.Errorf("%s: izinsiz ileti %q", ad, x.Ileti)
 			}
 		}
 	}

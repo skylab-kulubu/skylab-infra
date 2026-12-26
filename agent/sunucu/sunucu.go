@@ -87,7 +87,9 @@ type toplayici struct {
 	// canli: ajanın kararı bu denetime bağlı. Bir kaynağın o an okunamaması düşüş değil geçicidir: tek bir ağ
 	// kesintisi iyi bir yayını geri aldırmamalı. Çağıran süresi dolana dek yeniden dener.
 	canli bool
-	s     Sonuc
+	// bozukGorev: düzeltme yayınında bilgi olarak yazılan eksik ya da sağlıksız bir görev görüldü.
+	bozukGorev bool
+	s          Sonuc
 }
 
 func (t *toplayici) iyi(ileti string, a ...any) {
@@ -171,7 +173,8 @@ func (d *Denetci) uygulama(ctx context.Context, t *toplayici, u politika.Urun) (
 func (d *Denetci) gorevler(ctx context.Context, t *toplayici, u politika.Urun, beklenen string, sagliksizOlabilir bool) string {
 	kotu, gecici, okunamadi := t.kotu, t.gecici, t.okunamadi
 	if sagliksizOlabilir {
-		kotu, gecici, okunamadi = t.bilgi, t.bilgi, t.bilgi
+		bozuk := func(ileti string, a ...any) { t.bozukGorev = true; t.bilgi(ileti, a...) }
+		kotu, gecici, okunamadi = bozuk, bozuk, bozuk
 	}
 	g, err := d.Docker.KosanGorevler(ctx, u.Uygulama, u.Imaj)
 	if err != nil {
@@ -226,7 +229,8 @@ func (d *Denetci) gorevler(ctx context.Context, t *toplayici, u politika.Urun, b
 // alınmıştır. O durumda da yayın çıkabilir (düzeltme ya da geri alma yayını); geri dönülecek yer plandaki değil koşan
 // özettir. Yeter ki sunucu kendi içinde tutarlı olsun: bütün görevler tek özette, imaj alanı :production ya da o özet.
 //
-// Plan düzeltme yayınıysa site zaten sağlıksızdır: görevlerin ve sitenin sağlığı yalnız bilgi olarak yazılır.
+// Plan düzeltme yayınıysa görevlerin ve sitenin sağlığı yalnız bilgi olarak yazılır. İkisi de sağlıklıysa işaret yanlıştır
+// ve hazırlık düşer: otomatik geri dönüşü olmayan bir yayın sağlam bir sitede çıkmamalı.
 func (d *Denetci) Hazirlik(ctx context.Context, u politika.Urun, p plan.Urun, golge bool) Sonuc {
 	t := &toplayici{adim: "hazirlik", urun: u.Ad, canli: !golge, s: Sonuc{Gecti: true}}
 	prod, err := d.GHCR.Ozet(ctx, u.Imaj, "production")
@@ -270,10 +274,17 @@ func (d *Denetci) Hazirlik(ctx context.Context, u politika.Urun, p plan.Urun, go
 		t.bilgi("koşan özet :production değil: önceki yayın geri alınmış ya da sunucuya yazılmamış; geri dönüş %s özetine", rapor.KisaOzet(t.s.Kosan))
 	}
 	if p.Duzeltme {
-		t.bilgi("düzeltme yayını: site yayından önce sağlıksız; otomatik geri dönüş yok")
+		t.bilgi("düzeltme yayını; otomatik geri dönüş yok")
 	}
 	if t.canli && t.s.Gecti {
-		d.disOnce(ctx, t, u, p)
+		dis := d.disOnce(ctx, t, u, p)
+		switch {
+		case !p.Duzeltme || t.bozukGorev:
+		case dis.Gecti:
+			t.kotu("düzeltme işareti var ama görevler ve site sağlıklı; yayın işaretsiz başlatılmalı")
+		case dis.Gecici:
+			t.gecici("site sağlığı ölçülemedi; düzeltme yayını yalnız sağlıksız sitede çıkar")
+		}
 	}
 	return t.s
 }
@@ -287,13 +298,14 @@ func (d *Denetci) YazimOncesi(ctx context.Context, u politika.Urun, p plan.Urun)
 	return t.s
 }
 
-func (d *Denetci) disOnce(ctx context.Context, t *toplayici, u politika.Urun, p plan.Urun) {
+func (d *Denetci) disOnce(ctx context.Context, t *toplayici, u politika.Urun, p plan.Urun) Sonuc {
 	dis := &toplayici{adim: t.adim, urun: t.urun, canli: true, s: Sonuc{Gecti: true}}
 	d.disSaglik(ctx, dis, u)
 	if dis.s.Gecti {
 		d.derlemeIsareti(ctx, dis, u, "")
 	}
 	t.ekle(dis.s, p.Duzeltme)
+	return dis.s
 }
 
 // HedefteMi koşan görevlerin hepsinin plandaki hedef özette olup olmadığını ucuzca söyler (gölge kipte sihirbazın

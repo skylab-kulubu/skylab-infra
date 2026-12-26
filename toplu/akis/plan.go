@@ -24,6 +24,7 @@ var (
 	ErrKanit = errors.New("ürünün kapsamı, testleri, imaj kanıtı veya sandbox doğrulanamadı")
 	// ErrDegisiklikYok bir arıza değildir, plan işi bu durumda başarıyla biter.
 	ErrDegisiklikYok = hazirlik.ErrDegisiklikYok
+	errAyniKaynak    = hazirlik.ErrAyniKaynak
 
 	errGirdi   = errors.New("koşu veya yayın girdileri geçersiz")
 	errPlan    = errors.New("işin kimliği, planın özeti veya geçerlilik süresi uyuşmuyor")
@@ -130,8 +131,10 @@ func hesapla(ctx context.Context, g Girdi, o Okuyucu, ortam string, zaman time.T
 		return Cikti{}, ErrKanit
 	}
 	kanitlar, err := o.Oku(ctx, g)
-	if errors.Is(err, ErrDegisiklikYok) {
-		return Cikti{}, ErrDegisiklikYok
+	for _, bilinen := range []error{ErrDegisiklikYok, errAyniKaynak} {
+		if errors.Is(err, bilinen) {
+			return Cikti{}, bilinen
+		}
 	}
 	if ad := kapi.Adi(err); ad != "" {
 		return Cikti{}, fmt.Errorf("%w (duran kapı: %s)", ErrKanit, ad)
@@ -149,7 +152,7 @@ func hesapla(ctx context.Context, g Girdi, o Okuyucu, ortam string, zaman time.T
 		// Düzeltme işareti kaynaklardan okunmaz, yayını başlatan kişinin seçimidir.
 		kanitlar[i].Urun.Duzeltme = g.Urunler[i].Duzeltme
 		k := kanitlar[i]
-		if !g.Urunler[i].eslesir(k.Urun) || !k.gecerli() {
+		if !g.Urunler[i].eslesir(k.Urun) || !k.gecerli() || !g.GeriAl && k.Surum == "" {
 			return Cikti{}, ErrKanit
 		}
 		p.Urunler = append(p.Urunler, k.Urun)
@@ -205,7 +208,7 @@ func onayMetni(c Cikti, p plan.Plan, g Girdi, kanitlar []Kanit) string {
 			u.Ad, u.KaynakSHA, u.Agac, u.OncekiProduction, u.OncekiOzet, u.HedefOzet)
 		if u.Duzeltme {
 			b.WriteString("**Düzeltme yayını: site şu an sağlıksız.** Yayından önceki sağlık denetimi yalnız bilgi olarak yazılır, yayını durdurmaz. " +
-				"Yayın tutmazsa önceki imaja kendiliğinden dönülmez, bir kişinin bakması gerekir. Site sağlıklıysa bu planı reddedin.\n\n")
+				"Yayın tutmazsa önceki imaja kendiliğinden dönülmez, bir kişinin bakması gerekir. Ajan siteyi sağlıklı bulursa yayını başlatmaz.\n\n")
 		}
 		b.WriteString("**Kapsam**\n\n")
 		for _, pr := range k.Kapsam {
@@ -221,6 +224,16 @@ func onayMetni(c Cikti, p plan.Plan, g Girdi, kanitlar []Kanit) string {
 		}
 		b.WriteString("\n\n**Göçler ve lint** · Göç yok, lint gerekmiyor.\n\n")
 		fmt.Fprintf(&b, "**Kapı sonuçları** · Kaynak geçmişi, kapsam, etiketler, bağımlılıklar, CI, imaj kanıtı ve sandbox geçti. Uyarı sayısı %d.\n\n", k.UyariSayisi)
+	}
+	for _, k := range kanitlar {
+		switch {
+		case g.GeriAl:
+			b.WriteString("**Sürüm** · Geri alma yeni sürüm açmaz.\n\n")
+		case k.SurumNotu == "":
+			fmt.Fprintf(&b, "**Sürüm** · Kaynağın sürümü zaten açık: `%s`.\n\n", k.Surum)
+		default: // Her satırı "- ", "### " ya da sabit bir metinle başladığından not kod bloğunu kapatamaz.
+			fmt.Fprintf(&b, "**Sürüm** · Yayın doğrulanınca `%s` açılır. Notun tam metni:\n\n```text\n%s```\n\n", k.Surum, k.SurumNotu)
+		}
 	}
 	if g.Gercek {
 		b.WriteString("**Beklenen kesinti** · Yeni kopya sağlıklı olunca eskisi kapanır, kesinti beklenmez.\n\n")

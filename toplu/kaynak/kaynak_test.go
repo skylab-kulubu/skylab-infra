@@ -1,6 +1,7 @@
 package kaynak
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 
 type gozlem struct {
 	imza     string
+	kosan    string // Sandbox'ın çalıştırdığı commit, boşsa imzası az önce doğrulanan.
 	istekler []string
 	adaylar  []string
 }
@@ -28,6 +30,10 @@ func (g *gozlem) Ozet(_ context.Context, _, etiket string) (string, error) {
 }
 func (g *gozlem) Dogrula(_ context.Context, sha, _ string) error { g.imza = sha; return nil }
 func (g *gozlem) Saglik(context.Context, string) (int, error)    { return 200, nil }
+
+func (g *gozlem) Derleme(context.Context, string) (string, error) {
+	return cmp.Or(g.kosan, g.imza), nil
+}
 
 func girdi(sha string) akis.Girdi {
 	return akis.Girdi{Urunler: []akis.Istek{{Ad: "skymail-frontend", KaynakSHA: sha}}, Ekip: []string{"ornekyazar", "ornekekip"}}
@@ -47,10 +53,13 @@ func deneme(t *testing.T, m map[string]any) (*Istemci, *gozlem) {
 		q := r.URL.Query()
 		switch yol {
 		case "/commits":
-			if q.Get("sha") != anaSHA {
-				t.Fatal("geçmiş main ucuna sabitlenmedi")
+			if s := q.Get("sha"); s != anaSHA && s != g.imza { // Sürüm aralığı kaynaktan geriye okunur.
+				t.Fatal("geçmiş main ucuna ya da kaynağa sabitlenmedi")
 			}
 		case "/actions/runs":
+			if !q.Has("head_sha") { // Son koşular: süzgecin gizlediği koşu aranıyor.
+				break
+			}
 			g.adaylar = append(g.adaylar, q.Get("head_sha"))
 			if q.Get("branch") != "main" || q.Get("event") != "push" || q.Has("status") {
 				t.Fatal("yanlış koşu süzgeci")
@@ -92,6 +101,7 @@ func TestSabitKaynakVeIlkEbeveyn(t *testing.T) {
 func TestSonYesilSecilirAmaAcikKaynakDegismez(t *testing.T) {
 	m := sahteGitHub(oncekiSHA)
 	i, g := deneme(t, m)
+	g.kosan = anaSHA // Sandbox, denetimleri daha bitmemiş yeni commit'i çalıştırıyor olabilir.
 	ilk := i.tasiyici
 	i.tasiyici = tasiyiciIslev(func(r *http.Request) (*http.Response, error) {
 		if r.URL.Query().Get("head_sha") == anaSHA {
@@ -167,9 +177,20 @@ func TestGeriAlmaKaynakPRiniOkur(t *testing.T) {
 	istek := girdi(oncekiSHA)
 	istek.GeriAl = true
 	k, err := i.Oku(t.Context(), istek)
-	if err != nil || len(k) != 1 || k[0].Urun.KaynakSHA != oncekiSHA || len(k[0].Kapsam) != 1 || k[0].Kapsam[0].No != 11 ||
+	if err != nil || len(k) != 1 || k[0].Urun.KaynakSHA != oncekiSHA || len(k[0].Kapsam) != 1 || k[0].Kapsam[0].No != 11 || k[0].Surum != "" ||
 		!slices.Contains(g.istekler, "/git/trees/"+anaAgac) || slices.Contains(g.istekler, "/pulls/12") {
 		t.Fatalf("geri alma kapsamı yanlış, hata %v", err)
+	}
+}
+
+// Geri alınmış bir yayın yeniden çıkarken kaynağın sürümü zaten açıktır. Yeni not yazılmaz.
+func TestKaynaginSurumuVar(t *testing.T) {
+	m := sahteGitHub(anaSHA)
+	m["/releases"] = append(m["/releases"].([]any), map[string]any{"tag_name": "v1.0.1"})
+	m["/commits/v1.0.1"] = map[string]any{"sha": anaSHA}
+	i, _ := deneme(t, m)
+	if k, err := i.Oku(t.Context(), girdi("")); err != nil || k[0].Surum != "v1.0.1" || k[0].SurumNotu != "" {
+		t.Fatalf("%+v %v", k, err)
 	}
 }
 
@@ -254,6 +275,39 @@ func TestUretimKosulari(t *testing.T) {
 	}
 }
 
+// head_sha süzgeci var olan koşuyu gizlerse son koşularda tam SHA aranır. Başka commit'in, dalın ya da olayın koşusu alınmaz.
+func TestSuzgecinGizledigiKosu(t *testing.T) {
+	type n = map[string]any
+	for _, gorunen := range []int{0, 1} { // Süzgeç hiçbir koşuyu ya da yalnız Checks koşusunu gösteriyor.
+		m := sahteGitHub(anaSHA)
+		l := m["/actions/runs"].(n)
+		hepsi := l["workflow_runs"].([]any)
+		baska := func(alan, deger string) n {
+			k := maps.Clone(hepsi[1].(n))
+			k["id"], k["run_number"], k["conclusion"], k[alan] = 90, 99, "failure", deger
+			return k
+		}
+		i, _ := deneme(t, m)
+		ilk := i.tasiyici
+		i.tasiyici = tasiyiciIslev(func(r *http.Request) (*http.Response, error) {
+			if q := r.URL.Query(); q.Has("head_sha") {
+				return yanit(n{"total_count": gorunen, "workflow_runs": hepsi[:gorunen]})
+			} else if r.URL.Path == "/repos/"+ornekDepo+"/actions/runs" && len(q) > 1 {
+				t.Fatalf("son koşular süzgeçle okundu: %v", q)
+			}
+			return ilk.RoundTrip(r)
+		})
+		l["workflow_runs"] = append([]any{baska("head_sha", oncekiSHA), baska("head_branch", "production"), baska("event", "workflow_dispatch")}, hepsi...)
+		if k, err := i.Oku(t.Context(), girdi(anaSHA)); err != nil || k[0].Urun.KaynakSHA != anaSHA {
+			t.Fatalf("görünen %d: %v", gorunen, err)
+		}
+		l["workflow_runs"] = hepsi[:1]
+		if _, err := i.Oku(t.Context(), girdi(anaSHA)); err == nil {
+			t.Fatal("olmayan koşu bulundu sayıldı")
+		}
+	}
+}
+
 func TestSayfalarTamVeSabit(t *testing.T) {
 	type n = map[string]any
 	const kosuYolu = "/actions/runs"
@@ -290,7 +344,7 @@ func TestSayfalarTamVeSabit(t *testing.T) {
 		yol := strings.TrimPrefix(r.URL.Path, "/repos/"+ornekDepo)
 		if v, varMi := ilk[yol]; varMi {
 			q := r.URL.Query()
-			if q.Get("per_page") != "100" || (yol == "/commits" && q.Get("sha") != anaSHA) || (yol == kosuYolu && q.Get("head_sha") != oncekiSHA) {
+			if q.Get("per_page") != "100" || (yol == "/commits" && q.Get("sha") != anaSHA && q.Get("sha") != oncekiSHA) || (yol == kosuYolu && q.Get("head_sha") != oncekiSHA) {
 				t.Fatal("sayfalama sabit kaynağa bağlı değil")
 			}
 			if q.Get("page") == "1" {

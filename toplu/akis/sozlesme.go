@@ -44,6 +44,8 @@ type Kanit struct {
 	Girmeyen    []int
 	Gocler      []Goc
 	UyariSayisi int
+	Surum       string // Geri almada boş.
+	SurumNotu   string // Release'in tam notu. Kaynağın sürümü zaten açıksa boş.
 }
 
 type PR = hazirlik.PR

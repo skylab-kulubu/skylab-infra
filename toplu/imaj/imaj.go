@@ -18,6 +18,7 @@ const (
 	depo       = "skylab-kulubu/skymail-frontend"
 	imaj       = "ghcr.io/" + depo
 	sandbox    = "https://sandbox-mail.yildizskylab.com/api/health"
+	sayfa      = "https://sandbox-mail.yildizskylab.com/login"
 	checksYolu = ".github/workflows/checks.yml"
 	ghcrYolu   = ".github/workflows/ghcr.yml"
 )
@@ -40,6 +41,8 @@ type DisKaynak interface {
 	Ozet(ctx context.Context, imaj, etiket string) (string, error)
 	Dogrula(ctx context.Context, kaynakSHA, ozet string) error
 	Saglik(ctx context.Context, adres string) (int, error)
+	// Derleme sayfanın hangi commit'ten derlendiğidir. Next.js bunu dosya adreslerine yazar (dpl=<commit>).
+	Derleme(ctx context.Context, adres string) (string, error)
 }
 
 // Okuyucu, pilot deposunun tam SHA ile aranan push koşularını getirir.
@@ -119,7 +122,10 @@ func gecerliSHA(s string) bool {
 // Denetle önce kaynağın main denetimlerini okur. Ortak terfi akışı
 // checks.yml içindeki checks işini main push'unda arar. Aynı ağaca ait
 // yeşil bir PR tek başına yeterli değildir. Yeni test tetiklenmez.
-func Denetle(ctx context.Context, o Okuyucu, kaynakSHA string) (Sonuc, error) {
+//
+// ileri, main'e kaynaktan sonra giren commit'lerdir. Sandbox kaynağı ya da
+// bunlardan birini çalıştırmalı. Eski kopya da sağlıklı yanıt verebilir.
+func Denetle(ctx context.Context, o Okuyucu, kaynakSHA string, ileri ...string) (Sonuc, error) {
 	if !gecerliSHA(kaynakSHA) {
 		return Sonuc{}, errors.New("kaynak tam SHA olmalı")
 	}
@@ -156,6 +162,10 @@ func Denetle(ctx context.Context, o Okuyucu, kaynakSHA string) (Sonuc, error) {
 	kod, err := o.Saglik(ctx, sandbox)
 	if err != nil || kod != http.StatusOK {
 		return Sonuc{}, kapi.Sandbox.Hata(errors.New("SkyMail sandbox sağlık denetimi geçmedi"))
+	}
+	kosan, err := o.Derleme(ctx, sayfa)
+	if err != nil || kosan != kaynakSHA && !slices.Contains(ileri, kosan) {
+		return Sonuc{}, kapi.Sandbox.Hata(errors.New("SkyMail sandbox kaynağı ya da main'de ondan sonrasını çalıştırmıyor"))
 	}
 	onceki, err := ozetOku(ctx, o, "production")
 	if err != nil {

@@ -30,7 +30,7 @@ func (teslimKaynagi) Oku(context.Context, akis.Girdi) ([]akis.Kanit, error) {
 		No: 19, Yazar: "ornek", Birlestiren: "ekip", SHA: u.KaynakSHA,
 		BasSHA: sahtegithub.SHA(0xc6), KanitOzeti: plan.Ozet([]byte("örnek kapsam")),
 	}
-	return []akis.Kanit{{Urun: u, Kapsam: []akis.PR{pr}}}, nil
+	return []akis.Kanit{{Urun: u, Kapsam: []akis.PR{pr}, Surum: "v1.2.0"}}, nil
 }
 
 type teslimProvasi struct {

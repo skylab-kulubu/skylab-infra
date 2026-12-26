@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/skylab-kulubu/skylab-infra/agent/kayit"
 	"github.com/skylab-kulubu/skylab-infra/agent/plan"
@@ -31,6 +32,8 @@ const (
 	surumSuresi  = 15 * time.Minute
 	toparlanma   = time.Minute
 	denemeSayisi = 3
+	// GitHub PR başlığında 256 karakter kabul eder. Squash commit'inin başlığına " (#N)" da eklenir.
+	enUzunBaslik = 240
 )
 
 type dagitim struct {
@@ -289,7 +292,10 @@ func (v *yayin) metin(taban string) (baslik, govde string) {
 	if v.g.GeriAl {
 		ne = "Geri alma"
 	}
-	baslik = fmt.Sprintf("%s: main (%.7s) production'a — %s%s %s", ne, v.u.KaynakSHA, v.u.Ad, nolar.String(), v.iz)
+	bas := fmt.Sprintf("%s: main (%.7s) production'a — %s", ne, v.u.KaynakSHA, v.u.Ad)
+	if baslik = bas + nolar.String() + " " + v.iz; utf8.RuneCountInString(baslik) > enUzunBaslik {
+		baslik = fmt.Sprintf("%s %d PR %s", bas, strings.Count(nolar.String(), "#"), v.iz)
+	}
 	govde = fmt.Sprintf("Kaynak %s (main), ağaç %s; önceki production %s. Kaynağın ağacının tek squash commit'i (ağaç eşit).\n\n%s\n"+
 		"Yeniden derleme yok: main'de test edilen imaj (sha-%.7s, `%s`) production etiketine terfi eder.\nGöç yok.\n"+
 		"Koşu: https://github.com/%s/actions/runs/%d\n",
