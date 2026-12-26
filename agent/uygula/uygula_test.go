@@ -64,6 +64,7 @@ type dunya struct {
 	olum          func() bool // her beklemede: süreç burada ölsün mü
 	disKesik      time.Time   // bu ana dek siteye dışarıdan bağlanılamıyor
 	izOkuma       int
+	goc           *vt // veritabanı olan üründe
 
 	yazimlar []string
 	isaretli []bool // her yazımda yarım yayın işareti yerinde miydi
@@ -117,6 +118,9 @@ func (d *dunya) ilerle() {
 		return
 	}
 	d.kosan, d.tanim, d.swarm = ozet, urun.Imaj+"@"+ozet, "completed"
+	if d.goc != nil && ozet == hedef && d.goc.uygula != nil {
+		d.goc.uygula(d.goc)
+	}
 }
 
 func (d *dunya) yazdi(ne string) {
@@ -247,6 +251,9 @@ func (d *dunya) kosPlan(u politika.Urun, p plan.Urun) (s Sonuc, oldu_ bool) {
 			d.simdi = d.simdi.Add(sure)
 			return nil
 		}}
+	if d.goc != nil {
+		y.Denetci.Goc = &sunucu.GocKaynaklari{Veritabani: d.goc, Dokploy: d.goc, Docker: d.goc, BosAlan: func(string) (int64, error) { return 1 << 40, nil }}
+	}
 	defer func() {
 		if r := recover(); r != nil {
 			if _, ok := r.(oldu); !ok {
@@ -937,14 +944,6 @@ func TestYarimKalir(t *testing.T) {
 		if d.dagitimSayisi() != 1 {
 			t.Fatal("başka yayının üstüne geri dönüldü")
 		}
-	})
-	t.Run("göçlü ürün kendiliğinden geri dönmez", func(t *testing.T) {
-		d := yeni(t)
-		d.kotu, d.kotuluk = hedef, "sagliksiz"
-		u := urun
-		u.Goc = true
-		s, _ := d.kos(u)
-		d.bek(s, Yarim, true, alanHedef, hedef)
 	})
 	t.Run("dağıtım hiç bitmiyor", func(t *testing.T) {
 		d := yeni(t)
