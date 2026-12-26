@@ -7,6 +7,7 @@ package politika
 
 import (
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -36,6 +37,12 @@ var guvenilirPlanYazarlari = []Kisi{{Login: "yustyy", ID: 72147465}}
 // OnaylayiciMi kişinin (ad ve kimlik numarasıyla) onaylayıcı listesinde olup olmadığını söyler.
 func OnaylayiciMi(login string, id int64) bool {
 	return slices.Contains(onaylayicilar, Kisi{Login: login, ID: id})
+}
+
+// OnaylayiciAdi adın onaylayıcı listesinde geçip geçmediğini söyler. Yalnız onay metnini yazarken kullanılır, yetki
+// vermez: yetki OnaylayiciMi ile, kimlik numarasıyla birlikte denetlenir.
+func OnaylayiciAdi(login string) bool {
+	return slices.ContainsFunc(onaylayicilar, func(k Kisi) bool { return strings.EqualFold(k.Login, login) })
 }
 
 // GuvenilirPlanYazariMi kişinin güvenilir plan yazarları listesinde olup olmadığını söyler.

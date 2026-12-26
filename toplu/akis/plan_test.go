@@ -26,6 +26,13 @@ func istek() Girdi {
 	}
 }
 
+// gercekIstek onaydan sonra yazan koşudur.
+func gercekIstek() Girdi {
+	g := istek()
+	g.Gercek = true
+	return g
+}
+
 func ornek(Girdi) ([]Kanit, error) {
 	u := plan.Urun{
 		Ad: "skymail-frontend", KaynakSHA: strings.Repeat("a", 40), Agac: strings.Repeat("b", 40),
@@ -230,6 +237,38 @@ func TestGeriAlmaAyriOnayGerektirir(t *testing.T) {
 	}
 	if _, err := Dogrula(t.Context(), g, okuma(ornek), geri.Plan, geri.Ozet, geri.KanitOzeti); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Onaylayan, onayın canlıya çıkacağını okur. Gölge koşunun onayı gerçek yayına, gerçeğinki gölgeye geçmez.
+func TestGercekYayinOnayMetni(t *testing.T) {
+	golge, gercek := hazir(t, istek()), hazir(t, gercekIstek())
+	if !bytes.Equal(golge.Plan, gercek.Plan) || golge.KanitOzeti == gercek.KanitOzeti {
+		t.Fatal("kip plana karıştı ya da onaya bağlanmadı")
+	}
+	const canli = "Onay verilince bu plan canlıya çıkar"
+	if strings.Contains(golge.OnayMetni, canli) || !strings.Contains(gercek.OnayMetni, canli) ||
+		strings.Contains(strings.ToLower(gercek.OnayMetni), "gölge") || strings.Contains(gercek.OnayMetni, "dağıtım yapmaz") {
+		t.Fatalf("onay metni kipi yanlış anlatıyor:\n%s", gercek.OnayMetni)
+	}
+	if _, err := Dogrula(t.Context(), gercekIstek(), okuma(ornek), golge.Plan, golge.Ozet, golge.KanitOzeti); !errors.Is(err, errDegisti) {
+		t.Fatalf("gölge onayıyla gerçek yayın: %v", err)
+	}
+	if _, err := Yayinla(t.Context(), istek(), okuma(ornek), golge.Plan, golge.Ozet, golge.KanitOzeti, yeniProva()); !errors.Is(err, errGirdi) {
+		t.Fatalf("gölge koşu yazdı: %v", err)
+	}
+}
+
+func TestBaskasininDegisikligi(t *testing.T) {
+	for _, d := range []struct{ yazar, birlestiren, beklenen string }{
+		{"yustyy", "YUSTYY", "**Başkasının değişikliği** yok\n"},
+		{"dependabot[bot]", "yustyy", "**Başkasının değişikliği** yok\n"},
+		{"katkici", "yustyy", "**Başkasının değişikliği** #7 (`katkici`, birleştiren `yustyy`). Yayından önce sahibine sorun.\n"},
+		{"yustyy", "katkici", "**Başkasının değişikliği** #7 (`yustyy`, birleştiren `katkici`). Yayından önce sahibine sorun.\n"},
+	} {
+		if s := baskasininkiler([]PR{{No: 7, Yazar: d.yazar, Birlestiren: d.birlestiren}}); s != d.beklenen {
+			t.Errorf("%s/%s: %q", d.yazar, d.birlestiren, s)
+		}
 	}
 }
 

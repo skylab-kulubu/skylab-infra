@@ -320,7 +320,7 @@ func TestBildirimYanitsiz(t *testing.T) {
 func TestYayinIptal(t *testing.T) {
 	for asama, kapanir := range map[string]bool{"kayıt": true, "PR": true, "squash": true, "bildir": false} {
 		t.Run(asama, func(t *testing.T) {
-			g, y := istek(), yeniProva()
+			g, y := gercekIstek(), yeniProva()
 			ctx, iptal := context.WithCancel(t.Context())
 			defer iptal()
 			c := hazir(t, g)

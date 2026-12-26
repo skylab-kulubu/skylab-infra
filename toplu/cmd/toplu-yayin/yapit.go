@@ -19,8 +19,9 @@ type yapit struct {
 }
 
 type onayDenetimi struct {
-	gh      *github.Istemci
-	yetkili func(login string, id int64) bool
+	gh       *github.Istemci
+	yetkili  func(login string, id int64) bool
+	yazarKur func() (akis.Yazar, error)
 }
 
 // Onay geçmişi koşuya aittir. Aynı denemedeki korunan işin gerçekten

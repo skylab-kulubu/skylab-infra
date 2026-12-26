@@ -269,7 +269,7 @@ func (y *bellekteYayin) Saglik(context.Context, string) (int, error) {
 
 func (y *bellekteYayin) calistir(t *testing.T) (Sonuc, error) {
 	t.Helper()
-	g := istek()
+	g := gercekIstek()
 	c := hazir(t, g)
 	return Yayinla(t.Context(), g, okuma(ornek), c.Plan, c.Ozet, c.KanitOzeti, y)
 }
@@ -532,7 +532,7 @@ func TestAjaninNedeniSuzulur(t *testing.T) {
 
 func TestOnaydanSonraDegisenKapsam(t *testing.T) {
 	y := yeniProva()
-	g := istek()
+	g := gercekIstek()
 	c := hazir(t, g)
 	okunan := 0
 	oku := okuma(func(g Girdi) ([]Kanit, error) {
@@ -565,7 +565,7 @@ func TestEksikKosuBirKezTetiklenir(t *testing.T) {
 }
 
 func TestGeriAlmadaSurumYok(t *testing.T) {
-	g := istek()
+	g := gercekIstek()
 	g.GeriAl, g.Urunler[0].KaynakSHA = true, strings.Repeat("a", 40)
 	c, y := hazir(t, g), yeniProva()
 	s, err := Yayinla(t.Context(), g, okuma(ornek), c.Plan, c.Ozet, c.KanitOzeti, y)
