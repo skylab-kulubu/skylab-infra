@@ -664,6 +664,46 @@ func (h HTTPSaglik) al(ctx context.Context, adres string) (*http.Response, error
 	return res, err
 }
 
+// Donus yayın tutmadığında önceki imaj için verilen karardır. Rapor satırları (GeriAlma) ve sunucudaki geri-alma.txt
+// (GeriAlmaKomutlari) aynı karardan yazılır.
+type Donus int
+
+const (
+	// DonusBelirsiz: ajan yarım yayın işaretini okuyamadı, yayını nerede bıraktığını bilmiyor.
+	DonusBelirsiz Donus = iota
+	// DonusVar: önceki imaja dönülür.
+	DonusVar
+	// DonusAyniOzet, DonusDuzeltme ve DonusUlasilmaz: önceki imaja dönülmez.
+	DonusAyniOzet
+	DonusDuzeltme
+	DonusUlasilmaz
+)
+
+func (d Donus) String() string {
+	switch d {
+	case DonusVar:
+		return "önceki imaja dönülür"
+	case DonusAyniOzet:
+		return "yayından önce de aynı özet koşuyordu; dönülecek başka bir özet yok"
+	case DonusDuzeltme:
+		return "düzeltme yayını; site yayından önce de sağlıksızdı, eski imaja dönmek onu düzeltmez"
+	case DonusUlasilmaz:
+		return "görevler sağlıklı ama siteye dışarıdan bağlanılamıyor; eski imaj da aynı kesintinin arkasında kalırdı"
+	}
+	return "ajan yayını nerede bıraktığını okuyamadı"
+}
+
+// DonusKarari yeni imaj tutmadığında planın izin verdiği dönüştür.
+func DonusKarari(p plan.Urun) Donus {
+	switch {
+	case p.OncekiOzet == p.HedefOzet:
+		return DonusAyniOzet
+	case p.Duzeltme:
+		return DonusDuzeltme
+	}
+	return DonusVar
+}
+
 // GeriAlma, doğrulama düşerse ne yapılacağıdır. Şema yayından önceki haldeyse ajan kendisi önceki özete döner (imaj alanı +
 // dağıtım + doğrulama). Göç taşıyan yayında durur ve adımları yazar: göç yarıda kalmışsa önceki imaj da açılmaz, hangi
 // adımın gerektiğine veritabanına bakan bir kişi karar verir. Göçler hiçbir durumda geri alınmaz: her göç bir önceki imajı
@@ -676,28 +716,24 @@ func GeriAlma(u politika.Urun, p plan.Urun, kayit *veritabani.GocKaydi) (otomati
 		satirlar = append(satirlar, rapor.Yeni("geri-alma", u.Ad, rapor.Bilgi, fmt.Sprintf(ileti, a...)))
 	}
 	semaAyni := !u.Goc || p.Gocler != nil && !p.Gocler.Var() && kayit != nil && kayit.Temiz() && p.Gocler.Tamam(kayit.Surum)
-	donulur := false
+	donus := DonusKarari(p)
 	switch {
-	case p.OncekiOzet == p.HedefOzet:
-		satir("elle: yayından önce de aynı özet koşuyordu; dönülecek başka bir özet yok")
-	case p.Duzeltme:
-		satir("elle: düzeltme yayını; site yayından önce de sağlıksızdı, eski imaja dönmek onu düzeltmez")
+	case donus != DonusVar:
+		satir("elle: %s", donus)
 	case semaAyni:
 		satir("otomatik: imaj alanı yayın öncesi özete (%s), dağıtım, doğrulama", rapor.KisaOzet(p.OncekiOzet))
 		return true, satirlar
 	case p.Gocler.Var():
 		satir("elle: yayın veritabanı göçü taşıyor, ajan kendiliğinden geri dönmez; adımlar sırayla:")
-		donulur = true
 	default:
 		satir("elle: yayın göç taşımıyor ama göç kaydı okunamadı ya da beklenen sürümde ve temiz değil; adımlar sırayla:")
-		donulur = true
 	}
 	if !semaAyni {
 		satir("göç kaydı (schema_migrations) son okumada: %s", gocOzeti(kayit))
 		satir("önce göç kaydına bakılır; dirty ise hiçbir imaj açılmaz, kayıt ürün deposundaki göç belgesine göre onarılır")
 		satir("onarım aynı gün, gece sır yenilemesinden önce biter: yenileme servisi yeniden başlatır, dirty kayıtla açılmaz")
 	}
-	if donulur {
+	if donus == DonusVar {
 		satir("sonra Dokploy'da %s imaj alanı yayın öncesi özete (%s) yazılır, kaydedilir ve dağıtılır", u.Ad, rapor.KisaOzet(p.OncekiOzet))
 		satir("imaj alanına production etiketi yazılmaz: o etiket artık yeni imajı gösterir")
 		satir("göçler geri alınmaz, down koşulmaz, yedekten dönülmez")

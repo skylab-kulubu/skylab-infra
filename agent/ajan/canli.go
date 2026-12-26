@@ -500,7 +500,7 @@ func (a *Ajan) urunuUygula(ctx context.Context, k *gunluk.Kayit, b gunluk.Bilgi,
 			Ayrinti: func(f string, x ...any) { a.tam("[%d] %s: %s", k.ID, u.Ad, fmt.Sprintf(f, x...)) }}
 		var err error
 		if s, err = y.Kos(ctx, isaret, u, pu, p.Kosu); err == nil && s.Tur == uygula.Yarim {
-			a.geriAlmaYaz(ctx, k, u, pu, geriAlma)
+			a.geriAlmaYaz(ctx, k, u, pu, s, geriAlma)
 		}
 		return err
 	})

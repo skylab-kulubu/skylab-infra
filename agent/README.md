@@ -199,8 +199,8 @@ başlarken döküm bir saatten eskiyse ya da dosyası değişmişse yenisi alın
 `age`'e akar, alıcı gece yedeğininkidir (`/etc/skylab-db-backup/age-recipient.txt`) ve özel anahtar sunucuda yoktur. Aynı
 akış `pg_restore -l`'ye de verilir; ürünün tablolarının verisi listede yoksa ya da üç programdan biri düşerse dosya silinir
 ve yayın başlamaz. Dosyalar `/var/lib/skylab-deployer/dokum` altındadır (0600, özeti kayıtta), 14 gün sonra ajan siler.
-Ajan döküm sırasında ölürse kaptaki `pg_dump` boruya yazamayınca durur; o ana dek tuttuğu okuma kilidini göç öncesi kilit
-denetimi görür ve bekler.
+Ajan döküm sırasında ölürse kaptaki `pg_dump` bir süre daha koşabilir. Tuttuğu okuma kilidini göç öncesi kilit denetimi görür
+ve o bitene dek yayın bekler.
 
 Döküm bir geri alma yolu değildir: göçler geri alınmaz, önceki imaj yeni şemayla koşar. Son çaredir ve yayından sonra
 yazılmış veriyi içermez.
@@ -364,8 +364,11 @@ ayrıca söyler. Kurtarma sihirbazı işi bitirip kendi işaretini koyunca ajan 
 adımın gerektiğine veritabanına bakan bir kişi karar verir. Check run ve posta adımları kısaca söyler. Komutların tamamı
 (göç kaydının onarımı, önceki imajın tam özeti, kaydı kapatan işaret, dökümün yeri) yalnız sunucudadır:
 `/var/lib/skylab-deployer/gunluk/<dağıtım>/geri-alma.txt` (0600). Metin, durduğu anda göç kaydına, yarıda kalan göçün
-doğrulama sorgusuna ve tamamlanmamış indekslere bakılarak yazılır. Önceki imajın yeni şemayla açıldığını yalnız plan
-bunu doğrulanmış olarak taşıyorsa söyler.
+doğrulama sorgusuna ve tamamlanmamış indekslere bakılarak yazılır. Kayıt temizse de uygulanmış göçlerin nesnelerine ve
+yarım kalmış indekslere bakılır: göç aracı kaydı doğru görünen bir göçü yeniden uygulamaz. Önceki imaja dönmeyi yalnız
+ajanın kendi kararı da buysa yazar. Düzeltme yayınında, aynı özetin yeniden dağıtıldığı yayında ve yeni imaj sağlıklıyken
+siteye yalnız dışarıdan bağlanılamadığında imaj alanına dokunulmaz. Önceki imajın yeni şemayla açıldığını yalnız plan bunu
+doğrulanmış olarak taşıyorsa söyler.
 
 ## Gölge kipte ne yapar
 

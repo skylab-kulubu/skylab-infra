@@ -715,6 +715,9 @@ func TestDisKesinti(t *testing.T) {
 		if tc.isaret && !strings.Contains(s.Neden, "yeni özet koşuyor, geri dönülmedi") {
 			t.Fatalf("neden %q", s.Neden)
 		}
+		if tc.isaret && s.Donus != sunucu.DonusUlasilmaz {
+			t.Fatalf("dönüş kararı %q", s.Donus)
+		}
 	}
 	d := yeni(t)
 	d.kotu, d.kotuluk = hedef, "dis"
@@ -773,7 +776,7 @@ func TestDuzeltmeYayini(t *testing.T) {
 		d.kotu, d.kotuluk = hedef, "sagliksiz"
 		s, _ := d.kosPlan(urun, p)
 		d.bek(s, Yarim, true, alanHedef, hedef)
-		if d.dagitimSayisi() != 1 || !strings.Contains(s.Neden, "geri dönüş elle") {
+		if d.dagitimSayisi() != 1 || !strings.Contains(s.Neden, "geri dönüş elle") || s.Donus != sunucu.DonusDuzeltme {
 			t.Fatalf("%q %v", s.Neden, d.yazimlar)
 		}
 	})
@@ -892,6 +895,9 @@ func TestYarimKalir(t *testing.T) {
 		d.kotu, d.kotuluk = hedef, "sagliksiz"
 		s, _ := d.kos(urun)
 		d.bek(s, Yarim, true, alanOnceki, hedef)
+		if s.Donus != sunucu.DonusVar {
+			t.Fatalf("dönüş kararı %q", s.Donus)
+		}
 	})
 	t.Run("Dokploy hiçbir dağıtımı kabul etmiyor", func(t *testing.T) {
 		d := yeni(t)
@@ -964,6 +970,9 @@ func TestYarimKalir(t *testing.T) {
 		p.OncekiOzet = hedef
 		s, _ := d.kosPlan(urun, p)
 		d.bek(s, Yarim, true, alanHedef, hedef)
+		if s.Donus != sunucu.DonusAyniOzet {
+			t.Fatalf("dönüş kararı %q", s.Donus)
+		}
 	})
 }
 
@@ -1046,7 +1055,7 @@ func TestBozukIsaret(t *testing.T) {
 	}
 	s, _ := d.kos(urun)
 	d.bek(s, Yarim, true, alanEtiket, onceki)
-	if len(d.yazimlar) != 0 {
+	if len(d.yazimlar) != 0 || s.Donus != sunucu.DonusBelirsiz {
 		t.Fatalf("yazdı: %v", d.yazimlar)
 	}
 }
