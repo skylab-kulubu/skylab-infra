@@ -139,9 +139,11 @@ func TestHataMetni(t *testing.T) {
 	}
 }
 
-func TestSinirliCikti(t *testing.T) {
-	s := &sinirli{kalan: 3}
-	if n, err := s.Write([]byte("abcdef")); n != 6 || err != nil || s.metin() != "abc" {
-		t.Fatalf("%d %v %q", n, err, s.metin())
+// Gerçek bir süreçle: çıktı sınırda kesilir, süreç kesilmez, çıkış kodu gelir.
+func TestKos(t *testing.T) {
+	cikti, hata := &sinirli{kalan: 3}, &sinirli{kalan: 100}
+	err := kos(t.Context(), []string{"sh", "-c", `cat; echo "$DOCKER_CONFIG" >&2; exit 3`}, strings.NewReader("abcdef"), cikti, hata)
+	if err == nil || err.Error() != "exit status 3" || cikti.metin() != "abc" || hata.metin() != "/nonexistent\n" {
+		t.Fatalf("%v %q %q", err, cikti.metin(), hata.metin())
 	}
 }

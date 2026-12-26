@@ -51,12 +51,11 @@ func (i *Istemci) oku(ctx context.Context, veritabani, sorgu string) ([]string, 
 	defer iptal()
 	// Sorgu yorumla bitebilir: sonraki satır her durumda kendi satırında başlar.
 	girdi := "BEGIN TRANSACTION READ ONLY;\n" + sorgu + "\n;\nROLLBACK;\n"
-	var hata bytes.Buffer
-	cikti := &sinirli{kalan: enCokCikti}
+	cikti, hata := &sinirli{kalan: enCokCikti}, &sinirli{kalan: 1 << 16}
 	err = i.komut()(ctx, []string{"docker", "exec", "-i", "-e", "PGOPTIONS=" + oturum, kap, "sh", "-c", psql, "sh", veritabani},
-		strings.NewReader(girdi), cikti, &sinirli{Buffer: &hata, kalan: 1 << 16})
+		strings.NewReader(girdi), cikti, hata)
 	if err != nil {
-		return nil, fmt.Errorf("Postgres: %w", postgresHatasi(ctx, err, hata.String()))
+		return nil, fmt.Errorf("Postgres: %w", postgresHatasi(ctx, err, hata.metin()))
 	}
 	metin := strings.TrimRight(cikti.metin(), "\n")
 	if metin == "" {
@@ -106,26 +105,18 @@ func postgresHatasi(ctx context.Context, err error, metin string) error {
 
 // sinirli yazılanın yalnız ilk kalan baytını tutar, gerisini yutar.
 type sinirli struct {
-	*bytes.Buffer
+	b     bytes.Buffer // gömülü değil: gömülseydi io.Copy tamponun ReadFrom'unu bulur, sınırı atlardı
 	kalan int
 }
 
 func (s *sinirli) Write(p []byte) (int, error) {
-	if s.Buffer == nil {
-		s.Buffer = &bytes.Buffer{}
-	}
 	n := min(len(p), s.kalan)
 	s.kalan -= n
-	s.Buffer.Write(p[:n])
+	s.b.Write(p[:n])
 	return len(p), nil
 }
 
-func (s *sinirli) metin() string {
-	if s.Buffer == nil {
-		return ""
-	}
-	return s.Buffer.String()
-}
+func (s *sinirli) metin() string { return s.b.String() }
 
 // tek sorgunun tam bir satır verdiğini denetler.
 func tek(satirlar []string, err error) (string, error) {
