@@ -67,7 +67,7 @@ func TestDuranKapininAdi(t *testing.T) {
 	}
 
 	t.Run("ağ hatası", func(t *testing.T) {
-		i := Yeni("ghs_sahte")
+		i := Yeni("ghs_sahte", urunu)
 		i.tasiyici = tasiyiciIslev(func(*http.Request) (*http.Response, error) { return nil, gizli })
 		if _, err := akis.Hazirla(t.Context(), g, i); err == nil || err.Error() != akis.ErrKanit.Error()+" (duran kapı: kaynak)" {
 			t.Fatalf("ileti %v", err)

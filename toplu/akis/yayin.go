@@ -13,6 +13,7 @@ import (
 	"github.com/skylab-kulubu/skylab-infra/agent/plan"
 	"github.com/skylab-kulubu/skylab-infra/agent/politika"
 	"github.com/skylab-kulubu/skylab-infra/toplu/imaj"
+	"github.com/skylab-kulubu/skylab-infra/toplu/urun"
 )
 
 // Bekleme sınırları. Toplamı iş akışındaki yayin işinin süresinden kısa kalmalı: iş yarıda kesilirse dağıtım kaydı
@@ -48,7 +49,10 @@ type dagitim struct {
 // TeslimAdayi, çağıranın onayı ve aynı denemenin yapıtını doğrulamasından
 // sonra kanıtları yeniden okur. Dönen gövde dağıtım kaydının isteğidir. Kayıt açmaz.
 func TeslimAdayi(ctx context.Context, g Girdi, o Okuyucu, ham []byte, beklenen, kanitOzeti string, saat func() time.Time) (Cikti, json.RawMessage, error) {
-	if saat == nil || len(g.Urunler) != 1 || g.Urunler[0].Ad != "skymail-frontend" {
+	if saat == nil || len(g.Urunler) != 1 {
+		return Cikti{}, nil, errGirdi
+	}
+	if _, ok := urun.Bul(g.Urunler[0].Ad); !ok {
 		return Cikti{}, nil, errGirdi
 	}
 	c, err := Dogrula(ctx, g, o, ham, beklenen, kanitOzeti)
@@ -82,6 +86,7 @@ type yayin struct {
 	g      Girdi
 	c      Cikti
 	u      plan.Urun
+	urun   urun.Urun
 	iz     string
 	hazir  hazirlikKaniti
 	acikPR int // Birleşmemiş yayın PR'ı.
@@ -105,7 +110,8 @@ func Yayinla(ctx context.Context, g Girdi, o Okuyucu, ham []byte, beklenen, kani
 	if err != nil {
 		return Sonuc{}, errPlan
 	}
-	v := &yayin{y: y, o: o, g: g, c: c, u: p.Urunler[0], iz: fmt.Sprintf("(toplu %d)", p.Kosu)}
+	hedef, _ := urun.Bul(p.Urunler[0].Ad) // TeslimAdayi tabloda olduğunu denetledi.
+	v := &yayin{y: y, o: o, g: g, c: c, u: p.Urunler[0], urun: hedef, iz: fmt.Sprintf("(toplu %d)", p.Kosu)}
 	d, err := kayitAc(ctx, y, govde, p.SonGecerlilik)
 	if err != nil {
 		return Sonuc{}, err
@@ -227,7 +233,7 @@ func (v *yayin) birlestir(ctx context.Context, tur int, taban string) error {
 			return err
 		}
 	}
-	if v.dene(ctx, func() error { return imaj.TerfiOncesi(ctx, v.y, v.u.KaynakSHA, v.u.HedefOzet) }) != nil {
+	if v.dene(ctx, func() error { return imaj.TerfiOncesi(ctx, v.y, v.urun, v.u.KaynakSHA, v.u.HedefOzet) }) != nil {
 		return ErrKanit
 	}
 	if err := v.hazir.yenidenDogrula(ctx, v.y); err != nil {
@@ -263,7 +269,7 @@ func (v *yayin) birlestir(ctx context.Context, tur int, taban string) error {
 func (v *yayin) terfiBekle(ctx context.Context) error {
 	bas := v.y.Simdi()
 	return bekle(ctx, v.y, kosuSuresi, "imaj terfisi", func() (bool, error) {
-		err := imaj.Terfi(ctx, v.y, v.u.KaynakSHA, v.sonuc.Production, v.u.HedefOzet)
+		err := imaj.Terfi(ctx, v.y, v.urun, v.u.KaynakSHA, v.sonuc.Production, v.u.HedefOzet)
 		switch {
 		case errors.Is(err, imaj.ErrKosuYok):
 			if v.y.Simdi().Sub(bas) < kosuArama {

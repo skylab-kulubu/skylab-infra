@@ -468,6 +468,15 @@ func (k *Kayit) SonAdim(adim string) (AdimKaydi, bool, error) {
 	return AdimKaydi{}, false, nil
 }
 
+// GeriAlmaYaz yarım kalan yayının elle izlenecek adımlarını kaydın klasörüne yazar ve dosyanın yolunu verir.
+func (k *Kayit) GeriAlmaYaz(metin string) (string, error) {
+	yol := filepath.Join(k.dir, "geri-alma.txt")
+	return yol, atomikYaz(yol, []byte(metin))
+}
+
+// KurtarmaYolu kurtarma işaretinin yoludur (KurtarmaIsareti).
+func (k *Kayit) KurtarmaYolu() string { return filepath.Join(k.dir, kurtarmaDosyasi) }
+
 // KurtarmaIsareti kurtarma sihirbazının bu kayda bıraktığı işareti okur: "tamamlandi" ya da "geri-donuldu". İşaret
 // yoksa ok false. İşaret düz bir dosya değilse, başkalarınca yazılabiliyorsa ya da değeri bilinmiyorsa hata döner
 // (ajan o kayıtta hiçbir şey yapmaz; insan bakmalı).

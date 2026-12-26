@@ -1,4 +1,4 @@
-// Package kaynak, gölge pilotun GitHub kanıtlarını yalnız GET ile toplar.
+// Package kaynak, bir ürünün GitHub kanıtlarını yalnız GET ile toplar.
 // Her okumada dalları yeniden sabitler. Planı ve kapsamı önbelleğe almaz.
 package kaynak
 
@@ -21,12 +21,10 @@ import (
 	"github.com/skylab-kulubu/skylab-infra/toplu/imaj"
 	"github.com/skylab-kulubu/skylab-infra/toplu/kapi"
 	"github.com/skylab-kulubu/skylab-infra/toplu/surum"
+	"github.com/skylab-kulubu/skylab-infra/toplu/urun"
 )
 
 const (
-	pilot      = "skymail-frontend"
-	depo       = politika.Sahip + "/" + pilot
-	depoYolu   = "/repos/" + depo
 	sayfaBoyu  = 100
 	enCokSayfa = 10
 	enCokIstek = 250
@@ -39,42 +37,44 @@ func gecerliSHA(sha string) bool {
 	return tamSHA.MatchString(sha) && sha != "0000000000000000000000000000000000000000"
 }
 
-// Istemci'nin hedefi sabittir. Testler dış erişimi iki sahte okuyucuyla değiştirir.
+// Istemci tek bir ürünün deposunu okur. Testler dış erişimi iki sahte okuyucuyla değiştirir.
 type Istemci struct {
+	urun     urun.Urun
 	jeton    string
 	tasiyici http.RoundTripper
 	dis      imaj.DisKaynak
 }
 
-func Yeni(jeton string) *Istemci {
-	return &Istemci{jeton: jeton, dis: &imaj.Istemci{Jeton: jeton}}
+func Yeni(jeton string, u urun.Urun) *Istemci {
+	return &Istemci{urun: u, jeton: jeton, dis: &imaj.Istemci{Urun: u, Jeton: jeton}}
 }
 
 type okuma struct {
 	imaj.DisKaynak
+	urun  urun.Urun
 	jeton string
 	http  *http.Client
 	kalan int
 }
 
 func (i *Istemci) okuma() *okuma {
-	return &okuma{DisKaynak: i.dis, jeton: i.jeton, kalan: enCokIstek, http: &http.Client{
+	return &okuma{DisKaynak: i.dis, urun: i.urun, jeton: i.jeton, kalan: enCokIstek, http: &http.Client{
 		Transport: i.tasiyici, Timeout: 30 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}
 }
 
-// Oku tek bir pilot ürünü doğrular. Kaynak belirtilmişse hiçbir hatada başka
+// Oku tek bir ürünü doğrular. Kaynak belirtilmişse hiçbir hatada başka
 // commit'e geçmez. Yalnız kendiliğinden seçimde henüz yeşil olmayanlar atlanır.
 func (i *Istemci) Oku(ctx context.Context, g akis.Girdi) ([]akis.Kanit, error) {
-	if len(g.Urunler) != 1 || g.Urunler[0].Ad != pilot || len(g.YasakGoc) > 0 || len(g.Ekip) == 0 {
-		return nil, errors.New("gölge pilot için yalnız skymail-frontend ve dolu ekip listesi gerekli, yasak_goc desteklenmiyor")
+	if i == nil || i.urun.Ad == "" || len(g.Urunler) != 1 || g.Urunler[0].Ad != i.urun.Ad || len(g.YasakGoc) > 0 || len(g.Ekip) == 0 {
+		return nil, errors.New("tek bir ürün ve dolu ekip listesi gerekli, yasak_goc desteklenmiyor")
 	}
 	istenen := g.Urunler[0].KaynakSHA
 	if (istenen != "" || g.GeriAl) && !gecerliSHA(istenen) {
 		return nil, errors.New("kaynak tam commit SHA olmalı, geri almada boş bırakılamaz")
 	}
-	if i == nil || i.dis == nil || strings.TrimSpace(i.jeton) == "" {
+	if i.dis == nil || strings.TrimSpace(i.jeton) == "" {
 		return nil, errors.New("GitHub okuyucusu yapılandırılmadı")
 	}
 	o := i.okuma()
@@ -90,7 +90,7 @@ func (i *Istemci) Oku(ctx context.Context, g akis.Girdi) ([]akis.Kanit, error) {
 	if err != nil {
 		return nil, kapi.Kaynak.Hata(err)
 	}
-	h := hazirlik.Girdi{Depo: pilot, MainSHA: main.SHA, ProductionAgac: prod.Agac,
+	h := hazirlik.Girdi{Depo: o.urun.Ad, MainSHA: main.SHA, ProductionAgac: prod.Agac,
 		Gecmis: gecmis, IstenenSHA: istenen, KaynakSHA: istenen, GeriAl: g.GeriAl, Ekip: g.Ekip, YasakGoc: g.YasakGoc}
 	if istenen == "" {
 		h.KaynakSHA = main.SHA
@@ -106,7 +106,7 @@ func (i *Istemci) Oku(ctx context.Context, g akis.Girdi) ([]akis.Kanit, error) {
 	var kanit imaj.Sonuc
 	for ; bas < son; bas++ {
 		h.KaynakSHA = gecmis[bas].SHA
-		kanit, err = imaj.Denetle(ctx, o, h.KaynakSHA, g.GeriAl, ileri...)
+		kanit, err = imaj.Denetle(ctx, o, o.urun, h.KaynakSHA, g.GeriAl, ileri...)
 		if err == nil {
 			break
 		}
@@ -135,13 +135,13 @@ func (i *Istemci) Oku(ctx context.Context, g akis.Girdi) ([]akis.Kanit, error) {
 		return nil, err
 	}
 	k := akis.Kanit{
-		Urun: plan.Urun{Ad: pilot, KaynakSHA: kaynak.SHA, Agac: kaynak.Agac, OncekiProduction: prod.SHA,
+		Urun: plan.Urun{Ad: o.urun.Ad, KaynakSHA: kaynak.SHA, Agac: kaynak.Agac, OncekiProduction: prod.SHA,
 			HedefOzet: kanit.HedefOzet, OncekiOzet: kanit.OncekiOzet},
 		Kapsam: kapsam.PRlar, Girmeyen: kapsam.Girmeyen, Gocler: kapsam.Gocler, UyariSayisi: kapsam.UyariSayisi,
 		SandboxSorunu: kanit.SandboxSorunu,
 	}
 	if !g.GeriAl {
-		s, err := surum.Bul(ctx, o.al, depo, k.Urun)
+		s, err := surum.Bul(ctx, o.al, o.urun.Depo(), k.Urun)
 		if err != nil {
 			return nil, kapi.Surum.Hata(err)
 		}
@@ -152,11 +152,13 @@ func (i *Istemci) Oku(ctx context.Context, g akis.Girdi) ([]akis.Kanit, error) {
 	return []akis.Kanit{k}, nil
 }
 
+func (o *okuma) depoYolu() string { return "/repos/" + o.urun.Depo() }
+
 // PR kitaplığının istekleri de bu sınırdan geçer. Hatalara yanıt gövdesi,
 // istek başlığı veya ağ hatasının ayrıntıları girmez.
 func (o *okuma) getir(req *http.Request) ([]byte, error) {
 	if req.Method != http.MethodGet || req.Body != nil || req.URL.Scheme != "https" || req.URL.Host != "api.github.com" ||
-		!strings.HasPrefix(req.URL.Path, depoYolu+"/") || o.kalan <= 0 {
+		!strings.HasPrefix(req.URL.Path, o.depoYolu()+"/") || o.kalan <= 0 {
 		return nil, errors.New("GitHub okuma sınırı aşıldı")
 	}
 	o.kalan--
@@ -180,7 +182,7 @@ func (o *okuma) getir(req *http.Request) ([]byte, error) {
 }
 
 func (o *okuma) al(ctx context.Context, yol string, v any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, github.VarsayilanTaban+depoYolu+yol, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, github.VarsayilanTaban+o.depoYolu()+yol, nil)
 	if err != nil {
 		return errors.New("GitHub isteği oluşturulamadı")
 	}

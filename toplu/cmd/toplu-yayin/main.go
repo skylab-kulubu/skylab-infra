@@ -21,6 +21,7 @@ import (
 	"github.com/skylab-kulubu/skylab-infra/toplu/akis"
 	"github.com/skylab-kulubu/skylab-infra/toplu/etiket"
 	"github.com/skylab-kulubu/skylab-infra/toplu/kaynak"
+	"github.com/skylab-kulubu/skylab-infra/toplu/urun"
 	"github.com/skylab-kulubu/skylab-infra/toplu/yazar"
 )
 
@@ -34,7 +35,8 @@ func main() {
 	// Koşu iptal edilirse GitHub önce bu sinyalleri gönderir. Yayın açık kaydını ve PR'ını kapatmaya çalışır.
 	ctx, iptal := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer iptal()
-	err := calistir(ctx, os.Args[1], kaynak.Yeni(jeton), gh, yazarKur)
+	u, _ := urun.Bul(os.Getenv("URUNLER")) // Tanınmayan adı girdi reddeder.
+	err := calistir(ctx, os.Args[1], kaynak.Yeni(jeton, u), gh, func() (akis.Yazar, error) { return yazarKur(u) })
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "DUR —", err)
 		var y yarimYayin
@@ -52,7 +54,6 @@ var (
 
 const (
 	isAkisi = ".github/workflows/toplu-yayin.yml"
-	pilot   = "skymail-frontend"
 	// okumaSuresi plan işinin ve onaydan sonraki doğrulamanın sınırıdır. Yayının beklemelerini akış sınırlar.
 	okumaSuresi = 15 * time.Minute
 	// kurulum yayın uygulamasının (skylab-release) bu kuruluştaki kurulum numarasıdır, gizli değildir.
@@ -82,15 +83,16 @@ func girdi(kip string) (akis.Girdi, error) {
 	if err != nil || g.Deneme < 1 {
 		return g, errors.New("deneme numarası geçersiz")
 	}
-	if os.Getenv("URUNLER") != pilot || os.Getenv("YASAK_GOC") != "" {
-		return g, errors.New("yalnız skymail-frontend desteklenir, yasak_goc boş olmalı")
+	u, ok := urun.Bul(os.Getenv("URUNLER"))
+	if !ok || os.Getenv("YASAK_GOC") != "" {
+		return g, errors.New("ürün toplu yayının tablosunda olmalı, yasak_goc boş olmalı")
 	}
-	switch os.Getenv("CD_YAZ") {
-	case "":
-	case pilot:
-		g.Gercek = true
-	default:
-		return g, errors.New("CD_YAZ boş ya da skymail-frontend olmalı")
+	// CD_YAZ yazması açık ürünlerin boşlukla ayrılmış adlarıdır.
+	for _, ad := range strings.Fields(os.Getenv("CD_YAZ")) {
+		if _, ok := urun.Bul(ad); !ok {
+			return g, errors.New("CD_YAZ yalnız toplu yayının tablosundaki ürünleri sayabilir")
+		}
+		g.Gercek = g.Gercek || ad == u.Ad
 	}
 	hedef := os.Getenv("KAYNAK_SHA")
 	if hedef != "" && !sha.MatchString(hedef) {
@@ -118,14 +120,14 @@ func girdi(kip string) (akis.Girdi, error) {
 	if err != nil {
 		return g, errors.New("ekip.liste okunamadı veya geçersiz")
 	}
-	g.Urunler = []akis.Istek{{Ad: pilot, KaynakSHA: hedef, Duzeltme: duzeltme}}
+	g.Urunler = []akis.Istek{{Ad: u.Ad, KaynakSHA: hedef, Duzeltme: duzeltme}}
 	g.AjanSurumu = akis.AjanSurumu
 	g.Simdi = time.Now().UTC()
 	return g, nil
 }
 
 // yazarKur yayın uygulamasının kimliğini ortamdan okur. Anahtar yalnız onaylanan işe verilir.
-func yazarKur() (akis.Yazar, error) {
+func yazarKur(u urun.Urun) (akis.Yazar, error) {
 	b, err := json.Marshal(map[string]string{"client_id": os.Getenv("YAYIN_CLIENT_ID"), "installation_id": kurulum,
 		"private_key": os.Getenv("YAYIN_ANAHTARI")})
 	if err != nil {
@@ -135,7 +137,7 @@ func yazarKur() (akis.Yazar, error) {
 	if err != nil {
 		return nil, err
 	}
-	return yazar.Yeni(k, os.Getenv("GH_TOKEN")), nil
+	return yazar.Yeni(k, os.Getenv("GH_TOKEN"), u), nil
 }
 
 func calistir(ctx context.Context, kip string, o akis.Okuyucu, gh *github.Istemci, yazarKur func() (akis.Yazar, error)) error {
@@ -192,7 +194,7 @@ func (d onayDenetimi) dogrula(ctx context.Context, g akis.Girdi, o akis.Okuyucu)
 			return err
 		}
 		s, err := akis.Yayinla(ctx, g, o, y.ham, beklenen, kanitOzeti, w)
-		return raporla(s, err)
+		return raporla(g.Urunler[0].Ad, s, err)
 	}
 	// Gölge koşu dağıtım kaydının gövdesini kurar ama göndermez.
 	c, _, err := akis.TeslimAdayi(okuma, g, o, y.ham, beklenen, kanitOzeti, time.Now)
@@ -223,19 +225,19 @@ type yarimYayin struct{ error }
 
 func (y yarimYayin) Unwrap() error { return y.error }
 
-func raporla(s akis.Sonuc, err error) error {
+func raporla(ad string, s akis.Sonuc, err error) error {
 	var b strings.Builder
 	if s.Kayit > 0 {
 		fmt.Fprintf(&b, "- Dağıtım kaydı %d, [durumları](https://github.com/%s/deployments)\n", s.Kayit, politika.TamDepo)
 	}
 	if s.PR > 0 {
-		fmt.Fprintf(&b, "- Yayın PR'ı [#%d](https://github.com/%s/%s/pull/%[1]d)\n", s.PR, politika.Sahip, pilot)
+		fmt.Fprintf(&b, "- Yayın PR'ı [#%d](https://github.com/%s/%s/pull/%[1]d)\n", s.PR, politika.Sahip, ad)
 	}
 	if s.Production != "" {
 		fmt.Fprintf(&b, "- Production dalı `%s`\n", s.Production)
 	}
 	if s.Surum != "" {
-		fmt.Fprintf(&b, "- Sürüm [%s](https://github.com/%s/%s/releases/tag/%[1]s)\n", s.Surum, politika.Sahip, pilot)
+		fmt.Fprintf(&b, "- Sürüm [%s](https://github.com/%s/%s/releases/tag/%[1]s)\n", s.Surum, politika.Sahip, ad)
 	}
 	baslik := "Yayın tamamlandı"
 	if err != nil {

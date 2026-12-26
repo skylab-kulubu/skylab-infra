@@ -17,6 +17,7 @@ import (
 	"github.com/skylab-kulubu/skylab-infra/agent/plan"
 	"github.com/skylab-kulubu/skylab-infra/agent/politika"
 	"github.com/skylab-kulubu/skylab-infra/toplu/akis"
+	"github.com/skylab-kulubu/skylab-infra/toplu/urun"
 )
 
 type okuma func(akis.Girdi) ([]akis.Kanit, error)
@@ -67,8 +68,8 @@ func TestGirdi(t *testing.T) {
 		"CD_ACIK": "", "GITHUB_JOB": "yayin", "GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/yan",
 		"GITHUB_WORKFLOW_REF": "yan", "GITHUB_WORKFLOW_SHA": strings.Repeat("2", 40),
 		"GITHUB_REPOSITORY": "catal/skylab-infra", "GITHUB_RUN_ID": "0", "GITHUB_RUN_ATTEMPT": "1\nX=2",
-		"GITHUB_SHA": "ana", "URUNLER": "skymail-frontend,skymail-frontend", "KAYNAK_SHA": "abcd", "YASAK_GOC": "V1",
-		"GERI_AL": "true", "DUZELTME": "evet", "GH_TOKEN": "", "CD_YAZ": "true",
+		"GITHUB_SHA": "ana", "URUNLER": "skymail-frontend skymail-frontend", "KAYNAK_SHA": "abcd", "YASAK_GOC": "V1",
+		"GERI_AL": "true", "DUZELTME": "evet", "GH_TOKEN": "", "CD_YAZ": "skymail-frontend true",
 	} {
 		t.Run(ad, func(t *testing.T) {
 			t.Setenv(ad, deger)
@@ -302,7 +303,7 @@ func TestGercekYayin(t *testing.T) {
 		t.Fatal("onay olmadan yazar kuruldu")
 	}
 	anahtarsiz := p
-	anahtarsiz.yazar = yazarKur // Ortamda anahtar yok.
+	anahtarsiz.yazar = func() (akis.Yazar, error) { return yazarKur(urun.Urun{}) } // Ortamda anahtar yok.
 	if err := anahtarsiz.dogrula(t, okuma(kanit)); err == nil || !strings.Contains(err.Error(), "client_id") {
 		t.Fatalf("anahtarsız yazar: %v", err)
 	}
@@ -323,7 +324,7 @@ func TestGercekYayin(t *testing.T) {
 func TestRapor(t *testing.T) {
 	kosu(t)
 	dolu := akis.Sonuc{Evre: akis.EvreYayinda, Kayit: 9, PR: 54, Production: "abc", Surum: "v1.2.0"}
-	if err := raporla(dolu, nil); err != nil {
+	if err := raporla("skymail-frontend", dolu, nil); err != nil {
 		t.Fatal(err)
 	}
 	for _, x := range []string{"### Yayın tamamlandı", "kaydı 9", "[#54](https://github.com/skylab-kulubu/skymail-frontend/pull/54)", "`abc`",
@@ -336,7 +337,7 @@ func TestRapor(t *testing.T) {
 	for evre, x := range map[akis.Evre]string{akis.EvreYok: "sunucu değişmedi. Yeni deneme", akis.EvreBirlesti: "kurtarma sihirbazını",
 		akis.EvreTeslim: "dağıtım kaydına", akis.EvreYayinda: "yalnız sürüm adımı"} {
 		t.Setenv("GITHUB_STEP_SUMMARY", "yok/ozet") // Özet yazılamasa da neden kaybolmaz.
-		if err := raporla(akis.Sonuc{Evre: evre, Kayit: 9}, neden); !errors.Is(err, neden) || !errors.As(err, new(yarimYayin)) {
+		if err := raporla("skymail-frontend", akis.Sonuc{Evre: evre, Kayit: 9}, neden); !errors.Is(err, neden) || !errors.As(err, new(yarimYayin)) {
 			t.Errorf("%d: %v", evre, err)
 		}
 		if s := kalan(akis.Sonuc{Evre: evre}); !strings.Contains(s, x) {

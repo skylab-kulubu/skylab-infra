@@ -1,0 +1,50 @@
+{"surum":1,"tur":"toplu","ortam":"production","kosu":701,"deneme":2,"kaynak_commit":"ffffffffffffffffffffffffffffffffffffffff","ajan_surumu":"v0.6.0","olusturma":"2026-12-02T12:00:00Z","son_gecerlilik":"2026-12-03T12:00:00Z","urunler":[{"ad":"skymail-frontend","kaynak_sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","agac":"2222222222222222222222222222222222222222","hedef_ozet":"sha256:1111111111111111111111111111111111111111111111111111111111111111","onceki_ozet":"sha256:2222222222222222222222222222222222222222222222222222222222222222","onceki_production":"cccccccccccccccccccccccccccccccccccccccc"}]}
+1daa7d151a4c5bf4c54387b7a591f57dee53a3711683fb664b94a35581abb2a6
+61db5a30bcf63c848cd498adba00236d2ed3615cec40292f0eb6415f6ad9525a
+
+Plan SHA-256 `1daa7d151a4c5bf4c54387b7a591f57dee53a3711683fb664b94a35581abb2a6`
+
+Kanıt SHA-256 `61db5a30bcf63c848cd498adba00236d2ed3615cec40292f0eb6415f6ad9525a`
+
+## Toplu yayın
+
+Koşu 701, deneme 2, ortam `production`, ajan `v0.6.0`. Plan 2026-12-03T12:00:00Z anına kadar geçerli.
+
+**Onay verilince bu plan canlıya çıkar.** Production dalı ilerler, test edilmiş imaj terfi eder, sunucu yeni imaja geçer.
+
+### skymail-frontend
+
+Kaynak `bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb`, ağaç `2222222222222222222222222222222222222222`.
+
+Production başı `cccccccccccccccccccccccccccccccccccccccc`.
+
+İmaj `sha256:2222222222222222222222222222222222222222222222222222222222222222` → `sha256:1111111111111111111111111111111111111111111111111111111111111111`.
+
+**Kapsam**
+
+- [#11](https://github.com/skylab-kulubu/skymail-frontend/pull/11) · Yazar `ornekyazar` · Birleştiren `ornekekip` · `bbbbbbbbbbbb`
+
+**Başkasının değişikliği** #11 (`ornekyazar`, birleştiren `ornekekip`). Yayından önce sahibine sorun.
+
+**Girmeyen PR'lar** #12
+
+**Göçler ve lint** · Göç yok, lint gerekmiyor.
+
+**Kapı sonuçları** · Kaynak geçmişi, kapsam, etiketler, bağımlılıklar, CI, imaj kanıtı ve sandbox geçti. Uyarı sayısı 0.
+
+**Sürüm** · Yayın doğrulanınca `v1.0.1` açılır. Notun tam metni:
+
+```text
+production <birleşince belli olur> (ağaç 2222222222222222222222222222222222222222) = main bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+production özeti: ghcr.io/skylab-kulubu/skymail-frontend@sha256:1111111111111111111111111111111111111111111111111111111111111111
+
+### Düzeltme
+
+- örnek (#11)
+
+Önceki sürüm: v1.0.0 · https://github.com/skylab-kulubu/skymail-frontend/compare/v1.0.0...v1.0.1
+```
+
+**Beklenen kesinti** · Yeni kopya sağlıklı olunca eskisi kapanır, kesinti beklenmez.
+
+**Geri alma planı** · Yeni imaj sunucuda tutmazsa ajan önceki özete döner (düzeltme yayınında dönmez). Sonradan geri almak için iş akışı `geri_al` ile çalıştırılır.

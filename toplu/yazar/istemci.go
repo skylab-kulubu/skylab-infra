@@ -17,10 +17,10 @@ import (
 	"github.com/skylab-kulubu/skylab-infra/agent/politika"
 	"github.com/skylab-kulubu/skylab-infra/toplu/imaj"
 	"github.com/skylab-kulubu/skylab-infra/toplu/kaynak"
+	"github.com/skylab-kulubu/skylab-infra/toplu/urun"
 )
 
 const (
-	pilot      = "skymail-frontend"
 	enCokGovde = 8 << 20
 )
 
@@ -31,12 +31,13 @@ type Yazar struct {
 	kosular  func(ctx context.Context, sha string) ([]imaj.Kosu, error)
 	platform api // Dağıtım kaydının deposu.
 	urun     api // Yayımlanan ürünün deposu.
+	hedef    urun.Urun
 	simdi    func() time.Time
 	uyu      func(context.Context, time.Duration) error
 }
 
-// Yeni k ile yazan bir Yazar kurar. İmajı ve iş akışı koşularını okumak için işin kendi belirteci (jeton) yeter.
-func Yeni(k github.Kimlik, jeton string) *Yazar {
+// Yeni u ürününü k ile yayımlayan bir Yazar kurar. İmajı ve iş akışı koşularını okumak için işin kendi belirteci (jeton) yeter.
+func Yeni(k github.Kimlik, jeton string, u urun.Urun) *Yazar {
 	h := &http.Client{
 		Timeout:       30 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -46,12 +47,13 @@ func Yeni(k github.Kimlik, jeton string) *Yazar {
 			jeton: &github.Uygulama{HTTP: h, Kimlik: k, Depolar: []string{depo}, Izinler: izinler}}
 	}
 	return &Yazar{
-		DisKaynak: imaj.Istemci{Jeton: jeton},
-		kosular:   kaynak.Yeni(jeton).UretimKosulari,
+		DisKaynak: imaj.Istemci{Urun: u, Jeton: jeton},
+		kosular:   kaynak.Yeni(jeton, u).UretimKosulari,
 		platform:  belirtec(politika.Depo, github.Izinler{"deployments": "write", "metadata": "read"}),
 		// Yayın commit'i iş akışı dosyalarını da taşıyabilir. GitHub bunun için ayrı bir izin ister.
-		urun: belirtec(pilot, github.Izinler{"actions": "read", "checks": "read", "contents": "write", "metadata": "read",
+		urun: belirtec(u.Ad, github.Izinler{"actions": "read", "checks": "read", "contents": "write", "metadata": "read",
 			"pull_requests": "write", "workflows": "write"}),
+		hedef: u,
 		simdi: time.Now,
 		uyu:   uyu,
 	}

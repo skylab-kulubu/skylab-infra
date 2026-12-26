@@ -44,6 +44,7 @@ import (
 	"github.com/skylab-kulubu/skylab-infra/agent/rapor"
 	"github.com/skylab-kulubu/skylab-infra/agent/sunucu"
 	"github.com/skylab-kulubu/skylab-infra/agent/uygula"
+	"github.com/skylab-kulubu/skylab-infra/agent/veritabani"
 )
 
 // surum derlemede verilir: -ldflags "-X main.surum=vX.Y.Z". Yerel derleme "dev"dir ve hiçbir planı kabul etmez
@@ -209,6 +210,8 @@ func calistir(ctx context.Context, komut string, a ayar, cikti io.Writer) error 
 		}
 	}
 
+	vt := &veritabani.Istemci{Kap: func(ctx context.Context) (string, error) { return dk.KosanKap(ctx, politika.PostgresKabi) }}
+	dokum := &veritabani.Dokumcu{Istemci: vt, Dizin: veritabani.VarsayilanDokumDizini, Alici: veritabani.VarsayilanAlici}
 	ag := &ajan.Ajan{
 		GitHub:      gh,
 		Dogrulayici: &kayit.Dogrulayici{GitHub: gh, Gunluk: g, AjanSurumu: surum},
@@ -218,7 +221,12 @@ func calistir(ctx context.Context, komut string, a ayar, cikti io.Writer) error 
 		ProcLocks:   kilit.ProcLocks,
 		Dokploy:     dp,
 		Denetci: &sunucu.Denetci{Dokploy: dp, Docker: dk, GHCR: &ghcr.Istemci{}, Saglik: sunucu.HTTPSaglik{}, Isaret: sunucu.HTTPSaglik{},
-			Iz: sunucu.GitHubIz{}, SaglikAraligi: 5 * time.Second},
+			Iz: sunucu.GitHubIz{}, SaglikAraligi: 5 * time.Second,
+			Goc: &sunucu.GocKaynaklari{
+				Veritabani: vt, Dokploy: dp, Docker: dk, BosAlan: sunucu.BosAlan, DokumHazir: dokum.Hazir,
+				DokumDizini: filepath.Dir(dokum.Dizin), // dizini ilk döküm açar
+				KilitBos:    func() bool { return kilit.TutuluMu(kilit.OrtakKilit, kilit.ProcLocks) == kilit.Bos },
+			}},
 		Motorlar:       motorlar,
 		Icerik:         ic,
 		Tam:            tam,
@@ -228,7 +236,7 @@ func calistir(ctx context.Context, komut string, a ayar, cikti io.Writer) error 
 	basladi := "gölge kipte başladı (yazım yok)"
 	if canliUrunler != nil {
 		ag.Canli = &ajan.Canli{Urunler: canliUrunler, GitHub: gh, Dokploy: dp, Sureler: uygula.UrunSureleri,
-			Uyari: rapor.RotatorUyarisi{}, SahipDosyasi: kilit.SahipDosyasi, Bekleme: kilit.VarsayilanBekleme()}
+			Uyari: rapor.RotatorUyarisi{}, Dokum: dokum, SahipDosyasi: kilit.SahipDosyasi, Bekleme: kilit.VarsayilanBekleme()}
 		basladi = "canlı kipte başladı (yazılabilen ürünler: " + strings.Join(canliUrunler, ", ") + ")"
 	}
 	fmt.Fprintf(cikti, "skylab-deployer %s %s\n", surum, basladi)

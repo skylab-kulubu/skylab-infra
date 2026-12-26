@@ -28,7 +28,7 @@ const (
 
 func TestDogrulanmisKayit(t *testing.T) {
 	kanit := func(kayitlar ...string) string { return "[" + strings.Join(kayitlar, ",") + "]" }
-	denetle := func(ham string) bool { return kanitGecerli([]byte(ham), kaynak, hedef) }
+	denetle := func(ham string) bool { return kanitGecerli([]byte(ham), urunu, kaynak, hedef) }
 	farkliSurum := strings.ReplaceAll(dogrulanmisKayit, sahteImzalayan, strings.Repeat("2", 40))
 	benzerAd := strings.ReplaceAll(dogrulanmisKayit, "ghcr-yayin.yml@", "ghcr-yayin.yml-eski@")
 	for _, ham := range []string{kanit(dogrulanmisKayit), kanit(farkliSurum), kanit(dogrulanmisKayit, dogrulanmisKayit), kanit(benzerAd, dogrulanmisKayit)} {
@@ -37,7 +37,7 @@ func TestDogrulanmisKayit(t *testing.T) {
 		}
 	}
 	degistir := func(eski, yeni string) string { return strings.Replace(dogrulanmisKayit, eski, yeni, 1) }
-	baskaAd := strings.Replace(sahteKonu, imaj, imaj+"-diger", 1)
+	baskaAd := strings.Replace(sahteKonu, urunu.Imaj(), urunu.Imaj()+"-diger", 1)
 	baskaOzet := strings.Replace(sahteKonu, hedef[7:], onceki[7:], 1)
 	for ad, ham := range map[string]string{
 		"boş":               "",

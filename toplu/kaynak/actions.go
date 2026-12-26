@@ -75,12 +75,12 @@ func (o *okuma) kosular(ctx context.Context, sha, dal string) ([]imaj.Kosu, erro
 	var sonuc []imaj.Kosu
 	goruldu := map[int64]bool{}
 	for _, k := range kayitlar {
-		if k.ID <= 0 || goruldu[k.ID] || k.Deneme < 1 || k.Numara < 1 || k.Depo.TamAd != depo || k.BasDepo.TamAd != depo ||
+		if k.ID <= 0 || goruldu[k.ID] || k.Deneme < 1 || k.Numara < 1 || k.Depo.TamAd != o.urun.Depo() || k.BasDepo.TamAd != o.urun.Depo() ||
 			k.SHA != sha || k.Dal != dal || k.Olay != "push" || k.Ad == "" || k.Yol == "" || !k.GecerliDurum() {
 			return nil, errors.New("koşu ve kaynak eşleşmedi")
 		}
 		goruldu[k.ID] = true
-		if k.Sonuc == "success" && (len(k.GerekliIsler()) > 0 || dal == politika.OrtamProduction && k.Ad == "GHCR") {
+		if k.Sonuc == "success" && (len(k.GerekliIsler(o.urun)) > 0 || dal == politika.OrtamProduction && k.Ad == "GHCR") {
 			k.Isler, err = o.isler(ctx, k.Kosu)
 			if err != nil {
 				if k.Ad == "GHCR" {
@@ -116,7 +116,7 @@ func (o *okuma) gizliKosular(ctx context.Context, sha, dal string, kayitlar []ko
 // atlanmış bir işin yerine eski bir denemedeki yeşil sonuç geçemez.
 // Zorunlu iş listesi olmayan production koşusunda bütün işler alınır.
 func (o *okuma) isler(ctx context.Context, k imaj.Kosu) ([]imaj.Is, error) {
-	aranan := k.GerekliIsler()
+	aranan := k.GerekliIsler(o.urun)
 	sonDeneme := map[string]int64{}
 	goruldu := map[int64]bool{}
 	var sonuc []imaj.Is

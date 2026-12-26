@@ -16,8 +16,7 @@ import (
 )
 
 const (
-	// Production dal koruması yalnız GitHub Actions'ın yazdığı bu işi kabul eder.
-	gateIsi      = "checks"
+	// Production dal koruması ürünün gate işini yalnız GitHub Actions yazdıysa kabul eder.
 	gateYazan    = 15368
 	enCokIs      = 100
 	toparlanma   = time.Minute
@@ -196,7 +195,7 @@ func (y *Yazar) denetimler(ctx context.Context, sha string) (hepsi, gate string,
 			hepsi = s
 		}
 		hepsi = kotusu(hepsi, s)
-		if is.Ad == gateIsi && is.Uygulama.ID == gateYazan {
+		if is.Ad == y.hedef.Gate && is.Uygulama.ID == gateYazan {
 			if s == "success" { // Dal koruması atlanan işi de geçmiş sayar, burada gerçekten koşmuş olmalı.
 				s = is.Sonuc
 			}

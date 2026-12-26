@@ -107,7 +107,7 @@ func (o *okuma) gocsuzAgac(ctx context.Context, sha string) error {
 			return errors.New("ağaç kaydı eksik")
 		}
 		if hazirlik.GocMu(x.Yol) {
-			return errors.New("göçsüz pilotun ağacında göç yolu bulundu")
+			return errors.New("göçsüz ürünün ağacında göç yolu bulundu")
 		}
 	}
 	return nil

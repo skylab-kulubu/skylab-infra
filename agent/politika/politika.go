@@ -191,9 +191,10 @@ type Urun struct {
 	Imaj string
 	// Uygulama: Dokploy appName (Swarm servis adı aynı).
 	Uygulama string
-	// Goc: ürünün veritabanı göçü var mı. Göçsüz üründe doğrulama düşerse ajan kendisi önceki imaja döner; göçlü üründe
-	// durur ve platform sorumlusuna geri alma yolunu yazar.
-	Goc bool
+	// Goc: ürünün veritabanı ve göçleri var mı; varsa Veritabani doludur. Göç taşıyan bir yayında doğrulama düşerse ajan
+	// kendisi önceki imaja dönmez, durur ve geri alma yolunu yazar.
+	Goc        bool
+	Veritabani Veritabani
 	// Saglik: dışarıdan çağrılan sağlık adresi; yayından sonra üç kez art arda SaglikKod dönmeli.
 	Saglik    string
 	SaglikKod int
@@ -205,13 +206,55 @@ type Urun struct {
 	CanliOlabilir bool
 }
 
-// katalog: ilk aşamada (pilot) yalnız skymail-frontend. Öbür ürünler hatta girerken eklenir.
+// PostgresKabi production Postgres'inin kap adının başıdır (Swarm sonuna görev kimliğini ekler). Uygulamaların
+// veritabanlarının hepsi bu tek sunucudadır.
+const PostgresKabi = "sky-lab-production-postgres-"
+
+// GocDuzeni bir ürünün göçlerini kimin, ne zaman uyguladığıdır.
+type GocDuzeni string
+
+const (
+	// GocAcilista: yeni imaj bekleyen göçleri açılırken kendisi uygular (golang-migrate, DATABASE_MIGRATIONS_MODE apply).
+	GocAcilista GocDuzeni = "acilista"
+	// GocAyriIs: ajan göçleri dağıtımdan önce, yeni imajın tek seferlik bir kabında, veritabanının sahibi rolüyle uygular;
+	// uygulama yalnız okur ve yazar bir rolle, göç kipi kapalı açılır. Bu sürüm onu koşturamaz, plan ayrıştırması bu
+	// düzendeki ürünü reddeder: önce veritabanı rollerinin ayrılması ve parolalarının döndürülmesi gerekir. Yeri burada
+	// durur ki ürün o düzene geçince yalnız kendi satırı değişsin.
+	GocAyriIs GocDuzeni = "ayri-is"
+)
+
+// Veritabani bir ürünün veritabanıdır. Ajan onu yalnız okur ve yayından önce dökümünü alır; göçü kendisi yazmaz.
+type Veritabani struct {
+	// Ad production Postgres'indeki adıdır.
+	Ad    string
+	Duzen GocDuzeni
+	// AracKilidi göç aracının iş boyunca tuttuğu oturum kilidinin adı. Kilit tutuluyorsa göç koşuyordur; kayıt "dirty" iken
+	// kilit boşsa göç yarıda kalmıştır.
+	AracKilidi string
+	// DokumTablolari: yayın öncesi dökümün içindekiler listesinde verisi bulunması gereken tablolar.
+	DokumTablolari []string
+}
+
+var skynotify = Veritabani{
+	Ad: "skynotify", Duzen: GocAcilista, AracKilidi: "skynotify-backend migrations",
+	DokumTablolari: []string{"schema_migrations", "mail_queue", "mail_task_links"},
+}
+
+// katalog: canlı kipte uygulanabilen tek ürün skymail-frontend. skynotify-backend ilk göçlü üründür ve kapalıdır.
+//
+// Yayın kurtarma aracı bu tabloyu kaynaktan, satır satır okur: ürünlerin içine iç içe değişmez yazılmaz, araç yeni ürünü
+// tanımadan ürün eklenmez.
 var katalog = []Urun{
 	{
 		Ad: "skymail-frontend", Ortam: OrtamProduction, Imaj: "ghcr.io/skylab-kulubu/skymail-frontend",
 		Uygulama: "sky-lab-production-skymail-frontend-iarzm2", Goc: false,
 		Saglik: "https://mail.yildizskylab.com/api/health", SaglikKod: 200, Isaretli: "https://mail.yildizskylab.com/login",
 		CanliOlabilir: true,
+	},
+	{
+		Ad: "skynotify-backend", Ortam: OrtamProduction, Imaj: "ghcr.io/skylab-kulubu/skynotify-backend",
+		Uygulama: "sky-lab-production-skynotify-backend-bxopw7", Goc: true, Veritabani: skynotify,
+		Saglik: "https://api.yildizskylab.com/api/skynotify/ready", SaglikKod: 204,
 	},
 }
 

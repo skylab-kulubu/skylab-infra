@@ -1,0 +1,41 @@
+{"surum":1,"tur":"toplu","ortam":"production","kosu":701,"deneme":2,"kaynak_commit":"ffffffffffffffffffffffffffffffffffffffff","ajan_surumu":"v0.6.0","olusturma":"2026-12-02T12:00:00Z","son_gecerlilik":"2026-12-03T12:00:00Z","urunler":[{"ad":"skymail-frontend","kaynak_sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","agac":"2222222222222222222222222222222222222222","hedef_ozet":"sha256:1111111111111111111111111111111111111111111111111111111111111111","onceki_ozet":"sha256:2222222222222222222222222222222222222222222222222222222222222222","onceki_production":"cccccccccccccccccccccccccccccccccccccccc"}]}
+1daa7d151a4c5bf4c54387b7a591f57dee53a3711683fb664b94a35581abb2a6
+679f97731d51e781e2152929d03f8bfe03a2b800d09a64b2417cb4be0a6e8233
+
+Plan SHA-256 `1daa7d151a4c5bf4c54387b7a591f57dee53a3711683fb664b94a35581abb2a6`
+
+Kanıt SHA-256 `679f97731d51e781e2152929d03f8bfe03a2b800d09a64b2417cb4be0a6e8233`
+
+## Toplu yayın
+
+Koşu 701, deneme 2, ortam `production`, ajan `v0.6.0`. Plan 2026-12-03T12:00:00Z anına kadar geçerli.
+
+**Onay verilince bu plan canlıya çıkar.** Production dalı ilerler, test edilmiş imaj terfi eder, sunucu yeni imaja geçer.
+
+**Geri alma yayını.** Hedef önceki bir kaynak ağacıdır.
+
+### skymail-frontend
+
+Kaynak `bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb`, ağaç `2222222222222222222222222222222222222222`.
+
+Production başı `cccccccccccccccccccccccccccccccccccccccc`.
+
+İmaj `sha256:2222222222222222222222222222222222222222222222222222222222222222` → `sha256:1111111111111111111111111111111111111111111111111111111111111111`.
+
+**Kapsam**
+
+- [#11](https://github.com/skylab-kulubu/skymail-frontend/pull/11) · Yazar `ornekyazar` · Birleştiren `ornekekip` · `bbbbbbbbbbbb`
+
+**Başkasının değişikliği** #11 (`ornekyazar`, birleştiren `ornekekip`). Yayından önce sahibine sorun.
+
+**Girmeyen PR'lar** #12
+
+**Göçler ve lint** · Göç yok, lint gerekmiyor.
+
+**Kapı sonuçları** · Kaynak geçmişi, kapsam, etiketler, bağımlılıklar, CI ve imaj kanıtı geçti. Sandbox kaynağı ya da main'de ondan sonrasını çalıştırmıyor (geri almada yalnız bilgi). Uyarı sayısı 0.
+
+**Sürüm** · Geri alma yeni sürüm açmaz.
+
+**Beklenen kesinti** · Yeni kopya sağlıklı olunca eskisi kapanır, kesinti beklenmez.
+
+**Geri alma planı** · Yeni imaj sunucuda tutmazsa ajan önceki özete döner (düzeltme yayınında dönmez). Sonradan geri almak için iş akışı `geri_al` ile çalıştırılır.
