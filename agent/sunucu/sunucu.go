@@ -2,7 +2,8 @@
 //
 // Hazırlık (yayından önce; sihirbazdaki --server-hazirlik): GHCR'daki :production özeti onaylanan plandaki yayın
 // öncesi özetle aynı (arada başka bir yayın girmemiş); Dokploy uygulaması var, kaynağı docker, kayıt defteri kimliği
-// boş (GHCR anonim çekilir); imaj alanı :production ya da bir özet; koşan görevler :production özetinde ve sağlıklı.
+// boş (GHCR anonim çekilir); koşan görevler tek bir özette ve sağlıklı; imaj alanı :production ya da o özet; canlı kipte
+// site dışarıdan zaten sağlıklı.
 //
 // Doğrulama (dağıtımdan sonra; sihirbazdaki --server): GHCR :production = plandaki test edilmiş özet; Dokploy imaj
 // alanı o özet; son Dokploy dağıtımı bitmiş; Swarm güncellemesi tamam; bütün koşan görevler o özette ve sağlıklı; dış
@@ -18,6 +19,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -66,6 +68,8 @@ type Sonuc struct {
 	Satirlar []rapor.Satir
 	Gecti    bool
 	Gecici   bool
+	// Kosan yalnız hazırlıkta doludur: yayından önce koşan özet. Yayın tutmazsa geri dönülecek yer budur.
+	Kosan string
 }
 
 type toplayici struct {
@@ -133,21 +137,31 @@ func (d *Denetci) uygulama(ctx context.Context, t *toplayici, u politika.Urun) (
 	return a, true
 }
 
-func (d *Denetci) gorevler(ctx context.Context, t *toplayici, u politika.Urun, beklenen string) {
+// gorevler koşan görevlerin tek bir özette ve sağlıklı olduğunu denetler ve o özeti verir. beklenen boşsa özetin hangisi
+// olduğuna çağıran bakar.
+func (d *Denetci) gorevler(ctx context.Context, t *toplayici, u politika.Urun, beklenen string) string {
 	g, err := d.Docker.KosanGorevler(ctx, u.Uygulama, u.Imaj)
 	if err != nil {
 		t.okunamadi("koşan görevler okunamadı (%s)", hataSinifi(err))
-		return
+		return ""
 	}
-	if len(g) == 0 {
+	// Kabı o an olmayan görev yeniden başlıyordur; özeti farklı ya da okunamayan bir kap ise başka bir imajdır.
+	acilan := slices.DeleteFunc(slices.Clone(g), func(x docker.Gorev) bool { return x.Saglik == docker.KapYok })
+	oz := docker.Ozetler(acilan)
+	tek := ""
+	if len(oz) == 1 && oz[0] == acilan[0].Ozet && (beklenen == "" || oz[0] == beklenen) {
+		tek = oz[0]
+	}
+	switch {
+	case len(g) == 0:
 		t.kotu("koşan görev yok")
-		return
-	}
-	oz := docker.Ozetler(g)
-	if len(oz) != 1 || oz[0] != beklenen {
+		return ""
+	case tek == "" && len(acilan) > 0:
 		t.kotu("koşan görevler beklenen özette değil (%d görev, %d farklı özet)", len(g), len(oz))
-	} else {
-		t.iyi("%d görev %s özetinde", len(g), rapor.KisaOzet(beklenen))
+	case len(acilan) < len(g):
+		t.okunamadi("%d/%d görevin kabı açık değil", len(g)-len(acilan), len(g))
+	default:
+		t.iyi("%d görev %s özetinde", len(g), rapor.KisaOzet(tek))
 	}
 	saglikli, basliyor := 0, 0
 	for _, x := range g {
@@ -163,14 +177,21 @@ func (d *Denetci) gorevler(ctx context.Context, t *toplayici, u politika.Urun, b
 		t.iyi("%d/%d görev sağlıklı", saglikli, len(g))
 	case saglikli+basliyor == len(g):
 		t.gecici("%d/%d görev sağlıklı, %d görevin sağlık denetimi başlıyor", saglikli, len(g), basliyor)
+	case saglikli+basliyor == len(acilan):
+		// Kapsız görev yukarıda yazıldı.
 	default:
 		t.kotu("%d/%d görev sağlıklı", saglikli, len(g))
 	}
+	return tek
 }
 
 // Hazirlik yayından önceki denetimlerdir. golge doğruysa ve terfi zaten olmuşsa (GHCR :production plandaki hedef
 // özet: sihirbaz ajandan önce davrandı), yayın öncesi durum artık okunamaz; hazırlık atlanır ve bu bilgi olarak yazılır.
 // Canlı kipte (golge yanlış) okunamayan bir kaynak geçicidir (Gecici).
+//
+// Koşan özet GHCR'daki :production'dan farklı olabilir: önceki yayın terfi etmiş ama sunucuya hiç yazılmamış ya da geri
+// alınmıştır. O durumda da yayın çıkabilir (düzeltme ya da geri alma yayını); geri dönülecek yer plandaki değil koşan
+// özettir. Yeter ki sunucu kendi içinde tutarlı olsun: bütün görevler tek özette, imaj alanı :production ya da o özet.
 func (d *Denetci) Hazirlik(ctx context.Context, u politika.Urun, p plan.Urun, golge bool) Sonuc {
 	t := &toplayici{adim: "hazirlik", urun: u.Ad, canli: !golge, s: Sonuc{Gecti: true}}
 	prod, err := d.GHCR.Ozet(ctx, u.Imaj, "production")
@@ -185,20 +206,39 @@ func (d *Denetci) Hazirlik(ctx context.Context, u politika.Urun, p plan.Urun, go
 	default:
 		t.iyi("GHCR :production yayın öncesi özetle aynı (%s)", rapor.KisaOzet(prod))
 	}
-	if a, ok := d.uygulama(ctx, t, u); ok {
-		switch a.Imaj {
-		case u.Imaj + ":production", u.Imaj + "@" + p.OncekiOzet:
-			t.iyi("Dokploy imaj alanı :production ya da yayın öncesi özet")
-		default:
-			t.kotu("Dokploy imaj alanı beklenen değil (ne :production ne yayın öncesi özet)")
-		}
-	}
+	a, okundu := d.uygulama(ctx, t, u)
 	if s, err := d.Docker.Servis(ctx, u.Uygulama); err != nil {
 		t.okunamadi("Swarm servisi okunamadı (%s)", hataSinifi(err))
 	} else if !strings.HasPrefix(s.Imaj, u.Imaj+":production") && !strings.HasPrefix(s.Imaj, u.Imaj+"@sha256:") {
 		t.kotu("Swarm servisinin imajı bu ürünün değil")
 	}
-	d.gorevler(ctx, t, u, p.OncekiOzet)
+	t.s.Kosan = d.gorevler(ctx, t, u, "")
+	if okundu && t.s.Kosan != "" {
+		switch a.Imaj {
+		case u.Imaj + ":production", u.Imaj + "@" + t.s.Kosan:
+			t.iyi("Dokploy imaj alanı :production ya da koşan özet")
+		default:
+			t.kotu("Dokploy imaj alanı beklenen değil (ne :production ne koşan özet)")
+		}
+	}
+	switch t.s.Kosan {
+	case "", p.OncekiOzet:
+	case p.HedefOzet:
+		t.bilgi("yayının özeti zaten koşuyor; bu yayında otomatik geri dönüş yok")
+	default:
+		t.bilgi("koşan özet :production değil: önceki yayın geri alınmış ya da sunucuya yazılmamış; geri dönüş %s özetine", rapor.KisaOzet(t.s.Kosan))
+	}
+	if t.canli && t.s.Gecti {
+		d.disSaglik(ctx, t, u)
+	}
+	return t.s
+}
+
+// YazimOncesi ilk yazımdan hemen önce sitenin dışarıdan sağlıklı olduğunu doğrular. Şimdiden tutmuyorsa yayından sonraki
+// aynı denetim de tutmaz ve sağlam bir yayın geri alınırdı.
+func (d *Denetci) YazimOncesi(ctx context.Context, u politika.Urun) Sonuc {
+	t := &toplayici{adim: "yazim-oncesi", urun: u.Ad, canli: true, s: Sonuc{Gecti: true}}
+	d.disSaglik(ctx, t, u)
 	return t.s
 }
 
@@ -235,7 +275,7 @@ func (d *Denetci) Dogrulama(ctx context.Context, u politika.Urun, p plan.Urun, k
 	default:
 		t.iyi("GHCR :production test edilmiş özet (%s)", rapor.KisaOzet(prod))
 	}
-	d.dagitim(ctx, t, u, p.HedefOzet, "test edilmiş özet", golge)
+	d.dagitim(ctx, t, u, p.HedefOzet, "test edilmiş özet", golge, false)
 	if t.s.Gecici {
 		return t.s
 	}
@@ -259,10 +299,11 @@ func (d *Denetci) Dogrulama(ctx context.Context, u politika.Urun, p plan.Urun, k
 
 // GeriDonusDogrulama, ajan ürünü yayın öncesi özete döndürdükten sonraki denetimlerdir: Dokploy imaj alanı, son
 // dağıtım, Swarm güncellemesi, görevlerin özeti ve sağlığı, dış sağlık. GHCR :production'a ve production dalına
-// bakılmaz: ikisi de düşen yayını gösterir, onları geri almak ayrı onaylı bir yayındır.
+// bakılmaz: ikisi de düşen yayını gösterir, onları geri almak ayrı onaylı bir yayındır. Görevler eski özetteyse yeniden
+// dağıtım istenmemiştir; o zaman son Dokploy dağıtımı düşen yayınındır ve Swarm kendisi geri dönmüş olabilir.
 func (d *Denetci) GeriDonusDogrulama(ctx context.Context, u politika.Urun, p plan.Urun) Sonuc {
 	t := &toplayici{adim: "geri-alma", urun: u.Ad, canli: true, s: Sonuc{Gecti: true}}
-	d.dagitim(ctx, t, u, p.OncekiOzet, "yayın öncesi özet", false)
+	d.dagitim(ctx, t, u, p.OncekiOzet, "yayın öncesi özet", false, true)
 	if !t.s.Gecici {
 		d.disSaglik(ctx, t, u)
 	}
@@ -270,7 +311,7 @@ func (d *Denetci) GeriDonusDogrulama(ctx context.Context, u politika.Urun, p pla
 }
 
 // dagitim bir dağıtımın sunucudaki sonucudur: imaj alanı, son Dokploy dağıtımı, Swarm güncellemesi, koşan görevler.
-func (d *Denetci) dagitim(ctx context.Context, t *toplayici, u politika.Urun, ozet, ozetAdi string, golge bool) {
+func (d *Denetci) dagitim(ctx context.Context, t *toplayici, u politika.Urun, ozet, ozetAdi string, golge, geri bool) {
 	if a, ok := d.uygulama(ctx, t, u); ok {
 		if a.Imaj == u.Imaj+"@"+ozet {
 			t.iyi("Dokploy imaj alanı %s", ozetAdi)
@@ -289,6 +330,8 @@ func (d *Denetci) dagitim(ctx context.Context, t *toplayici, u politika.Urun, oz
 			t.bilgi("Dokploy'da dağıtım kaydı yok; görevler hedefte (yayını sihirbaz yaptı)")
 		case golge:
 			t.bilgi("son Dokploy dağıtımı düşmüş; görevler hedefte (yayını sihirbaz yaptı)")
+		case geri:
+			t.bilgi("son Dokploy dağıtımı düşen yayının; koşan görevlere bakılır")
 		case !var_:
 			t.kotu("Dokploy'da dağıtım kaydı yok")
 		default:
@@ -299,7 +342,7 @@ func (d *Denetci) dagitim(ctx context.Context, t *toplayici, u politika.Urun, oz
 		t.okunamadi("Swarm servisi okunamadı (%s)", hataSinifi(err))
 	} else if s.Guncelleme == "updating" {
 		t.gecici("Swarm güncellemesi sürüyor")
-	} else if s.Guncelleme != "" && s.Guncelleme != "completed" {
+	} else if s.Guncelleme != "" && s.Guncelleme != "completed" && (!geri || s.Guncelleme != "rollback_completed") {
 		t.kotu("Swarm güncellemesi tamam değil (%s)", swarmDurumu(s.Guncelleme))
 	} else {
 		t.iyi("Swarm güncellemesi tamam")
@@ -316,9 +359,14 @@ func swarmDurumu(s string) string {
 	return "bilinmeyen"
 }
 
-// disSaglik dış sağlık adresini üç kez art arda dener (bir düşüş sayacı sıfırlar; en çok dokuz deneme).
+// disSaglik dış sağlık adresini üç kez art arda dener (bir düşüş sayacı sıfırlar; en çok dokuz deneme). Canlı kipte
+// bağlantının kurulamaması sitenin yanıtı değildir: sonuç geçicidir, çağıran süresi dolana dek yineler.
 func (d *Denetci) disSaglik(ctx context.Context, t *toplayici, u politika.Urun) {
-	if u.Saglik == "" || d.Saglik == nil {
+	if u.Saglik == "" {
+		return
+	}
+	if d.Saglik == nil {
+		t.kotu("dış sağlık denetçisi yok")
 		return
 	}
 	ardisik, son := 0, 0
@@ -333,9 +381,13 @@ func (d *Denetci) disSaglik(ctx context.Context, t *toplayici, u politika.Urun) 
 		}
 		kod, err := d.Saglik.Kod(ctx, u.Saglik)
 		son = kod
-		if err == nil && kod == u.SaglikKod {
+		switch {
+		case err == nil && kod == u.SaglikKod:
 			ardisik++
-		} else {
+		case err != nil && t.canli:
+			t.gecici("dış sağlık adresine bağlanılamadı")
+			return
+		default:
 			ardisik = 0
 		}
 	}
@@ -373,6 +425,9 @@ func (h HTTPSaglik) Kod(ctx context.Context, adres string) (int, error) {
 // doğrulama). Göçlü üründe durur ve platform sorumlusuna yazar: eski imaj yeni şemada göç kipi açıkken açılmayabilir; geri dönüş
 // önce göç kipini kapatmayı ister (bilet 16 ve 32 kapanınca bu da otomatik olur).
 func GeriAlma(u politika.Urun, p plan.Urun) (otomatik bool, satir rapor.Satir) {
+	if p.OncekiOzet == p.HedefOzet {
+		return false, rapor.Yeni("geri-alma", u.Ad, rapor.Bilgi, "elle: yayından önce de aynı özet koşuyordu; dönülecek başka bir özet yok")
+	}
 	if !u.Goc {
 		return true, rapor.Yeni("geri-alma", u.Ad, rapor.Bilgi,
 			fmt.Sprintf("otomatik: imaj alanı yayın öncesi özete (%s), dağıtım, doğrulama", rapor.KisaOzet(p.OncekiOzet)))
