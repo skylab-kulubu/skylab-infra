@@ -7,12 +7,14 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/skylab-kulubu/skylab-infra/agent/docker"
+	"github.com/skylab-kulubu/skylab-infra/agent/politika"
 )
 
 // Gerçek bir Postgres kabıyla (CI): sorgular production'daki sürümde koşar ve gerçekten salt okurdur.
@@ -181,5 +183,55 @@ func TestTumlesikBoylarVeIndeksler(t *testing.T) {
 	}
 	if x, err := i.Indeksler(t.Context(), db); err != nil || !slices.Equal(x.Gecersiz, []string{"idx_yarim"}) {
 		t.Fatalf("%+v %v", x, err)
+	}
+}
+
+// Gerçek pg_dump, age ve pg_restore: döküm şifrelidir, özel anahtarla açılıp başka bir veritabanına geri yüklenir.
+func TestTumlesikDokum(t *testing.T) {
+	i := gercek(t)
+	sifirla(t, i)
+	// Listeyi okuyup çıkan pg_restore'un borusundan ve tamponlardan büyük bir döküm.
+	yaz(t, i, "INSERT INTO mail_queue SELECT g, md5(g::text) || md5((g * 7)::text) FROM generate_series(1001, 200000) g;")
+	d := t.TempDir()
+	anahtar := filepath.Join(d, "anahtar")
+	if cikti, err := exec.Command("age-keygen", "-o", anahtar).CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, cikti)
+	}
+	acik, err := exec.Command("age-keygen", "-y", anahtar).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	al := filepath.Join(d, "alici")
+	if err := os.WriteFile(al, append([]byte("# deneme\n"), acik...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dk := &Dokumcu{Istemci: i, Dizin: filepath.Join(d, "dokum"), Alici: al}
+	v := politika.Veritabani{Ad: db, DokumTablolari: []string{"schema_migrations", "mail_queue", "mail_task_links"}}
+	x, err := dk.Al(t.Context(), v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if x.Boyut < 1<<20 || !dk.Taze(x) {
+		t.Fatalf("%+v", x)
+	}
+	kap, _ := i.Kap(t.Context())
+	yukle := exec.Command("sh", "-euc", `docker exec "$1" createdb -U postgres geri
+age -d -i "$2" "$3" | docker exec -i "$1" pg_restore -U postgres -d geri --exit-on-error
+docker exec "$1" psql -U postgres -d geri -Atc "SELECT count(*) FROM mail_queue"
+docker exec "$1" dropdb -U postgres geri`, "sh", kap, anahtar, x.Yol)
+	if cikti, err := yukle.CombinedOutput(); err != nil || strings.TrimSpace(string(cikti)) != "200000" {
+		t.Fatalf("geri yükleme: %v %s", err, cikti)
+	}
+
+	v.DokumTablolari = append(v.DokumTablolari, "olmayan")
+	if _, err := dk.Al(t.Context(), v); err == nil {
+		t.Fatal("beklenen tablosu olmayan döküm kabul edildi")
+	}
+	v.Ad = "olmayan"
+	if _, err := dk.Al(t.Context(), v); err == nil {
+		t.Fatal("olmayan veritabanının dökümü alındı")
+	}
+	if l, _ := os.ReadDir(dk.Dizin); len(l) != 1 {
+		t.Fatalf("dizinde %d dosya var", len(l))
 	}
 }

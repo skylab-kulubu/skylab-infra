@@ -21,7 +21,7 @@ const (
 	liste = "; başlık\n12; 0 1 TABLE DATA public schema_migrations sahip\n13; 0 2 TABLE DATA public mail_queue sahip\n"
 )
 
-var urun = politika.Goc{Veritabani: "skynotify", DokumTablolari: []string{"schema_migrations", "mail_queue"}}
+var urun = politika.Veritabani{Ad: "skynotify", DokumTablolari: []string{"schema_migrations", "mail_queue"}}
 
 // sahteDokum pg_dump, age ve pg_restore'un yerine geçer. Her programın çıkışı ayrı bozulabilir.
 type sahteDokum struct {

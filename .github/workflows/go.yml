@@ -3,7 +3,7 @@ name: Go
 # Deponun Go paketleri (toplu yayın ve yayın ajanı): gofmt, go vet, go test. Go sürümü go.mod'dan (tam sürüm, sabit).
 # OpenTofu motoru ayrıca gerçek OpenTofu ve geçici bir OpenBao ile uçtan uca denenir (plan → onay → uygula → boş plan,
 # state ve planın şifreli olduğu); OpenBao imajı sürüm ve özetle sabit, yalnız bu koşunun içinde yaşar. Ajanın veritabanı
-# okuması da production'daki sürümde gerçek bir Postgres kabıyla denenir.
+# okuması ve yayın öncesi dökümü de production'daki sürümde gerçek bir Postgres kabıyla denenir.
 # Yol süzgeci yok: zorunlu denetim olabilsin diye her PR'da ve main'de koşar (bir dakikadan kısa).
 on:
   pull_request:
@@ -54,12 +54,13 @@ jobs:
       - name: go test
         run: go test -race -count=1 ./...
 
-      - name: Veritabanı okuması, gerçek Postgres kabıyla
+      - name: Veritabanı okuması ve şifreli döküm, gerçek Postgres kabı ve age ile
         env:
           PG_IMAJ: postgres:18@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc
         run: |
           set -euo pipefail
-          docker run -d --name sky-lab-deneme-postgres-1 -e POSTGRES_PASSWORD=gecici-deneme -e POSTGRES_DB=skynotify "$PG_IMAJ" >/dev/null
+          sudo apt-get install -y -qq age >/dev/null
+          docker run -q -d --name sky-lab-deneme-postgres-1 -e POSTGRES_PASSWORD=gecici-deneme -e POSTGRES_DB=skynotify "$PG_IMAJ" >/dev/null
           # İlk açılışta sunucu bir kez yeniden başlar; yalnız ağdan bağlanılınca hazırdır.
           for _ in $(seq 1 60); do docker exec sky-lab-deneme-postgres-1 pg_isready -q -h 127.0.0.1 -U postgres -d skynotify && break; sleep 1; done
           PG_DENEME=1 go test -tags tumlesik -count=1 -run Tumlesik -v ./agent/veritabani/

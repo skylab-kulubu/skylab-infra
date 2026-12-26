@@ -93,7 +93,7 @@ func (d *Dokumcu) AliciHazir() error {
 
 // Al veritabanının dökümünü alır ve şifreli dosyayı verir. pg_dump, age ve pg_restore'un üçü de başarılı bitmeli,
 // içindekiler listesinde ürünün tablolarının verisi olmalıdır; yoksa yarım dosya silinir.
-func (d *Dokumcu) Al(ctx context.Context, g politika.Goc) (_ Dokum, err error) {
+func (d *Dokumcu) Al(ctx context.Context, v politika.Veritabani) (_ Dokum, err error) {
 	if err := d.AliciHazir(); err != nil {
 		return Dokum{}, err
 	}
@@ -110,7 +110,7 @@ func (d *Dokumcu) Al(ctx context.Context, g politika.Goc) (_ Dokum, err error) {
 	ctx, iptal := context.WithTimeout(ctx, dokumSuresi)
 	defer iptal()
 	son := Dokum{Zaman: d.simdi().UTC().Truncate(time.Second)}
-	son.Yol = filepath.Join(d.Dizin, "db-"+g.Veritabani+"-oncesi-"+son.Zaman.Format("20060102T150405Z")+".dump.age")
+	son.Yol = filepath.Join(d.Dizin, "db-"+v.Ad+"-oncesi-"+son.Zaman.Format("20060102T150405Z")+".dump.age")
 	yarim := son.Yol + ".yarim"
 	f, err := os.OpenFile(yarim, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
@@ -125,10 +125,10 @@ func (d *Dokumcu) Al(ctx context.Context, g politika.Goc) (_ Dokum, err error) {
 	}()
 	h := sha256.New()
 	icindekiler := &sinirli{kalan: 8 << 20}
-	if err := d.akit(ctx, kap, g.Veritabani, io.MultiWriter(f, h), icindekiler); err != nil {
+	if err := d.akit(ctx, kap, v.Ad, io.MultiWriter(f, h), icindekiler); err != nil {
 		return Dokum{}, err
 	}
-	for _, t := range g.DokumTablolari {
+	for _, t := range v.DokumTablolari {
 		if !strings.Contains(icindekiler.metin(), " TABLE DATA public "+t+" ") {
 			return Dokum{}, fmt.Errorf("döküm: içindekiler listesinde %s verisi yok", t)
 		}

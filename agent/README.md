@@ -26,7 +26,7 @@ yapar; ajanın sonucu onlarınkiyle karşılaştırılır. **Canlı kip** kodda 
 | `sunucu` | Bir ürün için yayından önceki ve sonraki salt okur denetimler; doğrulama düşerse geri dönüş kararı |
 | `uygula` | Canlı kipte production'a yazan tek yer: ürünü onaylı özete getirir, doğrular, tutmazsa önceki özete döndürür |
 | `dokploy` | Dokploy API'si: okuma ve yalnız iki yazma (imaj alanı, dağıtım) |
-| `veritabani` | Production Postgres'ine bakış: göç kaydı, doğrulama sorguları, göçü bekletecek işler. Yalnız okur |
+| `veritabani` | Production Postgres'ine bakış: göç kaydı, doğrulama sorguları, göçü bekletecek işler. Yalnız okur. Yayın öncesi şifreli döküm de buradadır |
 | `docker`, `ghcr`, `openbao` | Docker (Swarm), GHCR ve OpenBao'yu okuyan istemciler (yalnız GET; OpenBao'ya giriş) |
 | `ajan` | Ana döngü: yoklama, doğrulama, günlüğe alma, adımlar, sürme, sonra denetimleri |
 | `cmd/skylab-deployer` | Komut (servis) |
@@ -150,6 +150,16 @@ THEN 1 ELSE 0 END;
 
 Göç dosyasındaki `-- kilit: tablo1, tablo2` başlığı, göçün dokunduğu var olan tabloları söyler. Ajan uzun işlem ve kilit
 denetimini o tablolarla sınırlar; başlık yoksa veritabanının bütün tablolarına bakar.
+
+## Yayın öncesi döküm
+
+Göç taşıyan yayından önce ajan ürünün veritabanının dökümünü alır. Döküm diske açık inmez: `pg_dump` çıktısı doğrudan
+`age`'e akar, alıcı gece yedeğininkidir (`/etc/skylab-db-backup/age-recipient.txt`) ve özel anahtar sunucuda yoktur. Aynı
+akış `pg_restore -l`'ye de verilir; ürünün tablolarının verisi listede yoksa ya da üç programdan biri düşerse dosya silinir
+ve yayın başlamaz. Dosyalar `/var/lib/skylab-deployer/dokum` altındadır (0600, özeti kayıtta), 14 gün sonra ajan siler.
+
+Döküm bir geri alma yolu değildir: göçler geri alınmaz ve önceki imaj yeni şemayla açılır. Son çaredir ve yayından sonra
+yazılmış veriyi içermez.
 
 ## Aynı anda tek yazıcı
 
