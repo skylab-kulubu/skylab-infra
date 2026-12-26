@@ -9,6 +9,9 @@ import (
 // Toplu yayın ile ajanın dağıtım durumunda karşılıklı okuduğu sabit metinler. Toplu yayın kaydı açar; ajan sunucudaki
 // hazırlığı bitirince HazirlikTamam yazar; toplu yayın imajı terfi ettirince TerfiTamam yazar; ajan uygular ve success ya
 // da failure ile kapatır. İki taraf da metni birebir karşılaştırır, bu yüzden bir yerde dururlar.
+//
+// Ajan sunucunun ortak kilidini beklerse hazırlıkta bir kez, terfiden sonra bir kez "queued" yazar. Bu bir sonuç değil
+// bilgidir: yayına bakan kişi neyin beklendiğini görür, toplu yayın sonucu beklemeyi sürdürür.
 const (
 	HazirlikTamam = "hazırlık tamam"
 	TerfiTamam    = "terfi tamam"
@@ -21,8 +24,8 @@ func (i *Istemci) HazirlikTamamYaz(ctx context.Context, id int64) error {
 
 // Teslim, bir toplu yayın kaydının durum listesinden okunandır.
 type Teslim struct {
-	// AjanYazdi: ajan bu kayda en az bir durum yazmış.
-	AjanYazdi bool
+	// Bekliyor: ajan içinde olduğu evrede (terfiden önce hazırlık, sonra uygulama) kilidi beklediğini yazmış.
+	Bekliyor bool
 	// Hazir: ajanın "hazırlık tamam" durumu var.
 	Hazir bool
 	// Terfi: toplu yayın, ajanın hazırlığından sonra "terfi tamam" yazmış.
@@ -43,17 +46,22 @@ func TeslimOku(liste []DagitimDurumu) Teslim {
 		}
 		switch d.Olusturan.Login {
 		case politika.AjanBot:
-			t.AjanYazdi = true
 			switch d.Durum {
+			case "queued":
+				t.Bekliyor = true
 			case "in_progress":
-				t.Hazir = t.Hazir || d.Aciklama == HazirlikTamam
+				if d.Aciklama == HazirlikTamam {
+					t.Hazir, t.Bekliyor = true, false
+				}
 			case "success", "failure":
 				t.Kapandi = true
 			}
 		case politika.YayinBot:
 			switch d.Durum {
 			case "in_progress":
-				t.Terfi = t.Terfi || t.Hazir && d.Aciklama == TerfiTamam
+				if t.Hazir && !t.Terfi && d.Aciklama == TerfiTamam {
+					t.Terfi, t.Bekliyor = true, false
+				}
 			case "failure", "error", "inactive":
 				t.Durdu = true
 			}

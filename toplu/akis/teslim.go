@@ -21,8 +21,10 @@ import (
 const (
 	kayitlar     = github.VarsayilanTaban + "/repos/" + politika.TamDepo + "/deployments"
 	enBuyukYanit = 1 << 20
-	hazirMesaji  = github.HazirlikTamam
-	terfiMesaji  = github.TerfiTamam
+	// Bir kayıtta en çok beş durum olur: bekleme, "hazırlık tamam", "terfi tamam", bekleme, sonuç.
+	enCokDurum  = 5
+	hazirMesaji = github.HazirlikTamam
+	terfiMesaji = github.TerfiTamam
 )
 
 type kayitYaniti struct {
@@ -95,7 +97,7 @@ func (d kayitYaniti) eslesir(istek dagitim, baslangic, simdi time.Time) bool {
 func (d kayitYaniti) durumlar(ctx context.Context, y provaYazari, bitis time.Time) ([]durumYaniti, error) {
 	var liste []durumYaniti
 	r, err := y.durumlariOku(ctx, d.ID)
-	if !yanitOku(r, err, "GET", d.Durumlar+"?per_page=100", 200, &liste) || ctx.Err() != nil || len(liste) == 0 || len(liste) > 4 {
+	if !yanitOku(r, err, "GET", d.Durumlar+"?per_page=100", 200, &liste) || ctx.Err() != nil || len(liste) == 0 || len(liste) > enCokDurum {
 		return nil, errors.New("dağıtım durumları doğrulanamadı")
 	}
 	son := y.simdi()
@@ -190,9 +192,26 @@ func (k hazirlikKaniti) terfiyiBildir(ctx context.Context, y provaYazari) error 
 		return errors.New("terfi bildirimi doğrulanamadı")
 	}
 	son, err := d.durumlar(ctx, y, k.bitis)
-	if err != nil || len(son) != len(k.ilk)+2 || son[1] != bildirim || !slices.Equal(son[2:], k.ilk) ||
-		son[0].Olusturan != k.ilk[0].Olusturan || son[0].Durum != "success" {
+	if err != nil || len(son) < len(k.ilk)+2 || !k.sonrasi(son, bildirim) || son[0].Durum != "success" {
 		return errors.New("ajan yayını doğrulamadı")
 	}
 	return nil
+}
+
+// sonrasi terfi bildiriminden sonraki durumları denetler. Bildirim ve hazırlık aynen durmalı, üstlerinde yalnız
+// hazırlığı yapan ajanın yazdıkları olmalı: en çok bir "queued" (sunucunun ortak kilidini bekliyor, sonuç değildir) ve
+// onun da üstünde en çok bir sonuç.
+func (k hazirlikKaniti) sonrasi(liste []durumYaniti, bildirim durumYaniti) bool {
+	n := len(liste) - len(k.ilk) - 1
+	if n < 0 || n > 2 || liste[n] != bildirim || !slices.Equal(liste[n+1:], k.ilk) {
+		return false
+	}
+	for i, s := range liste[:n] {
+		sonuc := i == 0 && (s.Durum == "success" || s.Durum == "failure")
+		bekleme := i == n-1 && s.Durum == "queued"
+		if s.Olusturan != k.ilk[0].Olusturan || !sonuc && !bekleme {
+			return false
+		}
+	}
+	return true
 }

@@ -531,6 +531,31 @@ func TestCanliKilitDolu(t *testing.T) {
 			t.Fatalf("bekleme %s", s)
 		}
 	})
+	t.Run("uygulamada bekler, boşalınca sürer", func(t *testing.T) {
+		w := yeniCanli(t)
+		w.tur()
+		w.terfi()
+		k, n := al(w), 0
+		w.uyku = func() {
+			if n++; n == 5 {
+				_ = k.Birak()
+			}
+		}
+		w.tur()
+		w.bek(gunluk.DurumBitti, imaj+"@"+hedef, hedef, terfiDurumu+" | "+bekliyor+" | "+basarili)
+	})
+	t.Run("iki evrede de bekler, her birinde bir kez yazar", func(t *testing.T) {
+		w := yeniCanli(t)
+		bekle := func() {
+			k := al(w)
+			w.uyku = func() { _ = k.Birak(); w.uyku = nil }
+			w.tur()
+		}
+		bekle()
+		w.terfi()
+		bekle()
+		w.bek(gunluk.DurumBitti, imaj+"@"+hedef, hedef, bekliyor+" | "+terfiDurumu+" | "+bekliyor+" | "+basarili)
+	})
 	t.Run("uygulamada hiç boşalmaz", func(t *testing.T) {
 		w := yeniCanli(t)
 		w.tur()
@@ -538,7 +563,7 @@ func TestCanliKilitDolu(t *testing.T) {
 		k := al(w)
 		w.tur()
 		_ = k.Birak()
-		w.bek(gunluk.DurumKaldi, alanOn, onceki, terfiDurumu+" | "+dustu("ortak kilit boşalmadı; "+yazilmadi))
+		w.bek(gunluk.DurumKaldi, alanOn, onceki, terfiDurumu+" | "+bekliyor+" | "+dustu("ortak kilit boşalmadı; "+yazilmadi))
 		if len(w.imajIstekleri)+w.dagitIstekleri != 0 {
 			t.Fatal("kilit doluyken yazdı")
 		}

@@ -221,7 +221,7 @@ func (a *Ajan) sonAn(k *gunluk.Kayit, p *plan.Plan) time.Time {
 func (a *Ajan) canliAdimlari(k *gunluk.Kayit, b gunluk.Bilgi, p *plan.Plan) []adim.Adim {
 	adimlar := []adim.Adim{
 		{Ad: adimHazirlik, Kos: func(ctx context.Context) (kanit string, err error) {
-			err = a.evre(ctx, k, b, adimHazirlik, true, func(ctx context.Context) error { return a.canliHazirlik(ctx, k, b, p) })
+			err = a.evre(ctx, k, b, adimHazirlik, func(ctx context.Context) error { return a.canliHazirlik(ctx, k, b, p) })
 			return "hazırlık geçti", err
 		}},
 		{Ad: adimHazir, Yazar: true,
@@ -281,13 +281,13 @@ func (a *Ajan) gecti(k *gunluk.Kayit, ad string) (bool, error) {
 }
 
 // evre işi ortak yayın kilidi altında koşar. Kilit her alındığında çakışma kapıları ve kurtarma işareti yeniden okunur:
-// ajan beklerken kurtarma sihirbazı işi bitirmiş olabilir. bildir doğruysa bekleme dağıtım durumuna da yazılır.
-func (a *Ajan) evre(ctx context.Context, k *gunluk.Kayit, b gunluk.Bilgi, ad string, bildir bool, is func(context.Context) error) error {
+// ajan beklerken kurtarma sihirbazı işi bitirmiş olabilir. Bekleme dağıtım durumuna da yazılır (kuyrukBildir).
+func (a *Ajan) evre(ctx context.Context, k *gunluk.Kayit, b gunluk.Bilgi, ad string, is func(context.Context) error) error {
 	bk := a.Canli.Bekleme
 	bk.Bildir = func(neden string) {
 		s := rapor.Yeni("kilit", "", rapor.Bekle, neden)
 		a.yaz(k.ID, s)
-		if bildir && strings.Contains(neden, "bekleniyor") {
+		if strings.Contains(neden, "bekleniyor") {
 			a.kuyrukBildir(ctx, k.ID, s)
 		}
 	}
@@ -320,11 +320,11 @@ func (a *Ajan) evre(ctx context.Context, k *gunluk.Kayit, b gunluk.Bilgi, ad str
 	return &durma{"ortak kilit alınamadı"}
 }
 
-// kuyrukBildir beklemeyi dağıtım durumuna yazar: en çok bir kez ve yalnız ajan bu kayda daha hiçbir şey yazmamışken.
-// Toplu yayın "hazırlık tamam"dan önce tek bir "queued" kabul eder. Yazılamazsa iş sürer (yalnız bilgi).
+// kuyrukBildir beklemeyi dağıtım durumuna yazar: hazırlıkta en çok bir kez, terfiden sonra en çok bir kez. Toplu yayın
+// iki evrede de tek bir "queued" kabul eder. Yazılamazsa iş sürer (yalnız bilgi).
 func (a *Ajan) kuyrukBildir(ctx context.Context, id int64, s rapor.Satir) {
 	l, err := a.Canli.GitHub.DagitimDurumlari(ctx, id)
-	if err == nil && !github.TeslimOku(l).AjanYazdi {
+	if t := github.TeslimOku(l); err == nil && !t.Bekliyor && t.Hazir == t.Terfi && !t.Durdu && !t.Kapandi {
 		err = a.Canli.GitHub.DurumYaz(ctx, id, "queued", s)
 	}
 	if err != nil {
@@ -458,7 +458,7 @@ func (a *Ajan) urunuUygula(ctx context.Context, k *gunluk.Kayit, b gunluk.Bilgi,
 	}
 	var s uygula.Sonuc
 	onceden := ""
-	err = a.evre(ctx, k, b, u.Ad, false, func(ctx context.Context) error {
+	err = a.evre(ctx, k, b, u.Ad, func(ctx context.Context) error {
 		// Kilit beklenirken sonuç yazılmış olabilir.
 		if onceden = urunSonucu(k, u.Ad); onceden != "" {
 			return isaret.Kayit.YarimSil()
