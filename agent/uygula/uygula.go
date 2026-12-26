@@ -413,8 +413,7 @@ func (i *is) ilkKapilar(ctx context.Context) (dokploy.Uygulama, error) {
 	if i.u.Goc {
 		g := i.Denetci.GocOncesi(ctx, i.u, i.p, "yazim-oncesi", false)
 		if g.Gecici {
-			i.ayrinti("göç kapıları: %s", rapor.Ozet(g.Satirlar))
-			return a, okunmadi("göç şimdi başlayamaz: veritabanı meşgul ya da okunamadı")
+			return a, okunmadi("göç şimdi başlayamaz: " + g.Bekleten())
 		}
 		if !g.Gecti {
 			i.satir(g.Satirlar...)

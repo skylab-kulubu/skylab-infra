@@ -92,6 +92,23 @@ type Sonuc struct {
 	Kosan string
 }
 
+// Bekleten geçici sonucun nedenidir: bekleten ilk satır, varsa kaç tane daha olduğu.
+func (s Sonuc) Bekleten() string {
+	ilk, n := "", 0
+	for _, x := range s.Satirlar {
+		if x.Sonuc != rapor.Bekle {
+			continue
+		}
+		if n++; n == 1 {
+			ilk = x.Ileti
+		}
+	}
+	if n > 1 {
+		return fmt.Sprintf("%s (ve %d neden daha)", ilk, n-1)
+	}
+	return ilk
+}
+
 type toplayici struct {
 	adim, urun string
 	// canli: ajanın kararı bu denetime bağlı. Bir kaynağın o an okunamaması düşüş değil geçicidir: tek bir ağ
@@ -158,17 +175,18 @@ func hataSinifi(err error) string {
 		return "Dokploy okunamadı"
 	case strings.HasPrefix(err.Error(), "GHCR"):
 		return "GHCR okunamadı"
+	case rePostgres.MatchString(err.Error()):
+		return "Postgres " + rePostgres.FindStringSubmatch(err.Error())[1]
+	case errors.Is(err, veritabani.ErrSorgu):
+		return "0 ya da 1 vermedi"
 	case strings.HasPrefix(err.Error(), "Postgres"):
-		if m := rePostgres.FindStringSubmatch(err.Error()); m != nil {
-			return "Postgres " + m[1]
-		}
 		return "Postgres okunamadı"
 	}
 	return "okunamadı"
 }
 
 // rePostgres veritabani paketinin hata metnindeki SQLSTATE kodudur.
-var rePostgres = regexp.MustCompile(`^Postgres: ([0-9A-Z]{5})\b`)
+var rePostgres = regexp.MustCompile(`(?:^|: )Postgres: ([0-9A-Z]{5})\b`)
 
 func (d *Denetci) uygulama(ctx context.Context, t *toplayici, u politika.Urun) (dokploy.Uygulama, bool) {
 	a, err := d.Dokploy.UygulamaBul(ctx, u.Uygulama)
