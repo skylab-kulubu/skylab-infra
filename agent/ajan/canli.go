@@ -45,8 +45,6 @@ type Bildirim interface {
 }
 
 const (
-	// hazirlikOmru: sunucudaki hazırlık denetimi bundan eskiyse üstüne yazılmaz.
-	hazirlikOmru = 3 * time.Hour
 	// Sonucun GitHub'a, check run'a ve postaya ulaştırılması için en uzun denemeler.
 	durumDenemesi   = 24 * time.Hour
 	bildirimDenemes = time.Hour
@@ -213,8 +211,8 @@ func urunlerinSonucu(k *gunluk.Kayit, p *plan.Plan) (sonuc, neden string) {
 // sonAn hazırlığın ve planın geçerliliğinin bittiği andır; ondan sonra yeni bir yazım başlamaz.
 func (a *Ajan) sonAn(k *gunluk.Kayit, p *plan.Plan) time.Time {
 	son := p.SonGecerlilik
-	if h, var_, err := k.SonAdim(adimHazirlik); err == nil && var_ && h.Zaman.Add(hazirlikOmru).Before(son) {
-		son = h.Zaman.Add(hazirlikOmru)
+	if h, var_, err := k.SonAdim(adimHazirlik); err == nil && var_ && h.Zaman.Add(politika.HazirlikOmru).Before(son) {
+		son = h.Zaman.Add(politika.HazirlikOmru)
 	}
 	return son
 }

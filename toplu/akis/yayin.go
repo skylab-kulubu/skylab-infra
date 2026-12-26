@@ -22,10 +22,13 @@ const (
 	hazirlikSuresi = 90 * time.Minute
 	prSuresi       = 40 * time.Minute
 	// kosuArama production'a giren commit için GHCR koşusunun listede görünmesine tanınan süredir.
-	kosuArama    = 3 * time.Minute
-	kosuSuresi   = 30 * time.Minute
-	ajanSuresi   = 130 * time.Minute
+	kosuArama  = 3 * time.Minute
+	kosuSuresi = 30 * time.Minute
+	// ajanPayi: ajan yazıma hazırlığın ömrünün son anında da başlayabilir. Ondan sonra en çok ortak kilidi bekler
+	// (60 dakika) ya da başladığı yazımı bitirir (geri dönüş ve kuyruk dahil 30 dakika).
+	ajanPayi     = 65 * time.Minute
 	okumaSuresi  = 5 * time.Minute
+	surumSuresi  = 15 * time.Minute
 	toparlanma   = time.Minute
 	denemeSayisi = 3
 )
@@ -112,6 +115,8 @@ func Yayinla(ctx context.Context, g Girdi, o Okuyucu, ham []byte, beklenen, kani
 	if g.GeriAl { // Önceki kaynağa dönüş yeni bir sürüm değildir.
 		return v.sonuc, nil
 	}
+	ctx, iptal := context.WithTimeout(ctx, surumSuresi)
+	defer iptal()
 	v.sonuc.Surum, err = y.Surum(ctx, v.u, v.sonuc.Production)
 	if err != nil {
 		return v.sonuc, fmt.Errorf("yayın tamamlandı, sürüm açılamadı: %w", err)

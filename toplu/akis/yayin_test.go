@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/skylab-kulubu/skylab-infra/agent/github"
+	"github.com/skylab-kulubu/skylab-infra/agent/kilit"
 	"github.com/skylab-kulubu/skylab-infra/agent/plan"
 	"github.com/skylab-kulubu/skylab-infra/agent/politika"
 	"github.com/skylab-kulubu/skylab-infra/agent/rapor"
@@ -381,21 +382,37 @@ func TestYayinBekler(t *testing.T) {
 	y := yeniProva()
 	bas := y.an
 	y.hazirGec, y.kilitte = 60*time.Minute, true
-	y.prGec, y.kosuGec, y.sonucGec = 30*time.Minute, 20*time.Minute, 2*time.Hour
+	y.prGec, y.kosuGec, y.sonucGec = 30*time.Minute, 20*time.Minute, 3*time.Hour
 	y.imzaHatasi = 2
 	if _, err := y.calistir(t); err != nil {
 		t.Fatalf("%v: %v", y.yazilan, err)
 	}
-	if gecen := y.an.Sub(bas); gecen < 230*time.Minute || gecen > 235*time.Minute {
+	if gecen := y.an.Sub(bas); gecen < 290*time.Minute || gecen > 295*time.Minute {
 		t.Fatalf("beklenen süre %v", gecen)
 	}
 }
 
 // Bütün beklemeler sınırına dayansa bile iş, GitHub'ın iş süresinden (360 dakika) önce biter ve kaydı kapatabilir.
 func TestEnUzunYayin(t *testing.T) {
-	toplam := hazirlikSuresi + 2*prSuresi + kosuArama + kosuSuresi + ajanSuresi
-	if toplam > 340*time.Minute {
+	// PR, birleşme ve terfi hazırlığın ömrü içindedir: eskimiş hazırlığın üstüne bildirim yazılmaz.
+	if ara := 2*prSuresi + kosuArama + kosuSuresi; ara > politika.HazirlikOmru {
+		t.Fatalf("ara beklemeler %v", ara)
+	}
+	toplam := hazirlikSuresi + politika.HazirlikOmru + ajanPayi + surumSuresi
+	if toplam > 350*time.Minute {
 		t.Fatalf("beklemelerin toplamı %v", toplam)
+	}
+	if ajanPayi <= kilit.VarsayilanBekleme().EnCok {
+		t.Fatal("ajanın kilit beklemesi kapsanmadı")
+	}
+	y := yeniProva()
+	y.hazirGec, y.sonucGec = 90*time.Minute, 24*time.Hour
+	bas := y.an
+	if s, err := y.calistir(t); err == nil || s.Evre != EvreTeslim || len(y.toparlanan) != 1 {
+		t.Fatalf("%+v %v %v", s, err, y.toparlanan)
+	}
+	if gecen := y.an.Sub(bas); gecen < 335*time.Minute || gecen > 336*time.Minute {
+		t.Fatalf("ajan %v beklendi", gecen)
 	}
 }
 
@@ -462,7 +479,7 @@ func TestYayinDurur(t *testing.T) {
 		{"bildirim hiç ulaşmadı", []string{"kayıt", "PR", "squash", "bildir", "bildir", "bildir"}, EvreBirlesti, ilerledi, false, func(y *bellekteYayin) { y.bildirimiYut = 3 }},
 		{"ajan geri aldı", []string{"kayıt", "PR", "squash", "bildir"}, EvreTeslim, "", false, func(y *bellekteYayin) { y.sonuc.Durum = "failure" }},
 		{"sahte başarı", []string{"kayıt", "PR", "squash", "bildir"}, EvreTeslim, "", false, func(y *bellekteYayin) { y.sonuc.Olusturan.Login = "baska" }},
-		{"ajan yanıt vermedi", []string{"kayıt", "PR", "squash", "bildir"}, EvreTeslim, "", false, func(y *bellekteYayin) { y.sonucGec = 3 * time.Hour }},
+		{"ajan yanıt vermedi", []string{"kayıt", "PR", "squash", "bildir"}, EvreTeslim, "", false, func(y *bellekteYayin) { y.sonucGec = 5 * time.Hour }},
 		{"sürüm açılamadı", []string{"kayıt", "PR", "squash", "bildir", "sürüm"}, EvreYayinda, "", false, func(y *bellekteYayin) { y.surumHatasi = errors.New("etiket zaten var") }},
 	} {
 		t.Run(v.ad, func(t *testing.T) {

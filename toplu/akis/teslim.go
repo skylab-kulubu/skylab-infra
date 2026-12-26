@@ -200,7 +200,7 @@ func (d kayitYaniti) hazirligiBekle(ctx context.Context, y Yazar, bitis time.Tim
 
 // gecerli hazırlığın hâlâ üstüne yazılabilecek kadar yeni, planın da süresinde olduğunu söyler.
 func (k hazirlikKaniti) gecerli(ctx context.Context, an time.Time) bool {
-	return ctx.Err() == nil && len(k.ilk) > 0 && an.Before(k.bitis) && an.Sub(k.ilk[0].Olusturma) <= 3*time.Hour
+	return ctx.Err() == nil && len(k.ilk) > 0 && an.Before(k.bitis) && an.Sub(k.ilk[0].Olusturma) <= politika.HazirlikOmru
 }
 
 // İmza veya imaj beklenirken ajanın son durumu değişmişse dur.
@@ -275,10 +275,14 @@ func (k hazirlikKaniti) terfiyiBildir(ctx context.Context, y Yazar) (durumYaniti
 	return durumYaniti{}, errBildirilmedi
 }
 
+// sonucuBekle ajanın sonucunu bekler. Ajan ortak kilidi bekleyebilir ("queued" sonuç değildir) ve Dokploy'un başlatmadığı
+// dağıtımı yeniden deneyebilir. Bunların hepsi hazırlığın ömrüyle sınırlıdır, bekleme de ona göre biter.
+//
 // Aynı kayıtta yalnız yayın uygulamasının teyit edilmiş bildiriminden
 // sonraki ajan başarısı geçerlidir. Sadece eski bir başarı yetmez.
 func (k hazirlikKaniti) sonucuBekle(ctx context.Context, y Yazar, bildirim durumYaniti) error {
-	return bekle(ctx, y, ajanSuresi, "sunucudaki uygulama", func() (bool, error) {
+	sure := k.ilk[0].Olusturma.Add(politika.HazirlikOmru + ajanPayi).Sub(y.Simdi())
+	return bekle(ctx, y, sure, "sunucudaki uygulama", func() (bool, error) {
 		liste, err := k.kayit.durumlar(ctx, y)
 		switch {
 		case errors.Is(err, errOkunamadi):

@@ -161,6 +161,9 @@ const (
 	// EnUzunPlanOmru: onaylanan bir plan en çok bu kadar süre geçerlidir. Daha eski bir onay, o arada değişmiş bir
 	// dünyaya uygulanmasın diye kullanılmaz.
 	EnUzunPlanOmru = 24 * time.Hour
+	// HazirlikOmru: ajanın sunucudaki hazırlık denetimi bundan eskiyse üstüne yeni bir yazım başlamaz. Toplu yayın da
+	// eskimiş bir hazırlığın üstüne terfi bildirmez.
+	HazirlikOmru = 3 * time.Hour
 	// IlkEbeveynSiniri: kaydın commit'i main'in doğrudan geçmişinde (her birleşmenin main tarafı) en çok bu kadar
 	// geride aranır.
 	IlkEbeveynSiniri = 1000
