@@ -29,6 +29,21 @@ func govdeyiDegistir(t *testing.T, r *http.Response, degistir func(string) strin
 	r.Body, r.ContentLength = io.NopCloser(strings.NewReader(s)), int64(len(s))
 }
 
+func durumlariDegistir(t *testing.T, r *http.Response, degistir func([]durumYaniti) []durumYaniti) {
+	t.Helper()
+	govdeyiDegistir(t, r, func(s string) string {
+		var d []durumYaniti
+		if err := json.Unmarshal([]byte(s), &d); err != nil {
+			t.Fatal(err)
+		}
+		b, err := json.Marshal(degistir(d))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	})
+}
+
 // İstek sonucu belirsizse yazım tekrarlanmaz. PR açmak için tek başına
 // HTTP başarı kodu veya bir numara yeterli değildir.
 func TestKayitYaniti(t *testing.T) {
@@ -161,34 +176,52 @@ func TestMakineDurumlari(t *testing.T) {
 		y.durmali(t, "kayıt", "PR")
 	})
 
+	kuyruk := func(d []durumYaniti) durumYaniti {
+		q := d[0]
+		q.ID, q.Durum, q.Aciklama = 110, "queued", "kilit: BEKLE — ortak kilit bekleniyor"
+		return q
+	}
+	t.Run("terfiden sonra kilit bekleyip bitirdi", func(t *testing.T) {
+		y := yeniProva()
+		y.yanitiBoz = func(r *http.Response) error {
+			if y.bildirim != nil && r.Request.Method == "GET" {
+				durumlariDegistir(t, r, func(d []durumYaniti) []durumYaniti { return slices.Insert(d, 1, kuyruk(d)) })
+			}
+			return nil
+		}
+		if sonuc, err := y.calistir(t); err != nil || sonuc != "GEÇTİ" {
+			t.Fatalf("kilit beklemesi hata sayıldı: %v", err)
+		}
+	})
 	for ad, boz := range map[string]func([]durumYaniti) []durumYaniti{
-		"terfi kayıp":      func(d []durumYaniti) []durumYaniti { return []durumYaniti{d[0], d[2]} },
-		"önce başarı":      func(d []durumYaniti) []durumYaniti { d[0], d[1] = d[1], d[0]; return d },
-		"ikinci başarı":    func(d []durumYaniti) []durumYaniti { return append(d, d[0]) },
-		"kimlik tekrarı":   func(d []durumYaniti) []durumYaniti { d[0].ID = d[1].ID; return d },
-		"başka ajan":       func(d []durumYaniti) []durumYaniti { d[0].Olusturan.ID++; return d },
-		"başka kayıt":      func(d []durumYaniti) []durumYaniti { d[0].Kayit += "/başka"; return d },
-		"başka ortam":      func(d []durumYaniti) []durumYaniti { d[0].Ortam = "başka"; return d },
-		"başka adres":      func(d []durumYaniti) []durumYaniti { d[0].URL = provaKaydi + "/statuses/102"; return d },
-		"terfi değişti":    func(d []durumYaniti) []durumYaniti { d[1].ID++; return d },
-		"hazırlık değişti": func(d []durumYaniti) []durumYaniti { d[2].ID++; return d },
-		"başarı eskide":    func(d []durumYaniti) []durumYaniti { d[0].Olusturma = d[0].Olusturma.Add(-time.Second); return d },
+		"iki bekleme": func(d []durumYaniti) []durumYaniti {
+			q := kuyruk(d)
+			q.ID++
+			return slices.Insert(d, 1, q, kuyruk(d))
+		},
+		"beklemeyi başkası yazdı": func(d []durumYaniti) []durumYaniti {
+			q := kuyruk(d)
+			q.Olusturan = d[1].Olusturan
+			return slices.Insert(d, 1, q)
+		},
+		"sonuçtan sonra bekleme": func(d []durumYaniti) []durumYaniti { return slices.Insert(d, 0, kuyruk(d)) },
+		"terfi kayıp":            func(d []durumYaniti) []durumYaniti { return []durumYaniti{d[0], d[2]} },
+		"önce başarı":            func(d []durumYaniti) []durumYaniti { d[0], d[1] = d[1], d[0]; return d },
+		"ikinci başarı":          func(d []durumYaniti) []durumYaniti { return append(d, d[0]) },
+		"kimlik tekrarı":         func(d []durumYaniti) []durumYaniti { d[0].ID = d[1].ID; return d },
+		"başka ajan":             func(d []durumYaniti) []durumYaniti { d[0].Olusturan.ID++; return d },
+		"başka kayıt":            func(d []durumYaniti) []durumYaniti { d[0].Kayit += "/başka"; return d },
+		"başka ortam":            func(d []durumYaniti) []durumYaniti { d[0].Ortam = "başka"; return d },
+		"başka adres":            func(d []durumYaniti) []durumYaniti { d[0].URL = provaKaydi + "/statuses/102"; return d },
+		"terfi değişti":          func(d []durumYaniti) []durumYaniti { d[1].ID++; return d },
+		"hazırlık değişti":       func(d []durumYaniti) []durumYaniti { d[2].ID++; return d },
+		"başarı eskide":          func(d []durumYaniti) []durumYaniti { d[0].Olusturma = d[0].Olusturma.Add(-time.Second); return d },
 	} {
 		t.Run(ad, func(t *testing.T) {
 			y := yeniProva()
 			y.yanitiBoz = func(r *http.Response) error {
 				if y.bildirim != nil && r.Request.Method == "GET" {
-					govdeyiDegistir(t, r, func(s string) string {
-						var d []durumYaniti
-						if err := json.Unmarshal([]byte(s), &d); err != nil {
-							t.Fatal(err)
-						}
-						b, err := json.Marshal(boz(d))
-						if err != nil {
-							t.Fatal(err)
-						}
-						return string(b)
-					})
+					durumlariDegistir(t, r, boz)
 				}
 				return nil
 			}

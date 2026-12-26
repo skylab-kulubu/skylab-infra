@@ -192,7 +192,7 @@ Toplu yayın kaydı için adımlar:
 
 1. **Hazırlık** (ortak kilit altında): planın süresi dolmamış, yarım kalmış bir yayın yok, Dokploy anahtarı kabul ediyor,
    ürün başına yayın öncesi denetimler geçiyor. O an okunamayan bir kaynak en çok bir saat beklenir. Kilit ilk kez
-   beklenirse kayda bir kez `queued` yazılır.
+   beklenirse kayda bir kez `queued` yazılır ("ortak kilit bekleniyor").
 2. **"hazırlık tamam"**: kayda `in_progress` yazılır. Kilit bırakılır.
 3. **Terfi**: toplu yayının imajı terfi ettirip aynı kayda "terfi tamam" yazması beklenir. Hazırlık üç saatten eskiyse ya
    da planın süresi dolduysa ajan yazmadan durur.
@@ -205,8 +205,8 @@ Toplu yayın kaydı için adımlar:
 6. **Sonuç**: kayda bir `success` ya da `failure`, commit'e bir check run, düşmüşse platform sorumlusuna posta. GitHub'a
    ulaşılamazsa sonuç günlükte durur ve yeniden denenir (durum 24 saat, check run ve posta bir saat).
 
-Terfiden sonra ajanın yazdığı ilk durum sonuçtur; toplu yayın bunu bekler. Bu yüzden uygulama sırasındaki kilit beklemesi
-dağıtım durumuna değil yalnız sunucudaki çıktıya yazılır.
+Kilit terfiden sonra da beklenirse kayda bir kez daha `queued` yazılır. Bu bir sonuç değildir: yayına bakan neyin
+beklendiğini görür, toplu yayın `success` ya da `failure` gelene dek beklemeyi sürdürür.
 
 **Ajan arada ölürse** dağıtım Dokploy'da sürer. Yeniden başlayan ajan kilidi alır, yarım yayın işaretini görür, önce
 Dokploy'daki dağıtımın durumunu ve koşan özeti okur; aynı dağıtımı ikinci kez istemez. Geri dönüş sırasında öldüyse
