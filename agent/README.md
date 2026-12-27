@@ -178,8 +178,8 @@ Dosyası olmayan yeni göç yayınlanmaz; production'da zaten uygulanmış eski 
 - **Salt okur:** ajan metni Postgres'e bir değer olarak verir ve tek deyimlik bir imleç olarak, salt okur bir işlemde açar.
   İkinci bir deyim koşmadan reddedilir. Sorgu 15 saniyede kesilir, kilit için en çok 5 saniye bekler.
 - **CI:** biçimi ve yazan sözcükleri ürün deposundaki ortak göç denetimi arar
-  ([goc-denetimi.yml](https://github.com/skylab-kulubu/e-skylab/blob/main/.github/workflows/goc-denetimi.yml)). Orada dosya
-  isteğe bağlıdır, zorunluluğu yayın koyar.
+  ([goc-denetimi.yml](https://github.com/skylab-kulubu/e-skylab/blob/main/.github/workflows/goc-denetimi.yml)). Denetim
+  dosyasız bir göçü geçirse bile yayın onu durdurur.
 
 ```sql
 -- 20261228100000: mail_notes tablosu ve süre indeksi
