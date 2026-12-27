@@ -122,8 +122,8 @@ Göçleri imaj açılırken kendisi uygular. Plan, ajanın veritabanında ne bek
   beklediği sürümde değilse ajan durur.
 - **Göç denetimi.** Kaynağın `Migrations` koşusu yeşil olmalı. Koşunun `goc-denetimi` raporu bu commit'in olmalı ve
   her göçün dosya özetini, kilit kuralları sonucunu ve doğrulama sorgusunu taşımalı. Rapor yalnız koştuğu anda production'da
-  olmayan göçleri yazar. Geri almadan sonra eski bir kaynak yeniden yayınlanıyorsa göç raporda bulunmayabilir, o zaman
-  kaynağın `Migrations` koşusu yeniden çalıştırılır. GitHub bir koşuyu ilk koşudan sonra
+  olmayan göçleri yazar. Kaynağın raporunda olmayan göç son 20 yayının kaynaklarının raporlarında da aranır. Orada da
+  yoksa plan durur ve ileti hangi `Migrations` koşusunun yeniden çalıştırılacağını söyler. GitHub bir koşuyu ilk koşudan sonra
   [30 gün içinde](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs) yeniden
   çalıştırır, rapor 90 gün saklanır. Süreler geçtiyse main'in daha yeni bir commit'i seçilir.
 - **Doğrulama sorgusu.** Her göçün yanında `<sürüm>.verify.sql` bulunur

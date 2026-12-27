@@ -166,6 +166,11 @@ func Aralik(g Girdi) (bas, son int, err error) {
 	}
 }
 
+// GocsuzUrun göçsüz tanımlı bir üründe bulunan göçün nedenidir.
+func GocsuzUrun(bulunan string) error {
+	return kapi.Acik("Ürün göçsüz tanımlı ama "+bulunan+". Göç bilgisi ürün tablosuna (toplu/urun) eklenmeden yayınlanmaz.", nil)
+}
+
 // Denetle eksik kanıtta kısmi kapsam döndürmez. Girmeyen PR'lar yalnız
 // bilgilendirme içindir, bu yayının etiket ve bağımlılık kararına katılmaz.
 func Denetle(g Girdi) (Sonuc, error) {
@@ -174,7 +179,7 @@ func Denetle(g Girdi) (Sonuc, error) {
 		return Sonuc{}, kapi.Kaynak.Hata(err)
 	}
 	if !g.GocTaramasi {
-		return Sonuc{}, kapi.Goc.Hata(errors.New("göç yollarının taraması tamamlanmadı"))
+		return Sonuc{}, kapi.Goc.Hata(kapi.Acik("Göç yollarının taraması tamamlanmadı. İş akışı yeniden başlatılır.", nil))
 	}
 	u, _ := urun.Bul(g.Depo)
 	var s Sonuc
@@ -190,7 +195,7 @@ func Denetle(g Girdi) (Sonuc, error) {
 			return Sonuc{}, kapi.Kapsam.Hata(fmt.Errorf("#%d main dalına birleşmemiş", c.No))
 		}
 		if p.Goc && u.Goc == nil {
-			return Sonuc{}, kapi.Goc.Hata(fmt.Errorf("#%d göçsüz üründe göç yolu değiştiriyor", c.No))
+			return Sonuc{}, kapi.Goc.Hata(GocsuzUrun(fmt.Sprintf("#%d göç dosyası değiştiriyor", c.No)))
 		}
 		if g.GeriAl { // Geri alma göç uygulamaz, göç incelemesi aranmaz.
 			p.Goc = false

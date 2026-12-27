@@ -64,7 +64,7 @@ func (a *acik) Error() string { return a.metin }
 func (a *acik) Unwrap() error { return a.neden }
 
 // Acik ne olduğunu ve ne yapılacağını söyleyen bir hata verir. metin bu depoda
-// yazılmış sabit bir cümledir, değişken olarak en çok göç sürümü taşır.
+// yazılmış sabit bir cümledir, değişken olarak en çok göç sürümü ya da PR numarası taşır.
 // Yanıttan veya dosyadan gelen metin buraya yazılmaz. neden varsa gizli kalır.
 func Acik(metin string, neden error) error { return &acik{metin, neden} }
 

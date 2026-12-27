@@ -187,7 +187,7 @@ func GocKosusu(kosular []Kosu, u urun.Urun, sha string) (int64, error) {
 		err = errors.New("main koşusunda göç denetimi doğrulanamadı")
 	}
 	if err != nil {
-		return 0, kapi.Acik("Kaynağın göç denetimi (Migrations koşusu) yeşil değil. Sürüyorsa bitmesi beklenir, kırmızıysa koşunun özetindeki hata düzeltilir.", err)
+		return 0, kapi.Acik("Migrations koşusu yeşil değil. Sürüyorsa bitmesi beklenir, kırmızıysa koşunun özetindeki hata düzeltilir.", err)
 	}
 	return k.ID, nil
 }

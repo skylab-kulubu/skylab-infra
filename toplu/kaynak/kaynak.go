@@ -128,15 +128,12 @@ func (i *Istemci) Oku(ctx context.Context, g akis.Girdi) ([]akis.Kanit, error) {
 	var gocListesi []akis.Goc
 	if o.urun.Goc != nil {
 		if gocler, gocListesi, err = o.gocler(ctx, g, main, prod, kaynak, kanit.GocKosusu); err != nil {
-			if kapi.AcikNeden(err) == "" {
-				err = kapi.Acik("Göç bilgisi GitHub'dan okunamadı ya da yanıt beklenen biçimde değil. İş akışı yeniden başlatılır.", err)
-			}
-			return nil, kapi.Goc.Hata(err)
+			return nil, gocHatasi(err)
 		}
 	} else {
 		for _, agac := range []string{prod.Agac, kaynak.Agac} {
 			if err := o.gocsuzAgac(ctx, agac); err != nil {
-				return nil, kapi.Goc.Hata(err)
+				return nil, gocHatasi(err)
 			}
 		}
 	}
@@ -210,4 +207,12 @@ func (o *okuma) al(ctx context.Context, yol string, v any) error {
 		return errors.New("GitHub yanıtı çözülemedi")
 	}
 	return nil
+}
+
+// gocHatasi göç kapısının hatasıdır. Nedeni açık olmayan hata bir okuma hatasıdır.
+func gocHatasi(err error) error {
+	if kapi.AcikNeden(err) == "" {
+		err = kapi.Acik("Göç bilgisi GitHub'dan okunamadı ya da yanıt beklenen biçimde değil. İş akışı yeniden başlatılır.", err)
+	}
+	return kapi.Goc.Hata(err)
 }

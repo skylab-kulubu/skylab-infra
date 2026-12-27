@@ -73,6 +73,7 @@ type goclu struct {
 	kosan, etiketli  string
 	istekler         int
 	bozDosya         string
+	kes              func(*http.Request) bool // Doğru döndüğü istek ağ hatasıyla düşer.
 }
 
 func yeniDosyalar(o map[string]string, ek ...string) map[string]string {
@@ -167,6 +168,9 @@ func sha256Metin(s string) string { return fmt.Sprintf("%x", sha256.Sum256([]byt
 
 func (g *goclu) RoundTrip(r *http.Request) (*http.Response, error) {
 	g.istekler++
+	if g.kes != nil && g.kes(r) {
+		return nil, errors.New("ham hata")
+	}
 	if r.Method != http.MethodGet || r.Body != nil {
 		g.t.Errorf("yazan istek: %s %s", r.Method, r.URL.Path)
 	}
@@ -234,7 +238,13 @@ func (g *goclu) RoundTrip(r *http.Request) (*http.Response, error) {
 	case parca[0] == "pulls" || parca[0] == "issues":
 		return g.pr(parca)
 	case parca[0] == "commits":
-		return yanit(map[string]any{"files": []any{map[string]any{"filename": gocYolu(birGoc)}, map[string]any{"filename": gocYolu(ikiGoc)}}})
+		l := []any{} // PR'ın tek commit'i bütün göçlere dokunmuş sayılır.
+		for _, c := range g.main {
+			for y := range c.dosyalar {
+				l = append(l, map[string]any{"filename": y})
+			}
+		}
+		return yanit(map[string]any{"files": l})
 	case yol == "/actions/runs":
 		return g.kosular(q.Get("head_sha"))
 	case parca[0] == "actions" && parca[1] == "runs" && parca[3] == "attempts":
@@ -536,15 +546,15 @@ func TestGocKanitiEksikseDurur(t *testing.T) {
 	}{
 		"denetim koşmamış":         {func(g *goclu) { g.migrations = "" }, kapi.Test, ""},
 		"denetim kırmızı":          {func(g *goclu) { g.migrations = "failure" }, kapi.Goc, "yeşil değil"},
-		"rapor yok":                {func(g *goclu) { g.yapitlar = []n{} }, kapi.Goc, "raporu yok ya da süresi dolmuş"},
-		"raporun süresi dolmuş":    {func(g *goclu) { g.yapitlar = []n{{"id": 7, "name": "goc-denetimi", "expired": true}} }, kapi.Goc, "raporu yok ya da süresi dolmuş"},
-		"başka yapıt":              {func(g *goclu) { g.yapitlar = []n{{"id": 7, "name": "baska", "expired": false}} }, kapi.Goc, "raporu yok ya da süresi dolmuş"},
-		"rapor kırmızı":            {func(g *goclu) { g.raporlar["m3"]["sonuc"] = "kaldi" }, kapi.Goc, "denetimi geçmemiş"},
-		"rapor başka commit'in":    {func(g *goclu) { g.raporlar["m3"]["bas_sha"] = adSHA("m2") }, kapi.Goc, "raporu bu kaynağın değil"},
-		"rapor PR'dan":             {func(g *goclu) { g.raporlar["m3"]["olay"] = "pull_request" }, kapi.Goc, "raporu bu kaynağın değil"},
-		"rapor başka depodan":      {func(g *goclu) { g.raporlar["m3"]["depo"] = "skylab-kulubu/baska" }, kapi.Goc, "raporu bu kaynağın değil"},
-		"rapor deneme":             {func(g *goclu) { g.raporlar["m3"]["deneme"] = "sahne" }, kapi.Goc, "raporu bu kaynağın değil"},
-		"rapor biçimi yeni":        {func(g *goclu) { g.raporlar["m3"]["surum"] = 2 }, kapi.Goc, "raporu bu kaynağın değil"},
+		"rapor yok":                {func(g *goclu) { g.yapitlar = []n{} }, kapi.Goc, "Rapor yok ya da süresi dolmuş"},
+		"raporun süresi dolmuş":    {func(g *goclu) { g.yapitlar = []n{{"id": 7, "name": "goc-denetimi", "expired": true}} }, kapi.Goc, "Rapor yok ya da süresi dolmuş"},
+		"başka yapıt":              {func(g *goclu) { g.yapitlar = []n{{"id": 7, "name": "baska", "expired": false}} }, kapi.Goc, "Rapor yok ya da süresi dolmuş"},
+		"rapor kırmızı":            {func(g *goclu) { g.raporlar["m3"]["sonuc"] = "kaldi" }, kapi.Goc, "Denetim geçmemiş"},
+		"rapor başka commit'in":    {func(g *goclu) { g.raporlar["m3"]["bas_sha"] = adSHA("m2") }, kapi.Goc, "Rapor o commit'in değil"},
+		"rapor PR'dan":             {func(g *goclu) { g.raporlar["m3"]["olay"] = "pull_request" }, kapi.Goc, "Rapor o commit'in değil"},
+		"rapor başka depodan":      {func(g *goclu) { g.raporlar["m3"]["depo"] = "skylab-kulubu/baska" }, kapi.Goc, "Rapor o commit'in değil"},
+		"rapor deneme":             {func(g *goclu) { g.raporlar["m3"]["deneme"] = "sahne" }, kapi.Goc, "Rapor o commit'in değil"},
+		"rapor biçimi yeni":        {func(g *goclu) { g.raporlar["m3"]["surum"] = 2 }, kapi.Goc, "Rapor o commit'in değil"},
 		"göç raporda yok":          {func(g *goclu) { g.raporlar["m3"]["goc_listesi"] = []any{} }, kapi.Goc, "Göç 20261228100000: göç denetiminin raporunda yok"},
 		"göç rapordakinden farklı": {func(g *goclu) { g.rapor("m3", ikiGoc)["sha256"] = strings.Repeat("0", 64) }, kapi.Goc, "gördüğü dosya değil"},
 		"kilit başlığı hatalı":     {func(g *goclu) { g.rapor("m3", ikiGoc)["kilit_hatasi"] = "boş" }, kapi.Goc, "denetiminden geçmemiş"},
@@ -605,6 +615,76 @@ func TestGocKanitiEksikseDurur(t *testing.T) {
 			_, neden, _ := strings.Cut(err.Error(), "(duran kapı: göç). ")
 			if !strings.Contains(neden, d.neden) || d.neden == "" || strings.Count(neden, ". ") < 1 || strings.Contains(neden, "HTTP") {
 				t.Errorf("neden %q", neden)
+			}
+		})
+	}
+}
+
+// Göç birkaç raporda aranır. Hiçbirinde yoksa ileti, göçü taşıması beklenen raporun nedenini ve ona göre yapılacak işi söyler.
+func TestGocNedeniDogruIsiSoyler(t *testing.T) {
+	const (
+		gecici = "Geçici olabilir, iş akışı yeniden başlatılır."
+		kosu   = "Migrations koşusu yeniden çalıştırılır (GitHub buna ilk koşudan sonra 30 gün izin verir)"
+	)
+	yarim := func(g *goclu) {
+		g.yayinla("Yayın", "m2", "900")
+		g.kayitlar[900] = "failure"
+	}
+	listesiz := func(g *goclu, adlar ...string) {
+		for _, ad := range adlar {
+			g.raporlar[ad]["goc_listesi"] = []any{}
+		}
+	}
+	for ad, d := range map[string]struct {
+		kaynak, yasak string
+		geriAl        bool
+		boz           func(*goclu)
+		neden         string
+	}{
+		"kaynağın raporu inmiyor": {kaynak: "m3", boz: func(g *goclu) {
+			g.kes = func(r *http.Request) bool { return r.URL.Host == "yapit.example" }
+		}, neden: "Kaynağın göç denetimi raporu okunamadı. " + gecici},
+		"kaynağın raporunda yok": {kaynak: "m3", boz: func(g *goclu) { listesiz(g, "m3") },
+			neden: "Göç " + birGoc + ": göç denetiminin raporunda yok. Kaynağın " + kosu + " ya da main'in daha yeni bir commit'i seçilir."},
+		"geri almada yarım yayının raporu inmiyor": {kaynak: "m1", geriAl: true, boz: func(g *goclu) {
+			yarim(g)
+			g.kes = func(r *http.Request) bool { return r.URL.Host == "yapit.example" }
+		}, neden: "Göç " + birGoc + ": onu çıkaran yayının göç denetimi raporu okunamadı. " + gecici},
+		"yarım yayının göçü raporlarda yok": {kaynak: "m3", boz: func(g *goclu) {
+			yarim(g)
+			listesiz(g, "m2")
+			g.raporlar["m3"]["goc_listesi"] = g.raporlar["m3"]["goc_listesi"].([]any)[1:]
+		}, neden: "Göç " + birGoc + ": göç denetiminin raporunda yok. Göç production dalında olduğu için yeniden koşulan rapora girmez. " +
+			"Önce yarım kalan yayın tamamlanır (toplu/README.md, Yarıda kalan yayın)."},
+		"geri alınmış yayının göçü raporlarda yok": {kaynak: "m2", boz: func(g *goclu) {
+			g.yayinla("Yayın", "m3", "900")
+			g.yayinla("Geri alma", "m1", "901")
+			g.kayitlar[900], g.kayitlar[901] = "success", "success"
+			listesiz(g, "m3")
+		}, neden: "Göç " + ikiGoc + ": göç denetiminin raporunda yok. Göçü çıkaran yayının kaynağındaki " + kosu + "."},
+		"yasak göçte main ucunun koşusu okunamıyor": {kaynak: "m2", yasak: ikiGoc, boz: func(g *goclu) {
+			g.kes = func(r *http.Request) bool { return r.URL.Query().Get("head_sha") == adSHA("m3") }
+		}, neden: "Yasak göç " + ikiGoc + ": main ucunun göç denetimi raporu okunamadı. " + gecici},
+		"yasak göçte main ucu denetimden geçmemiş": {kaynak: "m2", yasak: ikiGoc, boz: func(g *goclu) { g.raporlar["m3"]["sonuc"] = "kaldi" },
+			neden: "Yasak göç " + ikiGoc + ": main ucunun göç denetimi raporu okunamadı. Denetim geçmemiş. Migrations koşusunun özetindeki hata düzeltilir."},
+		"göç PR'ının commit'leri okunamıyor": {kaynak: "m2", boz: func(g *goclu) {
+			g.kes = func(r *http.Request) bool { return strings.HasSuffix(r.URL.Path, "/pulls/11/commits") }
+		}, neden: "#11 göç dosyası değiştiriyor ama göçün son commit'i okunamadı. İş akışı yeniden başlatılır."},
+		"yasak göç main'de yok": {kaynak: "m2", yasak: "20270101000000",
+			neden: "Yasak göç 20270101000000 main'de yok. Girilen sürüm numarası düzeltilir."},
+	} {
+		t.Run(ad, func(t *testing.T) {
+			g := yeniGoclu(t)
+			g.raporla()
+			if d.boz != nil {
+				d.boz(g)
+			}
+			i := gocluIstek(d.kaynak)
+			if i.GeriAl = d.geriAl; d.yasak != "" {
+				i.YasakGoc = []string{d.yasak}
+			}
+			if _, _, err := g.hazirla(i); err == nil || err.Error() != akis.ErrKanit.Error()+" (duran kapı: göç). "+d.neden {
+				t.Fatalf("ileti %v", err)
 			}
 		})
 	}

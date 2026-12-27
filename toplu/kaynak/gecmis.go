@@ -22,6 +22,14 @@ type gitCommit struct {
 	Ebeveynler []nesne `json:"parents"`
 }
 
+// ebeveyn ilk ebeveyndir. İlk commit'te boştur.
+func (c gitCommit) ebeveyn() string {
+	if len(c.Ebeveynler) == 0 {
+		return ""
+	}
+	return c.Ebeveynler[0].SHA
+}
+
 func (o *okuma) dal(ctx context.Context, ad string) (hazirlik.Commit, error) {
 	var d struct {
 		Ad string    `json:"name"`
@@ -119,7 +127,7 @@ func (o *okuma) gocsuzAgac(ctx context.Context, sha string) error {
 	}
 	for _, x := range l {
 		if hazirlik.GocMu(x.Yol) {
-			return errors.New("göçsüz ürünün ağacında göç yolu bulundu")
+			return hazirlik.GocsuzUrun("ağacında göç dosyası var")
 		}
 	}
 	return nil

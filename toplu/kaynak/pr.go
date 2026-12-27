@@ -38,6 +38,12 @@ func (o *okuma) pr(ctx context.Context, c *hazirlik.Commit) error {
 	i := ghpr.Istemci{HTTP: &http.Client{Transport: p}}
 	b, err := i.Oku(ctx, politika.Sahip, o.urun.Ad, c.No, hazirlik.GocMu)
 	if err != nil || p.beklenen != len(p.dosyalar) || c.BirlesmeSHA != c.SHA {
+		if p.kapi == kapi.Goc && o.urun.Goc == nil {
+			return p.kapi.Hata(hazirlik.GocsuzUrun(fmt.Sprintf("#%d göç dosyası değiştiriyor", c.No)))
+		}
+		if p.kapi == kapi.Goc {
+			return p.kapi.Hata(kapi.Acik(fmt.Sprintf("#%d göç dosyası değiştiriyor ama göçün son commit'i okunamadı. İş akışı yeniden başlatılır.", c.No), err))
+		}
 		return p.kapi.Hata(fmt.Errorf("#%d için birleşme, etiketler veya dosya listesi doğrulanamadı", c.No))
 	}
 	c.Bilgi = b
