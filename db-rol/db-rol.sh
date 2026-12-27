@@ -27,7 +27,7 @@ db_rol_tam_mi() {
 
 db_rol_akis() {
   local kip=$1 r=$2 gt=$3
-  db_rol_ad "$r" && db_rol_ad "$gt" || { echo "DUR_AD: rol ya da tablo adı geçersiz" >&2; return 2; }
+  if ! { db_rol_ad "$r" && db_rol_ad "$gt"; }; then echo "DUR_AD: rol ya da tablo adı geçersiz" >&2; return 2; fi
   printf "\\\\set ON_ERROR_STOP on\n\\\\set r '%s'\n\\\\set gt '%s'\n" "$r" "$gt"
   printf "SET dbrol.%s_tam = '';\n" ayir geri denetim
   case $kip in

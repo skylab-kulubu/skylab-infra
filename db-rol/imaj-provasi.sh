@@ -4,6 +4,8 @@
 #     TABAN  bugünkü düzendeki şemayı kuran imaj (göçü açılırken koşar); "bos": yalnız göç kayıt tablosu
 #     ESKİ   ayrımdan sonra, yeni şemada ve göç kipi kapalı açılması gereken eski sürüm
 #     YENİ   göçü sahip girişiyle koşacak ve sonra uygulama girişiyle açılacak sürüm
+# İşlevlerin çoğu "olur" ve "trap" üzerinden çağrılır; shellcheck bunları göremez.
+# shellcheck disable=SC2317,SC2329
 set -uo pipefail
 umask 077
 [[ $# == 4 ]] || { sed -n '2,8p' "$0"; exit 64; }
@@ -15,7 +17,6 @@ PG_IMAJ=${PG_IMAJ:-postgres:18@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d
 AD=dbrol-$$
 T=$(mktemp -d "${TMPDIR:-/tmp}/dbrol.XXXXXXXX") || exit 2
 # Yalnız bu koşunun etiketini taşıyan kaplar, kendi ağı ve kendi geçici dizini.
-# shellcheck disable=SC2329
 temizle() {
   docker ps -aq --filter "label=dbrol=$AD" | while IFS= read -r c; do docker rm -f -v "$c"; done >/dev/null 2>&1
   docker network rm "$AD" >/dev/null 2>&1
@@ -27,7 +28,7 @@ trap 'exit 130' INT TERM
 # Rol ve veritabanı adları denemeye özgü; bütün parola ve anahtarlar koşuda üretilir, dış adresler çözülmeyen adlardır.
 R=deneme; GT=schema_migrations; KISIK=0; SIR=$(openssl rand -hex 24)
 case $URUN in
-  core) DEPO=core-backend; GOC=(./core-backend migrate); ORTAM=(PORT=8080) ;;
+  core) DEPO=core-backend; GOC=(./core-backend migrate); ORTAM=(PORT=8080 SKYPASS_EPHEMERAL_KEY=true) ;;
   skynotify)
     DEPO=skynotify-backend; GOC=(./skynotify-backend migrate)
     ORTAM=(APP_PORT=3000 SMTP_FROM=deneme@example.invalid SMTP_HOST=127.0.0.1 SMTP_PORT=1 SMTP_USER=deneme "SMTP_PASS=$SIR"
@@ -38,10 +39,10 @@ case $URUN in
     ORTAM=(APP_PORT=3000 KEYCLOAK_REALM_URL=http://127.0.0.1:9/realms/deneme SKYMAIL_GRAPH=fake) ;;
   account-center)
     DEPO=account-center; GOC=(node scripts/migrate.mjs); GT=account_center_schema_migrations; KISIK=1
-    ORTAM=(PORT=3000 APP_URL=https://my.example.invalid "SESSION_SECRET=$(openssl rand -base64 32)"
-      "TOKEN_ENCRYPTION_KEY=$(openssl rand -base64 32)" OIDC_ISSUER=https://e.example.invalid/realms/deneme
+    ORTAM=(PORT=3000 APP_URL=https://my.deneme.invalid "SESSION_SECRET=$(openssl rand -base64 32)"
+      "TOKEN_ENCRYPTION_KEY=$(openssl rand -base64 32)" OIDC_ISSUER=https://e.deneme.invalid/realms/deneme
       OIDC_CLIENT_ID=account-center "OIDC_CLIENT_SECRET=$SIR" OIDC_UPSTREAM_SESSION_MAX_SECONDS=28800
-      AUTH_TRUSTED_PROXY=cloudflare ACCOUNT_ACCESS_GATE_MODE=off ANDROID_ASSET_LINKS_PACKAGE_NAME=invalid.example.deneme
+      AUTH_TRUSTED_PROXY=cloudflare ACCOUNT_ACCESS_GATE_MODE=off ANDROID_ASSET_LINKS_PACKAGE_NAME=invalid.deneme.uygulama
       "ANDROID_ASSET_LINKS_SHA256_CERT_FINGERPRINTS=$(printf 'AB:%.0s' $(seq 1 31))AB") ;;
   *) echo "DUR: ürün tanınmıyor: $URUN"; exit 64 ;;
 esac
@@ -87,6 +88,7 @@ ac() {
 }
 
 printf '%s: taban %s, eski %s, yeni %s, %s\n' "$URUN" "$TABAN" "$ESKI" "$YENI" "${PG_IMAJ%@*}"
+docker pull -q "$PG_IMAJ" >/dev/null || exit 2
 for e in $(printf '%s\n' "$TABAN" "$ESKI" "$YENI" | grep -vx bos | sort -u); do
   docker pull -q "$(imaj "$e")" >/dev/null || exit 2
   docker image inspect -f "$e {{index .RepoDigests 0}}" "$(imaj "$e")"
@@ -130,8 +132,10 @@ fi
 olur 'ayrım' akis ayir
 olur 'denetim' akis denetim
 ((KALDI == 0)) || bitir
-once=$(kayit)
+once=$(kayit); h0=$(yetki_hatasi)
 if goc "DATABASE_URL=$(adres "${R}_b" "$PB")" "$(imaj "$YENI")" >"$T/cikti" 2>&1; then kaldi 'uygulama girişiyle göç reddedilmeliydi'; else gecti 'uygulama girişiyle göç reddedilir'; fi
+# Reddin nedeni yetki olmalı; aynı satır aşağıdaki "yetki hatası yok" sayımının çalıştığını da gösterir.
+if (($(yetki_hatasi) > h0)); then gecti 'red yetki hatasından ve günlükte görünüyor'; else kaldi 'göç yetki dışında bir nedenle durdu'; fi
 if [[ $(kayit) == "$once" ]]; then gecti 'reddedilen göç kayıtta iz bırakmaz'; else kaldi 'reddedilen göç kaydı değiştirdi'; fi
 
 # 3. Göç işi: süreli sahip girişi

@@ -242,6 +242,7 @@ urun() {
   if cmp -s "$T/eski" "$T/son"; then gecti; else : >|"$T/hata"; kaldi "geri dönüş ilk hâlle aynı değil: $(diff "$T/eski" "$T/son" | grep '^[<>]' | head -4 | tr '\n' ';')"; fi
 
   # ── Denetimin her satırı sınandı mı
+  # shellcheck disable=SC2013 # denetim adları tek sözcük
   for p in $(sed -n "s/.*SELECT '\([^']*\)'.*count.*/\1/p; s/.*SELECT '\(goc-kaydi-yazilir\)'.*/\1/p; s/.*SELECT '\(eksik-uyelik\)'.*/\1/p" "$DIR/denetim.sql" | sort -u); do
     case $SINANAN in *" $p "*) gecti ;; *) : >|"$T/hata"; kaldi "denetim satırı sınanmadı: $p" ;; esac
   done
