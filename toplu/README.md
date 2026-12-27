@@ -76,7 +76,7 @@ Bir denetim geçmezse günlükteki iletinin sonunda duran kapının adı yazar:
 `kaynak`, `kapsam`, `etiket`, `test`, `imaj`, `imza`, `sandbox`, `göç` veya
 `sürüm` (önceki sürüm ya da ondan beri main'e girenler okunamadı).
 Onaydan sonraki yeniden okuma da aynı adları kullanır. Ham hata metni
-yanıt veya adres içerebileceği için günlüğe yazılmaz.
+yanıt veya adres içerebileceği için günlüğe yazılmaz. Göç kapısı ek olarak bu depoda yazılmış sabit bir neden cümlesi verir.
 
 Eksik veri veya erişim hatası başarı sayılmaz. Plan en çok 24 saat geçerlidir.
 Yeniden denemek için bütün işleri yeniden çalıştırmak gerekir. Tek başına
@@ -117,18 +117,25 @@ Göçleri imaj açılırken kendisi uygular. Plan, ajanın veritabanında ne bek
   bir göç dosyası kaynakta silinmiş ya da değişmişse plan durur.
 - **Son doğrulanmış yayından beri dala giren göçler** ayrıca listelenir. Önceki yayın yarıda kaldıysa veritabanı onları
   almış da almamış da olabilir. Hangi yayının sunucuda doğrulandığı dağıtım kayıtlarından okunur (en çok 20 yayın
-  geriye). Hattın dışında yapılan yayın doğrulanmış sayılır, veritabanı planın beklediği sürümde değilse ajan durur.
+  geriye). Aynı koşu yeniden denendiyse son denemesine bakılır. Geçmişte bir geri alma varsa ondan önceki yayının göçleri de
+  sayılır, çünkü geri alma göçleri veritabanından silmez. Hattın dışında yapılan yayın doğrulanmış sayılır, veritabanı planın
+  beklediği sürümde değilse ajan durur.
 - **Göç denetimi.** Kaynağın `Migrations` koşusu yeşil olmalı. Koşunun `goc-denetimi` raporu bu commit'in olmalı ve
-  her göçün dosya özetini, kilit kuralları sonucunu ve doğrulama sorgusunu taşımalı. Rapor 90 gün saklanır. Süresi
-  dolmuşsa o koşu yeniden çalıştırılır.
+  her göçün dosya özetini, kilit kuralları sonucunu ve doğrulama sorgusunu taşımalı. Rapor yalnız koştuğu anda production'da
+  olmayan göçleri yazar. Geri almadan sonra eski bir kaynak yeniden yayınlanıyorsa göç raporda bulunmayabilir, o zaman
+  kaynağın `Migrations` koşusu yeniden çalıştırılır. GitHub bir koşuyu ilk koşudan sonra
+  [30 gün içinde](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs) yeniden
+  çalıştırır, rapor 90 gün saklanır. Süreler geçtiyse main'in daha yeni bir commit'i seçilir.
 - **Doğrulama sorgusu.** Her göçün yanında `<sürüm>.verify.sql` bulunur
   ([sözleşmesi](../agent/README.md)). Metin plana ancak raporda aynı SHA-256 ile "geçti" yazıyorsa girer.
 - **Önceki imajın yeni şemayla açılması.** Ürünün kendi belgesi (tablodaki `Belge` ve `Cumle`) bunu production'daki
   sürümünde söylemiyorsa göç taşıyan plan durur. Kaynağın tanımadığı göçler veritabanında olabilecekse (geri alma)
-  aynı cümle kaynakta da aranır.
+  aynı cümle kaynakta da aranır. Cümle imajın açıldığını söyler, sorgularının çalıştığını söylemez: sütun, tablo ya da işlev
+  kaldıran bir göçten sonra önceki imaj hata verebilir. Onay metni bunu yazar.
 
 Göç dosyası değiştiren her PR `goc-incelendi` etiketi taşımalı. Etiket son göç değişikliğinden sonra konmuş olmalı. Geri
-almada etiket ve rapor aranmaz, çünkü geri alma göç uygulamaz ve göçleri geri almaz.
+almada etiket ve kaynağın raporu aranmaz, çünkü geri alma göç uygulamaz ve göçleri geri almaz. Yarıda kalmış bir yayından
+geri alınıyorsa o yayının göçleri için onun raporu yine okunur.
 
 Onay metni göçleri, dokundukları tabloları, kilit kurallarından muafiyetleri ve gerekçelerini gösterir. Göç taşıyan yayın
 tutmazsa ajan önceki imaja kendiliğinden dönmez, adımları yazıp durur.

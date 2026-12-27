@@ -56,8 +56,9 @@ type okuma struct {
 	http  *http.Client
 	kalan int
 	// geriAl ise kaynağın göç denetimi koşusu aranmaz.
-	geriAl   bool
-	kayitlar []github.Dagitim // Bir kez okunur.
+	geriAl bool
+	// kayitlar dağıtım kayıtlarının okunmuş sayfalarıdır, en yeni önce.
+	kayitlar [][]github.Dagitim
 }
 
 func (i *Istemci) okuma() *okuma {
@@ -127,6 +128,9 @@ func (i *Istemci) Oku(ctx context.Context, g akis.Girdi) ([]akis.Kanit, error) {
 	var gocListesi []akis.Goc
 	if o.urun.Goc != nil {
 		if gocler, gocListesi, err = o.gocler(ctx, g, main, prod, kaynak, kanit.GocKosusu); err != nil {
+			if kapi.AcikNeden(err) == "" {
+				err = kapi.Acik("Göç bilgisi GitHub'dan okunamadı ya da yanıt beklenen biçimde değil. İş akışı yeniden başlatılır.", err)
+			}
 			return nil, kapi.Goc.Hata(err)
 		}
 	} else {

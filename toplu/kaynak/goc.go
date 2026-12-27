@@ -1,7 +1,6 @@
 package kaynak
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"crypto/sha1"
@@ -25,6 +24,7 @@ import (
 	"github.com/skylab-kulubu/skylab-infra/toplu/akis"
 	"github.com/skylab-kulubu/skylab-infra/toplu/hazirlik"
 	"github.com/skylab-kulubu/skylab-infra/toplu/imaj"
+	"github.com/skylab-kulubu/skylab-infra/toplu/kapi"
 )
 
 const (
@@ -32,6 +32,10 @@ const (
 	enCokRapor   = 1 << 20
 	// enCokYayin: veritabanının yerini bulmak için production dalında geriye bakılan en çok yayın.
 	enCokYayin = 20
+	// enCokKayitSayfasi: bir yayının dağıtım kaydını ararken okunan en çok sayfa (sayfada 100 kayıt).
+	enCokKayitSayfasi = 10
+
+	denetimYenile = "Kaynağın Migrations koşusu yeniden çalıştırılır (GitHub buna ilk koşudan sonra 30 gün izin verir) ya da main'in daha yeni bir commit'i seçilir."
 )
 
 var (
@@ -71,10 +75,10 @@ func (o *okuma) gocAgaci(ctx context.Context, sha string) (gocAgaci, error) {
 			hedef, m = a.dogrulama, reDogrulama.FindStringSubmatch(ad)
 		}
 		if m == nil {
-			return a, errors.New("göç dizininde tanınmayan dosya var")
+			return a, kapi.Acik("Göç dizininde adı kurala uymayan bir .sql dosyası var. Adı düzeltilir ya da dosya dizinden çıkarılır.", nil)
 		}
 		if _, var_ := hedef[m[1]]; var_ {
-			return a, fmt.Errorf("göç %s iki dosyada", m[1])
+			return a, kapi.Acik("Göç "+m[1]+" iki dosyada. Birine yeni bir sürüm numarası verilir.", nil)
 		}
 		hedef[m[1]] = x
 	}
@@ -97,7 +101,7 @@ func (a gocAgaci) disinda(b gocAgaci) []string {
 func (a gocAgaci) ayni(b gocAgaci) error {
 	for s, x := range b.ileri {
 		if y, var_ := a.ileri[s]; var_ && x != y {
-			return fmt.Errorf("göç %s birleştikten sonra değişmiş", s)
+			return kapi.Acik("Göç "+s+" production'a çıktıktan sonra değişmiş. Dosya eski haline getirilir, değişiklik yeni bir göçle yapılır.", nil)
 		}
 	}
 	return nil
@@ -120,11 +124,11 @@ func (o *okuma) gocler(ctx context.Context, g akis.Girdi, main, prod, kaynak haz
 	yeni, eksik := yayinda.disinda(aday), aday.disinda(yayinda)
 	switch {
 	case g.GeriAl && len(yeni) > 0:
-		return nil, nil, errors.New("geri alınacak kaynakta production'da olmayan göç var")
+		return nil, nil, kapi.Acik("Seçilen kaynakta production'da olmayan göç var, geri alma yeni göç uygulamaz. Daha eski bir kaynak seçilir.", nil)
 	case !g.GeriAl && len(eksik) > 0:
-		return nil, nil, fmt.Errorf("production'daki %s göçü kaynakta yok", eksik[0])
+		return nil, nil, kapi.Acik("Production'daki göç "+eksik[0]+" kaynakta yok. Dosya silindiyse main'e geri konur. Eski bir kaynağa dönülecekse geri_al işaretlenir.", nil)
 	case len(yeni) > 0 && yeni[0] < yayinda.son():
-		return nil, nil, fmt.Errorf("göç %s production'daki son göçten eski numaralı, göç aracı onu atlar", yeni[0])
+		return nil, nil, kapi.Acik("Göç "+yeni[0]+" production'daki son göçten eski numaralı, göç aracı onu atlar. Dosyaya yeni bir sürüm numarası verilir.", nil)
 	}
 
 	var raporlar []raporKaynagi
@@ -135,7 +139,7 @@ func (o *okuma) gocler(ctx context.Context, g akis.Girdi, main, prod, kaynak haz
 		}
 		raporlar = append(raporlar, raporKaynagi{rapor: r})
 	}
-	yayinlar, err := o.sonYayinlar(ctx, prod, yayinda)
+	yayinlar, dogrulanan, err := o.sonYayinlar(ctx, prod, yayinda)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -151,7 +155,7 @@ func (o *okuma) gocler(ctx context.Context, g akis.Girdi, main, prod, kaynak haz
 	ekle := func(s string, a gocAgaci) (akis.Goc, error) {
 		x, err := o.goc(ctx, s, a, raporlar)
 		if err != nil {
-			return x, fmt.Errorf("göç %s: %w", s, err)
+			return x, gocte("Göç "+s, err)
 		}
 		_, kaynakta := aday.ileri[s]
 		x.KaynaktaYok = !kaynakta
@@ -167,7 +171,7 @@ func (o *okuma) gocler(ctx context.Context, g akis.Girdi, main, prod, kaynak haz
 	}
 	// Son doğrulanmış yayından beri dala giren göçleri veritabanı almış da almamış da olabilir. Taban dalın son göçünü
 	// aşamaz: dal geri alınmışsa veritabanı daha yenidir ama kaynak kaldığı yeri dalın göçlerinde arar.
-	taban := min(yayinlar[len(yayinlar)-1].agac.son(), p.ProductionSon)
+	taban := min(yayinlar[dogrulanan].agac.son(), p.ProductionSon)
 	arada := map[string]gocAgaci{}
 	for _, y := range yayinlar {
 		for _, s := range y.agac.surumler() {
@@ -189,7 +193,7 @@ func (o *okuma) gocler(ctx context.Context, g akis.Girdi, main, prod, kaynak haz
 
 	// Yarım kalmış yayın varsa sunucuda dalın ucu değil, ondan önceki yayınlardan biri çalışıyor olabilir.
 	p.OncekiAcilir = true
-	for _, belge := range slices.Compact(belgeler(yayinlar)) {
+	for _, belge := range slices.Compact(belgeler(yayinlar[:dogrulanan+1])) {
 		acilir, err := o.yeniSemaylaAcilir(ctx, belge)
 		if err != nil {
 			return nil, nil, err
@@ -197,11 +201,12 @@ func (o *okuma) gocler(ctx context.Context, g akis.Girdi, main, prod, kaynak haz
 		p.OncekiAcilir = p.OncekiAcilir && acilir
 	}
 	if p.Var() && !p.OncekiAcilir {
-		return nil, nil, errors.New("production'daki imajın kendisinden yeni şemayla açıldığı kaynağından doğrulanamadı")
+		return nil, nil, kapi.Acik("Production'daki imajın kendisinden yeni şemayla açıldığı doğrulanamadı: ürünün göç belgesi bunu söylemiyor. "+
+			"Belge bu göçü taşımayan bir yayınla production'a çıkarılır ya da ürün tablosundaki cümle belgeye uydurulur.", nil)
 	}
 	if len(eksik) > 0 { // Veritabanında kaynağın tanımadığı göçler var ya da olabilir.
 		if acilir, err := o.yeniSemaylaAcilir(ctx, aday.belge); err != nil || !acilir {
-			return nil, nil, errors.Join(err, errors.New("kaynağın kendisinden yeni şemayla açıldığı doğrulanamadı"))
+			return nil, nil, kapi.Acik("Veritabanında kaynağın tanımadığı göçler olabilir ve kaynağın kendisinden yeni şemayla açıldığı doğrulanamadı. Daha yeni bir kaynak seçilir.", err)
 		}
 	}
 	if p.Yasak, err = o.yasakGocler(ctx, g.YasakGoc, main, slices.Concat(aday.surumler(), yayinda.surumler(), slices.Collect(maps.Keys(arada)))); err != nil {
@@ -224,9 +229,9 @@ func (o *okuma) goc(ctx context.Context, s string, a gocAgaci, raporlar []raporK
 	x.Goc = plan.Goc{Surum: s, SHA256: fmt.Sprintf("%x", sha256.Sum256(b)), Kilit: r.Kilit, Agir: x.LintDisi || len(r.Lint.Istisnalar) > 0}
 	switch {
 	case r.Dosya != a.ileri[s].Yol || r.SHA256 != x.SHA256:
-		return x, errors.New("dosya göç denetiminin gördüğü değil")
+		return x, kapi.Acik("dosya göç denetiminin gördüğü dosya değil. "+denetimYenile, nil)
 	case r.KilitHatasi != nil || r.Lint.Sonuc != "gecti" && !x.LintDisi:
-		return x, errors.New("göç denetiminden geçmemiş")
+		return x, kapi.Acik("göç denetiminden geçmemiş. Migrations koşusunun özetindeki hata düzeltilir.", nil)
 	}
 	for _, i := range r.Lint.Istisnalar {
 		x.Istisnalar = append(x.Istisnalar, fmt.Sprintf("%s: %s", strings.Join(i.Kurallar, ", "), i.Gerekce))
@@ -239,16 +244,19 @@ func (o *okuma) goc(ctx context.Context, s string, a gocAgaci, raporlar []raporK
 // bulmuş olmalı ve okunan metin denetlenen metin olmalı.
 func (o *okuma) dogrulama(ctx context.Context, x agacKaydi, r raporGocu) (string, error) {
 	if x.SHA == "" || r.Dogrulama == nil {
-		return "", errors.New("doğrulama dosyası yok (<sürüm>.verify.sql)")
+		return "", kapi.Acik("doğrulama dosyası (<sürüm>.verify.sql) yok. Dosya bir PR ile eklenir, sonra yeni kaynak seçilir.", nil)
 	}
 	b, err := o.dosya(ctx, x.SHA)
 	if err != nil {
 		return "", err
 	}
 	if r.Dogrulama.Sonuc != "gecti" || r.Dogrulama.Dosya != x.Yol || r.Dogrulama.SHA256 != fmt.Sprintf("%x", sha256.Sum256(b)) {
-		return "", errors.New("doğrulama dosyası göç denetiminden geçen dosya değil")
+		return "", kapi.Acik("doğrulama dosyası göç denetiminden geçen dosya değil. Migrations koşusunun özetindeki hata düzeltilir.", nil)
 	}
-	return string(b), plan.DogrulamaDenetle(string(b))
+	if err := plan.DogrulamaDenetle(string(b)); err != nil {
+		return "", kapi.Acik("doğrulama dosyası ajanın kabul ettiği biçimde değil. Kuralları agent/README.md anlatır.", err)
+	}
+	return string(b), nil
 }
 
 func (o *okuma) yasakGocler(ctx context.Context, yasak []string, main hazirlik.Commit, yayinin []string) ([]plan.YasakGoc, error) {
@@ -263,15 +271,15 @@ func (o *okuma) yasakGocler(ctx context.Context, yasak []string, main hazirlik.C
 	var l []plan.YasakGoc
 	for _, s := range yasak {
 		if slices.Contains(yayinin, s) {
-			return nil, fmt.Errorf("yasak göç %s bu yayında ya da production'da", s)
+			return nil, kapi.Acik("Yasak göç "+s+" seçilen kaynakta ya da production'da. Onu taşımayan daha eski bir kaynak seçilir.", nil)
 		}
 		r, err := o.raporda(ctx, s, raporlar)
 		if err != nil {
-			return nil, fmt.Errorf("yasak göç %s: %w", s, err)
+			return nil, gocte("Yasak göç "+s, err)
 		}
 		m, err := o.dogrulama(ctx, a.dogrulama[s], r)
 		if err != nil {
-			return nil, fmt.Errorf("yasak göç %s: %w", s, err)
+			return nil, gocte("Yasak göç "+s, err)
 		}
 		l = append(l, plan.YasakGoc{Surum: s, Dogrulama: m})
 	}
@@ -291,7 +299,18 @@ func (o *okuma) yeniSemaylaAcilir(ctx context.Context, belge string) (bool, erro
 		return false, nil
 	}
 	b, err := o.dosya(ctx, belge)
-	return bytes.Contains(b, []byte(o.urun.Goc.Cumle)), err
+	return strings.Contains(tekBosluk(string(b)), tekBosluk(o.urun.Goc.Cumle)), err
+}
+
+// tekBosluk satır kırılmasını ve girintiyi tek boşluğa indirir. Belge yeniden sarılınca cümle aynı kalır.
+func tekBosluk(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+// gocte açık nedenin başına göçü yazar.
+func gocte(goc string, err error) error {
+	if neden := kapi.AcikNeden(err); neden != "" {
+		return kapi.Acik(goc+": "+neden, err)
+	}
+	return err
 }
 
 // dosya bir git nesnesinin baytlarını okur ve adının içeriğe ait olduğunu denetler.
@@ -325,22 +344,37 @@ type yayin struct {
 // buradan görmek mümkün değildir, onu ajan yakalar: veritabanı planın beklediği sürümde değilse hazırlık durur.
 //
 // Göçler geri alınmadığından, dal geri alındıysa veritabanı önceki yayının göçlerini de taşır. Bu yüzden önceki yayının
-// göçlerini taşımayan bir yayında durulmaz.
-func (o *okuma) sonYayinlar(ctx context.Context, prod hazirlik.Commit, uc gocAgaci) ([]yayin, error) {
+// göçlerini taşımayan bir yayında durulmaz ve daha geride bir geri alma varsa ondan önceki yayına kadar inilir. dogrulanan
+// durulan yayının sırasıdır.
+func (o *okuma) sonYayinlar(ctx context.Context, prod hazirlik.Commit, uc gocAgaci) (sonuc []yayin, dogrulanan int, err error) {
 	var l []gitCommit
 	if err := o.al(ctx, fmt.Sprintf("/commits?sha=%s&per_page=%d", prod.SHA, sayfaBoyu), &l); err != nil {
-		return nil, fmt.Errorf("production geçmişi okunamadı: %w", err)
+		return nil, 0, fmt.Errorf("production geçmişi okunamadı: %w", err)
 	}
 	indeks := map[string]gitCommit{}
 	for _, c := range l {
 		indeks[c.SHA] = c
 	}
-	var sonuc []yayin
+	// geriAlmaVar sha'dan geriye, bakılacak yayınlar arasında bir geri alma olduğunu söyler.
+	geriAlmaVar := func(sha string) bool {
+		for range enCokYayin - len(sonuc) {
+			c := indeks[sha]
+			if strings.HasPrefix(c.Commit.Mesaj, "Geri alma: ") {
+				return true
+			}
+			if len(c.Ebeveynler) == 0 {
+				break
+			}
+			sha = c.Ebeveynler[0].SHA
+		}
+		return false
+	}
+	dogrulanan = -1
 	agac, sha := uc, prod.SHA
 	for len(sonuc) < enCokYayin {
 		c := indeks[sha]
 		if c.SHA == "" {
-			return nil, errors.New("production geçmişi eksik")
+			return nil, 0, errors.New("production geçmişi eksik")
 		}
 		y := yayin{agac: agac}
 		if m := reKaynak.FindStringSubmatch(c.Commit.Mesaj); m != nil {
@@ -348,26 +382,38 @@ func (o *okuma) sonYayinlar(ctx context.Context, prod hazirlik.Commit, uc gocAga
 		}
 		sonuc = append(sonuc, y)
 		konu, _, _ := strings.Cut(c.Commit.Mesaj, "\n")
-		tamam, err := o.sunucudaDogrulandi(ctx, konu)
-		if err != nil {
-			return nil, err
+		tamam := dogrulanan >= 0
+		if !tamam {
+			if tamam, err = o.sunucudaDogrulandi(ctx, konu); err != nil {
+				return nil, 0, err
+			}
 		}
 		if len(c.Ebeveynler) == 0 {
-			return sonuc, nil
+			if dogrulanan < 0 {
+				dogrulanan = len(sonuc) - 1
+			}
+			return sonuc, dogrulanan, nil
 		}
 		sha = c.Ebeveynler[0].SHA
 		onceki := indeks[sha].Commit.Agac.SHA
 		if !gecerliSHA(onceki) {
-			return nil, errors.New("production geçmişi eksik")
+			return nil, 0, errors.New("production geçmişi eksik")
 		}
 		if agac, err = o.gocAgaci(ctx, onceki); err != nil {
-			return nil, err
+			return nil, 0, err
 		}
-		if tamam && len(y.agac.disinda(agac)) == 0 {
-			return sonuc, nil
+		if dogrulanan < 0 && tamam && len(y.agac.disinda(agac)) == 0 {
+			dogrulanan = len(sonuc) - 1
+		}
+		if dogrulanan >= 0 && len(y.agac.disinda(agac)) == 0 && !geriAlmaVar(sha) {
+			return sonuc, dogrulanan, nil
 		}
 	}
-	return nil, fmt.Errorf("son %d yayının hiçbiri sunucuda doğrulanmamış", enCokYayin)
+	if dogrulanan < 0 {
+		return nil, 0, kapi.Acik(fmt.Sprintf("Production dalının son %d yayınının hiçbiri sunucuda doğrulanmış görünmüyor. "+
+			"Dağıtım kayıtlarındaki son durumlara bakılır, yarım kalan yayın kurtarılır.", enCokYayin), nil)
+	}
+	return sonuc, dogrulanan, nil
 }
 
 // sunucudaDogrulandi bu hattın yayınını dağıtım kaydından okur. Kaydı bulunamayan yayın doğrulanmamış sayılır.
@@ -381,27 +427,42 @@ func (o *okuma) sunucudaDogrulandi(ctx context.Context, konu string) (bool, erro
 		return false, errors.New("yayının koşu numarası okunamadı")
 	}
 	i := o.istemci(politika.Depo)
-	if o.kayitlar == nil {
-		if o.kayitlar, err = i.Dagitimlar(ctx, politika.OrtamProduction); err != nil {
-			return false, errors.New("dağıtım kayıtları okunamadı")
-		}
+	id, err := o.yayinKaydi(ctx, i, kosu)
+	if err != nil || id == 0 {
+		return false, err
 	}
-	for _, d := range o.kayitlar {
-		var y kayit.Yuk
-		if d.Olusturan.Login != politika.YayinBot || d.Olusturan.Tur != "Bot" || json.Unmarshal(d.Yuk, &y) != nil || y.Kosu != kosu {
-			continue
+	durumlar, err := i.DagitimDurumlari(ctx, id)
+	if err != nil {
+		return false, errors.New("dağıtım durumları okunamadı")
+	}
+	return slices.ContainsFunc(durumlar, func(s github.DagitimDurumu) bool {
+		return s.Olusturan.Login == politika.AjanBot && s.Olusturan.Tur == "Bot" && s.Durum == "success"
+	}), nil
+}
+
+// yayinKaydi koşunun en yeni dağıtım kaydıdır, yoksa 0. Aynı koşunun yeniden denemesi ayrı bir kayıt açar ve önceki
+// denemenin başarısı onu doğrulamaz. Kayıtlar en yeniden eskiye gelir.
+func (o *okuma) yayinKaydi(ctx context.Context, i *github.Istemci, kosu int64) (int64, error) {
+	for s := range enCokKayitSayfasi {
+		if s == len(o.kayitlar) {
+			sayfa, err := i.DagitimSayfasi(ctx, politika.OrtamProduction, s+1)
+			if err != nil {
+				return 0, errors.New("dağıtım kayıtları okunamadı")
+			}
+			o.kayitlar = append(o.kayitlar, sayfa)
 		}
-		durumlar, err := i.DagitimDurumlari(ctx, d.ID)
-		if err != nil {
-			return false, errors.New("dağıtım durumları okunamadı")
-		}
-		for _, s := range durumlar {
-			if s.Olusturan.Login == politika.AjanBot && s.Olusturan.Tur == "Bot" && s.Durum == "success" {
-				return true, nil
+		var en int64
+		for _, d := range o.kayitlar[s] {
+			var y kayit.Yuk
+			if d.Olusturan.Login == politika.YayinBot && d.Olusturan.Tur == "Bot" && json.Unmarshal(d.Yuk, &y) == nil && y.Kosu == kosu {
+				en = max(en, d.ID)
 			}
 		}
+		if en != 0 || len(o.kayitlar[s]) < sayfaBoyu {
+			return en, nil
+		}
 	}
-	return false, nil
+	return 0, nil
 }
 
 // gocRaporu ortak göç denetiminin raporudur (goc-denetimi.json).
@@ -471,7 +532,7 @@ func (o *okuma) raporda(ctx context.Context, surum string, raporlar []raporKayna
 			}
 		}
 	}
-	return raporGocu{}, errors.Join(errors.New("göç denetiminin raporunda yok"), hata)
+	return raporGocu{}, kapi.Acik("göç denetiminin raporunda yok. "+denetimYenile, hata)
 }
 
 func (o *okuma) mainRaporu(ctx context.Context, sha string) (*gocRaporu, error) {
@@ -502,19 +563,19 @@ func (o *okuma) gocRaporu(ctx context.Context, sha string, kosu int64) (*gocRapo
 		}
 	}
 	if y.ID == 0 {
-		return nil, errors.New("göç denetiminin raporu yok ya da süresi dolmuş")
+		return nil, kapi.Acik("Kaynağın göç denetimi raporu yok ya da süresi dolmuş (90 gün). "+denetimYenile, nil)
 	}
 	b, err := i.YapitDosyasi(ctx, y.ID, gocRaporuAdi+".json", enCokRapor)
 	if err != nil {
-		return nil, errors.New("göç denetiminin raporu indirilemedi")
+		return nil, kapi.Acik("Kaynağın göç denetimi raporu indirilemedi. İş akışı yeniden başlatılır.", err)
 	}
 	var r gocRaporu
 	if json.Unmarshal(b, &r) != nil || r.Surum != 1 || r.Depo != o.urun.Depo() || r.Olay != "push" || r.Deneme != nil || r.BasSHA != sha ||
 		r.Motor != "golang-migrate" || r.Dizin+"/" != o.urun.Goc.Dizin {
-		return nil, errors.New("göç denetiminin raporu bu kaynağın değil")
+		return nil, kapi.Acik("Göç denetiminin raporu bu kaynağın değil ya da biçimi tanınmıyor. Ürünün Migrations iş akışındaki sürüm ile bu deponun beklediği karşılaştırılır.", nil)
 	}
 	if r.Sonuc != "gecti" || r.Degismezlik.Sonuc != "gecti" || r.Sira.Sonuc != "gecti" {
-		return nil, errors.New("göç denetimi geçmemiş")
+		return nil, kapi.Acik("Kaynağın göç denetimi geçmemiş. Migrations koşusunun özetindeki hata düzeltilir.", nil)
 	}
 	return &r, nil
 }

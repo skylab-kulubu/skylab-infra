@@ -21,7 +21,7 @@ import (
 
 var (
 	// Okuyucunun ham hatası public iş özetine ya da günlüğüne taşınmaz.
-	// Yanına yalnız duran kapının sabit listedeki adı eklenir.
+	// Yanına yalnız duran kapının sabit listedeki adı ve varsa açık nedeni eklenir.
 	ErrKanit = errors.New("ürünün kapsamı, testleri, imaj kanıtı veya sandbox doğrulanamadı")
 	// ErrDegisiklikYok bir arıza değildir, plan işi bu durumda başarıyla biter.
 	ErrDegisiklikYok = hazirlik.ErrDegisiklikYok
@@ -140,6 +140,9 @@ func hesapla(ctx context.Context, g Girdi, o Okuyucu, ortam string, zaman time.T
 		}
 	}
 	if ad := kapi.Adi(err); ad != "" {
+		if neden := kapi.AcikNeden(err); neden != "" {
+			return Cikti{}, fmt.Errorf("%w (duran kapı: %s). %s", ErrKanit, ad, neden)
+		}
 		return Cikti{}, fmt.Errorf("%w (duran kapı: %s)", ErrKanit, ad)
 	}
 	if err != nil || ctx.Err() != nil || len(kanitlar) != len(g.Urunler) {
@@ -266,7 +269,8 @@ const gocluGeriAlma = "**Beklenen kesinti** · Eski kopya, göçler bitip yeni k
 	"Göç, dokunduğu tabloyu kilitlediği sürece o tabloyu kullanan istekler bekler. Ağır göçte bu uzun sürebilir.\n\n" +
 	"**Geri alma planı** · Yayın göç taşıdığı için yeni imaj sunucuda tutmazsa ajan önceki imaja **kendiliğinden dönmez**. " +
 	"Durur, adımları dağıtım kaydına, komutların tamamını sunucuya yazar. Bir kişi oradan sürdürür. Göçler geri alınmaz. " +
-	"Önceki imajın yeni şemayla açıldığı kendi kaynağından doğrulandı. Yayından önce veritabanının şifreli dökümü alınır. " +
+	"Önceki imajın yeni şemayla **açıldığı** kendi kaynağından doğrulandı, sorgularının çalıştığı doğrulanmadı: " +
+	"sütun, tablo ya da işlev kaldıran bir göçten sonra önceki imaj açılsa da hata verebilir. Yayından önce veritabanının şifreli dökümü alınır. " +
 	"Sonradan geri almak için iş akışı `geri_al` ile çalıştırılır.\n"
 
 // gocMetni ürünün göçlerini ve göç denetiminin sonuçlarını listeler. Gerekçeler göç dosyasından gelir.

@@ -14,6 +14,7 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -65,6 +66,8 @@ type goclu struct {
 	main, production []gocluCommit // Eskiden yeniye.
 	raporlar         map[string]map[string]any
 	kayitlar         map[int64]string // Koşu → ajanın yazdığı son durum.
+	ikinciDeneme     map[int64]string // Koşu → yeniden denemesinin kaydındaki durum.
+	baskaKayit       int              // Bu ürünün kayıtlarından yeni, başka yayınların kayıtları.
 	migrations       string           // Migrations koşusunun sonucu.
 	yapitlar         []map[string]any // Boşsa her commit'in tek raporu.
 	kosan, etiketli  string
@@ -81,7 +84,7 @@ func yeniDosyalar(o map[string]string, ek ...string) map[string]string {
 }
 
 func yeniGoclu(t *testing.T) *goclu {
-	belge := "Veritabanı imajdan büyük ve kirli değilse imaj hiçbir migration uygulamadan açılır.\n"
+	belge := "Veritabanı imajdan büyük ve kirli\n  değilse imaj hiçbir migration uygulamadan açılır.\n" // Cümle satır ortasında bölünmüş.
 	m0 := map[string]string{"main.go": "0", "docs/database-migrations.md": belge, gocDizin + "embed.go": "package migrations",
 		gocYolu(eskiGoc): "SELECT 0;", gocDizin + eskiGoc + "_ornek.down.sql": "SELECT 1;"}
 	m1 := yeniDosyalar(m0, "main.go", "1")
@@ -182,7 +185,8 @@ func (g *goclu) RoundTrip(r *http.Request) (*http.Response, error) {
 		g.t.Errorf("beklenmeyen adres %s", r.URL.Host)
 	}
 	if yol, ok := strings.CutPrefix(r.URL.Path, "/repos/skylab-kulubu/skylab-infra"); ok {
-		return g.platform(yol)
+		sayfa, _ := strconv.Atoi(r.URL.Query().Get("page"))
+		return g.platform(yol, sayfa)
 	}
 	yol, _ := strings.CutPrefix(r.URL.Path, "/repos/skylab-kulubu/skynotify-backend")
 	q := r.URL.Query()
@@ -334,14 +338,30 @@ func (g *goclu) isler(id string) (*http.Response, error) {
 	return yanit(map[string]any{"total_count": len(l), "jobs": l})
 }
 
-func (g *goclu) platform(yol string) (*http.Response, error) {
+func (g *goclu) platform(yol string, sayfa int) (*http.Response, error) {
 	if yol == "/deployments" {
+		// En yeni önce, sayfada 100. Başka ürünlerin kayıtları (baskaKayit) aradadır.
 		l := []any{}
-		for _, k := range slices.Sorted(maps.Keys(g.kayitlar)) {
-			l = append(l, map[string]any{"id": k * 10, "creator": map[string]any{"login": "skylab-release[bot]", "type": "Bot"},
-				"payload": map[string]any{"surum": 1, "kosu": k, "deneme": 1, "plan_sha256": strings.Repeat("a", 64)}})
+		kayit := func(id, kosu, deneme int64) {
+			l = append(l, map[string]any{"id": id, "creator": map[string]any{"login": "skylab-release[bot]", "type": "Bot"},
+				"payload": map[string]any{"surum": 1, "kosu": kosu, "deneme": deneme, "plan_sha256": strings.Repeat("a", 64)}})
 		}
-		return yanit(l)
+		for i := range g.baskaKayit {
+			kayit(int64(1_000_000-i), int64(500_000-i), 1)
+		}
+		for _, k := range slices.Backward(slices.Sorted(maps.Keys(g.kayitlar))) {
+			if g.ikinciDeneme[k] != "" {
+				kayit(k*10+1, k, 2)
+			}
+			kayit(k*10, k, 1)
+		}
+		bas := (sayfa - 1) * 100
+		return yanit(l[min(bas, len(l)):min(bas+100, len(l))])
+	}
+	for k, durum := range g.ikinciDeneme {
+		if yol == fmt.Sprintf("/deployments/%d/statuses", k*10+1) {
+			return yanit([]any{map[string]any{"state": durum, "creator": map[string]any{"login": "skylab-deployer[bot]", "type": "Bot"}}})
+		}
 	}
 	for k, durum := range g.kayitlar {
 		if yol == fmt.Sprintf("/deployments/%d/statuses", k*10) {
@@ -418,6 +438,27 @@ func TestGocListesi(t *testing.T) {
 			g.yayinla("Yayın", "m2", "900")
 			g.kayitlar[900] = "failure"
 		}, var_: []string{"sunucuda doğrulanmadı"}},
+		// İkinci deneme aynı koşu numarasını taşır. İlkinin başarısı onu doğrulamaz.
+		"aynı koşunun ikinci denemesi yarım kalmış": {kaynak: "m3", son: birGoc, yeni: ikiGoc, arada: birGoc, taban: eskiGoc, boz: func(g *goclu, _ *akis.Girdi) {
+			g.yayinla("Yayın", "m2", "900")
+			g.kayitlar[900], g.ikinciDeneme = "success", map[int64]string{900: "failure"}
+		}},
+		"kayıt başka ürünlerin 250 kaydının gerisinde": {kaynak: "m3", son: birGoc, yeni: ikiGoc, boz: func(g *goclu, _ *akis.Girdi) {
+			g.yayinla("Yayın", "m2", "900")
+			g.kayitlar[900], g.baskaKayit = "success", 250
+		}},
+		// Veritabanı ilk yayının son göçünde kalır, aradaki iki yayın doğrulanmış olsa da.
+		"büyük yayın, geri alma, küçük yayın": {kaynak: "m3", son: birGoc, arada: ikiGoc + "-", taban: birGoc, boz: func(g *goclu, _ *akis.Girdi) {
+			// İkinci göç m4'e kayar, m3 göç taşımaz.
+			m3, m4 := &g.main[len(g.main)-1], g.commit("m3")
+			m4.ad, m4.konu, m4.ebeveyn = "m4", "feat: örnek 4 (#13)", "m3"
+			m3.dosyalar = yeniDosyalar(g.commit("m2").dosyalar, "main.go", "göçsüz")
+			g.main = append(g.main, m4)
+			g.yayinla("Yayın", "m4", "900")
+			g.yayinla("Geri alma", "m1", "901")
+			g.yayinla("Yayın", "m2", "902")
+			g.kayitlar[900], g.kayitlar[901], g.kayitlar[902] = "success", "success", "success"
+		}},
 		"önceki yayının kaydı yok": {kaynak: "m3", son: birGoc, yeni: ikiGoc, arada: birGoc, taban: eskiGoc, boz: func(g *goclu, _ *akis.Girdi) {
 			g.yayinla("Yayın", "m2", "900")
 		}},
@@ -489,56 +530,57 @@ func TestGocListesi(t *testing.T) {
 func TestGocKanitiEksikseDurur(t *testing.T) {
 	type n = map[string]any
 	for ad, d := range map[string]struct {
-		boz  func(*goclu)
-		kapi kapi.Kapi
+		boz   func(*goclu)
+		kapi  kapi.Kapi
+		neden string
 	}{
-		"denetim koşmamış":         {func(g *goclu) { g.migrations = "" }, kapi.Test},
-		"denetim kırmızı":          {func(g *goclu) { g.migrations = "failure" }, kapi.Goc},
-		"rapor yok":                {func(g *goclu) { g.yapitlar = []n{} }, kapi.Goc},
-		"raporun süresi dolmuş":    {func(g *goclu) { g.yapitlar = []n{{"id": 7, "name": "goc-denetimi", "expired": true}} }, kapi.Goc},
-		"başka yapıt":              {func(g *goclu) { g.yapitlar = []n{{"id": 7, "name": "baska", "expired": false}} }, kapi.Goc},
-		"rapor kırmızı":            {func(g *goclu) { g.raporlar["m3"]["sonuc"] = "kaldi" }, kapi.Goc},
-		"rapor başka commit'in":    {func(g *goclu) { g.raporlar["m3"]["bas_sha"] = adSHA("m2") }, kapi.Goc},
-		"rapor PR'dan":             {func(g *goclu) { g.raporlar["m3"]["olay"] = "pull_request" }, kapi.Goc},
-		"rapor başka depodan":      {func(g *goclu) { g.raporlar["m3"]["depo"] = "skylab-kulubu/baska" }, kapi.Goc},
-		"rapor deneme":             {func(g *goclu) { g.raporlar["m3"]["deneme"] = "sahne" }, kapi.Goc},
-		"rapor biçimi yeni":        {func(g *goclu) { g.raporlar["m3"]["surum"] = 2 }, kapi.Goc},
-		"göç raporda yok":          {func(g *goclu) { g.raporlar["m3"]["goc_listesi"] = []any{} }, kapi.Goc},
-		"göç rapordakinden farklı": {func(g *goclu) { g.rapor("m3", ikiGoc)["sha256"] = strings.Repeat("0", 64) }, kapi.Goc},
-		"kilit başlığı hatalı":     {func(g *goclu) { g.rapor("m3", ikiGoc)["kilit_hatasi"] = "boş" }, kapi.Goc},
-		"doğrulama dosyası yok":    {func(g *goclu) { delete(g.main[3].dosyalar, dogrulamaYolu(ikiGoc)); delete(g.raporlar, "m3") }, kapi.Goc},
-		"doğrulama denetlenmemiş":  {func(g *goclu) { g.rapor("m3", ikiGoc)["dogrulama"] = nil }, kapi.Goc},
-		"doğrulama kalmış":         {func(g *goclu) { g.rapor("m3", ikiGoc)["dogrulama"].(n)["sonuc"] = "kaldi" }, kapi.Goc},
+		"denetim koşmamış":         {func(g *goclu) { g.migrations = "" }, kapi.Test, ""},
+		"denetim kırmızı":          {func(g *goclu) { g.migrations = "failure" }, kapi.Goc, "yeşil değil"},
+		"rapor yok":                {func(g *goclu) { g.yapitlar = []n{} }, kapi.Goc, "raporu yok ya da süresi dolmuş"},
+		"raporun süresi dolmuş":    {func(g *goclu) { g.yapitlar = []n{{"id": 7, "name": "goc-denetimi", "expired": true}} }, kapi.Goc, "raporu yok ya da süresi dolmuş"},
+		"başka yapıt":              {func(g *goclu) { g.yapitlar = []n{{"id": 7, "name": "baska", "expired": false}} }, kapi.Goc, "raporu yok ya da süresi dolmuş"},
+		"rapor kırmızı":            {func(g *goclu) { g.raporlar["m3"]["sonuc"] = "kaldi" }, kapi.Goc, "denetimi geçmemiş"},
+		"rapor başka commit'in":    {func(g *goclu) { g.raporlar["m3"]["bas_sha"] = adSHA("m2") }, kapi.Goc, "raporu bu kaynağın değil"},
+		"rapor PR'dan":             {func(g *goclu) { g.raporlar["m3"]["olay"] = "pull_request" }, kapi.Goc, "raporu bu kaynağın değil"},
+		"rapor başka depodan":      {func(g *goclu) { g.raporlar["m3"]["depo"] = "skylab-kulubu/baska" }, kapi.Goc, "raporu bu kaynağın değil"},
+		"rapor deneme":             {func(g *goclu) { g.raporlar["m3"]["deneme"] = "sahne" }, kapi.Goc, "raporu bu kaynağın değil"},
+		"rapor biçimi yeni":        {func(g *goclu) { g.raporlar["m3"]["surum"] = 2 }, kapi.Goc, "raporu bu kaynağın değil"},
+		"göç raporda yok":          {func(g *goclu) { g.raporlar["m3"]["goc_listesi"] = []any{} }, kapi.Goc, "Göç 20261228100000: göç denetiminin raporunda yok"},
+		"göç rapordakinden farklı": {func(g *goclu) { g.rapor("m3", ikiGoc)["sha256"] = strings.Repeat("0", 64) }, kapi.Goc, "gördüğü dosya değil"},
+		"kilit başlığı hatalı":     {func(g *goclu) { g.rapor("m3", ikiGoc)["kilit_hatasi"] = "boş" }, kapi.Goc, "denetiminden geçmemiş"},
+		"doğrulama dosyası yok":    {func(g *goclu) { delete(g.main[3].dosyalar, dogrulamaYolu(ikiGoc)); delete(g.raporlar, "m3") }, kapi.Goc, "Göç 20261228110000: doğrulama dosyası (<sürüm>.verify.sql) yok"},
+		"doğrulama denetlenmemiş":  {func(g *goclu) { g.rapor("m3", ikiGoc)["dogrulama"] = nil }, kapi.Goc, "doğrulama dosyası (<sürüm>.verify.sql) yok"},
+		"doğrulama kalmış":         {func(g *goclu) { g.rapor("m3", ikiGoc)["dogrulama"].(n)["sonuc"] = "kaldi" }, kapi.Goc, "geçen dosya değil"},
 		"doğrulama başka metin": {func(g *goclu) {
 			g.rapor("m3", ikiGoc)["dogrulama"].(n)["sha256"] = strings.Repeat("0", 64)
-		}, kapi.Goc},
-		"içerik git nesnesi değil": {func(g *goclu) { g.bozDosya = dogrulamaYolu(ikiGoc) }, kapi.Goc},
+		}, kapi.Goc, "geçen dosya değil"},
+		"içerik git nesnesi değil": {func(g *goclu) { g.bozDosya = dogrulamaYolu(ikiGoc) }, kapi.Goc, "GitHub'dan okunamadı"},
 		"production'daki göç değişmiş": {func(g *goclu) {
 			g.main[3].dosyalar[gocYolu(eskiGoc)] = "SELECT 2;"
-		}, kapi.Goc},
-		"production'daki göç silinmiş": {func(g *goclu) { delete(g.main[3].dosyalar, gocYolu(eskiGoc)) }, kapi.Goc},
-		"tanınmayan göç dosyası":       {func(g *goclu) { g.main[3].dosyalar[gocDizin+"elle.sql"] = "SELECT 1;" }, kapi.Goc},
+		}, kapi.Goc, "production'a çıktıktan sonra değişmiş"},
+		"production'daki göç silinmiş": {func(g *goclu) { delete(g.main[3].dosyalar, gocYolu(eskiGoc)) }, kapi.Goc, "kaynakta yok"},
+		"tanınmayan göç dosyası":       {func(g *goclu) { g.main[3].dosyalar[gocDizin+"elle.sql"] = "SELECT 1;" }, kapi.Goc, "adı kurala uymayan"},
 		"eski imajın yeni şemayla açıldığı yazmıyor": {func(g *goclu) {
 			g.production[0].dosyalar = yeniDosyalar(g.production[0].dosyalar, "docs/database-migrations.md", "Başka.")
 			g.main[1].dosyalar = g.production[0].dosyalar
-		}, kapi.Goc},
+		}, kapi.Goc, "göç belgesi bunu söylemiyor"},
 		"yarım yayından önceki imajın yeni şemayla açıldığı yazmıyor": {func(g *goclu) {
 			g.production[0].dosyalar = yeniDosyalar(g.production[0].dosyalar, "docs/database-migrations.md", "Başka.")
 			g.main[1].dosyalar = g.production[0].dosyalar
 			g.yayinla("Yayın", "m2", "900")
-		}, kapi.Goc},
+		}, kapi.Goc, "göç belgesi bunu söylemiyor"},
 		"production'ın geçmişi çok geride doğrulanmış": {func(g *goclu) {
 			for i := range enCokYayin {
 				g.yayinla("Yayın", "m1", fmt.Sprint(900+i))
 			}
-		}, kapi.Goc},
-		"göç incelenmemiş": {func(g *goclu) { g.etiketli = "" }, kapi.Etiket},
+		}, kapi.Goc, "son 20 yayınının"},
+		"göç incelenmemiş": {func(g *goclu) { g.etiketli = "" }, kapi.Etiket, ""},
 		"production'dakinden eski numara": {func(g *goclu) {
 			for _, c := range g.main[2:] {
 				c.dosyalar[gocYolu("20261220000000")], c.dosyalar[dogrulamaYolu("20261220000000")] = "SELECT 3;", dogrulamaMetni("20261220000000")
 			}
 			clear(g.raporlar)
-		}, kapi.Goc},
+		}, kapi.Goc, "eski numaralı"},
 	} {
 		t.Run(ad, func(t *testing.T) {
 			g := yeniGoclu(t)
@@ -552,8 +594,17 @@ func TestGocKanitiEksikseDurur(t *testing.T) {
 			if err == nil || k != nil || kapi.Bul(err) != d.kapi {
 				t.Fatalf("hata %v, kapı %q", err, kapi.Adi(err))
 			}
-			if _, _, err := g.hazirla(gocluIstek("m3")); err == nil {
+			_, _, err = g.hazirla(gocluIstek("m3"))
+			if err == nil {
 				t.Fatal("plan hazırlandı")
+			}
+			if d.kapi != kapi.Goc {
+				return
+			}
+			// Ekranda neden ve ne yapılacağı yazar. Ayrıntı isteyenin okuyacağı ham hata yazmaz.
+			_, neden, _ := strings.Cut(err.Error(), "(duran kapı: göç). ")
+			if !strings.Contains(neden, d.neden) || d.neden == "" || strings.Count(neden, ". ") < 1 || strings.Contains(neden, "HTTP") {
+				t.Errorf("neden %q", neden)
 			}
 		})
 	}

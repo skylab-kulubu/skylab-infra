@@ -183,11 +183,11 @@ func Denetle(ctx context.Context, o Okuyucu, u urun.Urun, kaynakSHA string, geri
 // GocKosusu main commit'inin başarılı göç denetimi koşusunu bulur.
 func GocKosusu(kosular []Kosu, u urun.Urun, sha string) (int64, error) {
 	k, err := sonKosu(kosular, sha, "main", "Migrations", gocYolu)
-	if err != nil {
-		return 0, err
+	if err == nil && (u.Goc == nil || !basariliIs(k, u.Goc.Is)) {
+		err = errors.New("main koşusunda göç denetimi doğrulanamadı")
 	}
-	if u.Goc == nil || !basariliIs(k, u.Goc.Is) {
-		return 0, errors.New("main koşusunda göç denetimi doğrulanamadı")
+	if err != nil {
+		return 0, kapi.Acik("Kaynağın göç denetimi (Migrations koşusu) yeşil değil. Sürüyorsa bitmesi beklenir, kırmızıysa koşunun özetindeki hata düzeltilir.", err)
 	}
 	return k.ID, nil
 }
