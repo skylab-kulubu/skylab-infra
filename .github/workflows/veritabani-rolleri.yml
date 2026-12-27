@@ -1,0 +1,78 @@
+name: Veritabanı rolleri denemesi
+
+# Yalnız deneme: tek kullanımlık veritabanlarında koşar. Sır ve yazma yetkisi yok; imajlar ve depolar herkese açık.
+on:
+  pull_request:
+    branches: [main]
+    paths: ['db-rol/**', '.github/workflows/veritabani-rolleri.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: veritabani-rolleri-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  sql:
+    name: SQL (PostgreSQL ${{ matrix.pg }}, ${{ matrix.yerel }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        pg: [18, 17]
+        yerel: [C, tr_TR.UTF-8]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: shellcheck
+        run: shellcheck -x -P SCRIPTDIR db-rol/*.sh
+      - name: PostgreSQL ve yerel
+        run: |
+          set -euo pipefail
+          sudo locale-gen tr_TR.UTF-8 >/dev/null
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y >/dev/null
+          sudo apt-get install -y -qq "postgresql-${{ matrix.pg }}" >/dev/null
+      - name: Ürünlerin göç dosyaları
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/kok"
+          for d in core-backend skynotify-backend skymail-backend account-center; do
+            git clone -q --depth 1 "https://github.com/skylab-kulubu/$d" "$RUNNER_TEMP/kok/$d"
+          done
+      - name: Prova
+        env:
+          PG_BIN: /usr/lib/postgresql/${{ matrix.pg }}/bin
+          YEREL: ${{ matrix.yerel }}
+        run: KOK="$RUNNER_TEMP/kok" GECICI="$RUNNER_TEMP" bash db-rol/prova.sh "$YEREL"
+
+  imaj:
+    name: İmaj (${{ matrix.urun }}, PostgreSQL ${{ matrix.pg }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        pg: [18, 17]
+        urun: [core, skynotify, skymail, account-center]
+        include:
+          - { pg: 18, pg_imaj: 'postgres:18@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc' }
+          - { pg: 17, pg_imaj: 'postgres:17@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57' }
+          # taban: bekleyen göçü olan sürüm; eski: göç kipini kapatabilen en eski sürüm
+          - { urun: core, taban: v1.2.0, eski: v1.2.0 }
+          - { urun: skynotify, taban: v1.7.0, eski: v1.7.0 }
+          - { urun: skymail, taban: v1.1.0, eski: v1.2.0 }
+          - { urun: account-center, taban: bos, eski: v1.2.0 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prova
+        env:
+          PG_IMAJ: ${{ matrix.pg_imaj }}
+          URUN: ${{ matrix.urun }}
+          TABAN: ${{ matrix.taban }}
+          ESKI: ${{ matrix.eski }}
+        run: bash db-rol/imaj-provasi.sh "$URUN" "$TABAN" "$ESKI" production
