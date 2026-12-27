@@ -56,7 +56,8 @@ olur() { local ad=$1; shift; if "$@" >"$T/cikti" 2>&1; then gecti "$ad"; : >"$T/
 bitir() { printf '%s %s→%s: geçti %s, kaldı %s\n' "$URUN" "$TABAN" "$YENI" "$GECTI" "$KALDI"; ((KALDI == 0)); exit; }
 sql() { docker exec -i "$AD-pg" psql -X -qAt -U postgres -d "$1" -v ON_ERROR_STOP=1 "${@:2}"; }
 akis() { local c; c=$(db_rol_akis "$1" "$R" "$GT" | sql "$R") && [[ ${c##*$'\n'} == "DB_ROL_TAMAM $1" ]]; }
-kayit() { sql "$R" -c "SELECT md5(string_agg(g::text, ',' ORDER BY g::text)) FROM public.$GT g"; }
+# kayit: göç kaydının satır sayısı ve özeti; boş tabloda da dolu bir değer, okunamazsa hata.
+kayit() { sql "$R" -c "SELECT count(*) || ' satır ' || coalesce(md5(string_agg(g::text, ',' ORDER BY g::text)), 'bos') FROM public.$GT g"; }
 # Uygulama girişlerinin yetki hataları (42501). Günlük satırının başında giriş adı ve hata kodu yazar; ileti dili fark etmez.
 yetki_hatasi() { docker logs "$AD-pg" 2>&1 | grep -c -E " (${R}|${R}_a|${R}_b) 42501 "; }
 # ortam_yaz DOSYA AD=DEĞER…: adres ve parola komut satırına girmez.
@@ -69,6 +70,16 @@ goc() {
     --security-opt no-new-privileges "$2" "${GOC[@]}" >"$T/goc.txt" 2>"$T/goc.err"
   local rc=$?; cat "$T/goc.err" "$T/goc.txt"; rm -f "$T/goc.env"
   ((rc == 0)) && tail -n 1 "$T/goc.txt" | grep -F '"event":"migrations"' | grep -Fq '"ok":true'
+}
+# goc_kaydi degisir|ayni KOMUT…: komut başarılı olmalı, göç kaydı da beklendiği gibi değişmeli ya da aynı kalmalı.
+goc_kaydi() {
+  local bek=$1 k1 k2 olan=ayni; shift
+  k1=$(kayit) || return 1
+  "$@" || return 1
+  k2=$(kayit) || return 1
+  [[ $k1 == "$k2" ]] || olan=degisir
+  echo "göç kaydı: $k1 → $k2, beklenen: $bek"
+  [[ $olan == "$bek" ]]
 }
 # ac İMAJ GİRİŞ PAROLA KİP: uygulamayı açar, imajın kendi sağlık denetimini bekler, arka plan işleri için 30 sn daha tutar.
 ac() {
@@ -132,11 +143,11 @@ fi
 olur 'ayrım' akis ayir
 olur 'denetim' akis denetim
 ((KALDI == 0)) || bitir
-once=$(kayit); h0=$(yetki_hatasi)
-if goc "DATABASE_URL=$(adres "${R}_b" "$PB")" "$(imaj "$YENI")" >"$T/cikti" 2>&1; then kaldi 'uygulama girişiyle göç reddedilmeliydi'; else gecti 'uygulama girişiyle göç reddedilir'; fi
+h0=$(yetki_hatasi)
+reddedilir() { ! goc "$@"; }
+olur 'uygulama girişiyle göç reddedilir, kayıt aynı kalır' goc_kaydi ayni reddedilir "DATABASE_URL=$(adres "${R}_b" "$PB")" "$(imaj "$YENI")"
 # Reddin nedeni yetki olmalı; aynı satır aşağıdaki "yetki hatası yok" sayımının çalıştığını da gösterir.
 if (($(yetki_hatasi) > h0)); then gecti 'red yetki hatasından ve günlükte görünüyor'; else kaldi 'göç yetki dışında bir nedenle durdu'; fi
-if [[ $(kayit) == "$once" ]]; then gecti 'reddedilen göç kayıtta iz bırakmaz'; else kaldi 'reddedilen göç kaydı değiştirdi'; fi
 
 # 3. Göç işi: süreli sahip girişi
 PO=$(openssl rand -hex 32)
@@ -144,9 +155,9 @@ PO=$(openssl rand -hex 32)
 sql postgres <<SQL
 SELECT format('ALTER ROLE $O LOGIN PASSWORD %L VALID UNTIL %L', '$PO', now() + interval '30 minutes') \gexec
 SQL
-olur "göç sahip girişiyle: ${GOC[*]}" goc "DATABASE_MIGRATIONS_URL=$(adres "$O" "$PO")" "$(imaj "$YENI")"
-tail -n 1 "$T/goc.txt" 2>/dev/null | cut -c1-300
-olur 'ikinci kez göç: yapacak iş yok' goc "DATABASE_MIGRATIONS_URL=$(adres "$O" "$PO")" "$(imaj "$YENI")"
+olur "göç sahip girişiyle uygulanır: ${GOC[*]}" goc_kaydi degisir goc "DATABASE_MIGRATIONS_URL=$(adres "$O" "$PO")" "$(imaj "$YENI")"
+tail -n 1 "$T/goc.txt" 2>/dev/null | cut -c1-2500
+olur 'ikinci kez göç: kayıt aynı kalır' goc_kaydi ayni goc "DATABASE_MIGRATIONS_URL=$(adres "$O" "$PO")" "$(imaj "$YENI")"
 sql postgres -c "ALTER ROLE $O NOLOGIN PASSWORD NULL" -c "SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE usename = '$O'" >/dev/null
 olur 'göçten sonra denetim' akis denetim
 
@@ -159,6 +170,6 @@ if ((h1 == h0)); then gecti 'çalışırken yetki hatası yok'; else docker logs
 
 # 5. Geri dönüş
 olur 'geri dönüş' akis geri
-if [[ $URUN == account-center ]]; then olur 'eski düzende göç komutu' goc "DATABASE_URL=$(adres "${R}_a" "$PA")" "$(imaj "$YENI")"
+if [[ $URUN == account-center ]]; then olur 'eski düzende göç komutu' goc_kaydi ayni goc "DATABASE_URL=$(adres "${R}_a" "$PA")" "$(imaj "$YENI")"
 else olur 'eski düzende açılırken göç' ac "$(imaj "$YENI")" "${R}_a" "$PA" apply; fi
 bitir
