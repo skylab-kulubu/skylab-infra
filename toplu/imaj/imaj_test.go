@@ -8,9 +8,11 @@ import (
 	"testing"
 
 	"github.com/skylab-kulubu/skylab-infra/toplu/kapi"
+	"github.com/skylab-kulubu/skylab-infra/toplu/urun"
 )
 
 var (
+	urunu, _    = urun.Bul("skymail-frontend")
 	kaynak      = strings.Repeat("a", 40)
 	production  = strings.Repeat("b", 40)
 	hedef       = "sha256:" + strings.Repeat("c", 64)
@@ -83,13 +85,13 @@ func TestSandboxKaynagiCalistiriyor(t *testing.T) {
 	for _, kosan := range []string{kaynak, yeni, dahaYeni} {
 		s := ornek()
 		s.kosan = kosan
-		if _, err := Denetle(t.Context(), s, kaynak, false, dahaYeni, yeni); err != nil {
+		if _, err := Denetle(t.Context(), s, urunu, kaynak, false, dahaYeni, yeni); err != nil {
 			t.Fatalf("%.7s: %v", kosan, err)
 		}
 	}
 	s := ornek()
 	s.kosan = strings.Repeat("9", 40)
-	if _, err := Denetle(t.Context(), s, kaynak, false, dahaYeni, yeni); kapi.Bul(err) != kapi.Sandbox {
+	if _, err := Denetle(t.Context(), s, urunu, kaynak, false, dahaYeni, yeni); kapi.Bul(err) != kapi.Sandbox {
 		t.Fatalf("eski sandbox kabul edildi: %v", err)
 	}
 }
@@ -109,7 +111,7 @@ func TestGeriAlmadaSandboxBilgi(t *testing.T) {
 	} {
 		s := ornek()
 		d.boz(s)
-		if got, err := Denetle(t.Context(), s, kaynak, true); err != nil || got != (Sonuc{hedef, onceki, d.sorun}) {
+		if got, err := Denetle(t.Context(), s, urunu, kaynak, true); err != nil || got != (Sonuc{HedefOzet: hedef, OncekiOzet: onceki, SandboxSorunu: d.sorun}) {
 			t.Errorf("%s: %v %v", ad, got, err)
 		}
 	}
@@ -119,7 +121,7 @@ func TestGeriAlmadaSandboxBilgi(t *testing.T) {
 	} {
 		s := ornek()
 		boz(s)
-		if _, err := Denetle(t.Context(), s, kaynak, true); err == nil {
+		if _, err := Denetle(t.Context(), s, urunu, kaynak, true); err == nil {
 			t.Errorf("%s: geri alma geçti", ad)
 		}
 	}
@@ -127,41 +129,72 @@ func TestGeriAlmadaSandboxBilgi(t *testing.T) {
 
 func TestKaynakVeTerfiOncesi(t *testing.T) {
 	s := ornek()
-	got, err := Denetle(t.Context(), s, kaynak, false)
+	got, err := Denetle(t.Context(), s, urunu, kaynak, false)
 	if err != nil || got != (Sonuc{HedefOzet: hedef, OncekiOzet: onceki}) {
 		t.Fatalf("plan özeti %v, hata %v", got, err)
 	}
-	if err := TerfiOncesi(t.Context(), s, kaynak, hedef); err != nil {
+	if err := TerfiOncesi(t.Context(), s, urunu, kaynak, hedef); err != nil {
 		t.Fatal(err)
 	}
 	if len(s.kanitlar) != 2 || s.kanitlar[0] != kaynak+" "+hedef || s.kanitlar[1] != s.kanitlar[0] {
 		t.Fatalf("aynı kaynak ve özet tekrar doğrulanmadı: %v", s.kanitlar)
 	}
 	s.imzaHatasi = okumaHatasi
-	if err := TerfiOncesi(t.Context(), s, kaynak, hedef); err == nil || strings.Contains(err.Error(), okumaHatasi.Error()) {
+	if err := TerfiOncesi(t.Context(), s, urunu, kaynak, hedef); err == nil || strings.Contains(err.Error(), okumaHatasi.Error()) {
 		t.Fatalf("ikinci doğrulama hatası: %v", err)
 	}
 	s.imzaHatasi = nil
 	s.ozetler["sha-aaaaaaa"] = onceki
-	if err := TerfiOncesi(t.Context(), s, kaynak, hedef); err == nil {
+	if err := TerfiOncesi(t.Context(), s, urunu, kaynak, hedef); err == nil {
 		t.Fatal("etiket değişti")
+	}
+}
+
+// Göçlü üründe kaynağın göç denetimi koşusu da yeşil olmalı. Geri alma göç uygulamaz, o koşuyu aramaz.
+func TestGocDenetimiKosusu(t *testing.T) {
+	u := urunu
+	u.Goc, u.SandboxSayfa = &urun.Goc{Is: "goc / denetim"}, ""
+	goc := Kosu{ID: 15, Numara: 3, Deneme: 1, Ad: "Migrations", Yol: ".github/workflows/goc.yml", Olay: "push", Dal: "main",
+		SHA: kaynak, Durum: "completed", Sonuc: "success", Isler: []Is{{Ad: "goc / denetim", Sonuc: "success"}, {Ad: "sira", Sonuc: "skipped"}}}
+	s := ornek()
+	s.kosan = "hata" // Derleme sayfası olmayan üründe okunmaz.
+	s.kosular = append(s.kosular, goc)
+	if got, err := Denetle(t.Context(), s, u, kaynak, false); err != nil || got.GocKosusu != 15 || got.SandboxSorunu != "" {
+		t.Fatalf("%+v %v", got, err)
+	}
+	for ad, boz := range map[string]func(*Kosu){
+		"yok":             func(k *Kosu) { k.Ad = "Başka" },
+		"başka akış":      func(k *Kosu) { k.Yol = ".github/workflows/baska.yml" },
+		"sürüyor":         func(k *Kosu) { k.Durum, k.Sonuc = "in_progress", "" },
+		"kırmızı":         func(k *Kosu) { k.Sonuc = "failure" },
+		"denetim atlandı": func(k *Kosu) { k.Isler = []Is{{Ad: "goc / denetim", Sonuc: "skipped"}} },
+	} {
+		k := goc
+		boz(&k)
+		s.kosular[2] = k
+		if _, err := Denetle(t.Context(), s, u, kaynak, false); kapi.Bul(err) != kapi.Goc {
+			t.Errorf("%s: kapı %q, %v", ad, kapi.Adi(err), err)
+		}
+		if got, err := Denetle(t.Context(), s, u, kaynak, true); err != nil || got.GocKosusu != 0 {
+			t.Errorf("%s: geri alma %+v %v", ad, got, err)
+		}
 	}
 }
 
 func TestGecersizKimlik(t *testing.T) {
 	for _, sha := range []string{"", kaynak[:7], strings.Repeat("0", 40), strings.ToUpper(kaynak)} {
 		s := ornek()
-		if _, err := Denetle(t.Context(), s, sha, false); err == nil || errors.Is(err, ErrCI) {
+		if _, err := Denetle(t.Context(), s, urunu, sha, false); err == nil || errors.Is(err, ErrCI) {
 			t.Fatal("geçersiz kaynak SHA kabul edildi")
 		}
-		if err := TerfiOncesi(t.Context(), s, sha, hedef); err == nil {
+		if err := TerfiOncesi(t.Context(), s, urunu, sha, hedef); err == nil {
 			t.Fatal("geçersiz kaynakla doğrulama yapıldı")
 		}
-		if err := Terfi(t.Context(), s, kaynak, sha, hedef); err == nil || errors.Is(err, ErrKosuYok) {
+		if err := Terfi(t.Context(), s, urunu, kaynak, sha, hedef); err == nil || errors.Is(err, ErrKosuYok) {
 			t.Fatal("geçersiz production SHA için koşu arandı")
 		}
 	}
-	if err := TerfiOncesi(t.Context(), ornek(), kaynak, "sha256:kisa"); err == nil {
+	if err := TerfiOncesi(t.Context(), ornek(), urunu, kaynak, "sha256:kisa"); err == nil {
 		t.Fatal("eksik özet kabul edildi")
 	}
 }
@@ -216,7 +249,7 @@ func TestKaynakReddedilir(t *testing.T) {
 		t.Run(tt.ad, func(t *testing.T) {
 			s := ornek()
 			tt.degistir(s)
-			got, err := Denetle(t.Context(), s, kaynak, false)
+			got, err := Denetle(t.Context(), s, urunu, kaynak, false)
 			if err == nil || got != (Sonuc{}) || errors.Is(err, ErrCI) != tt.ci || strings.Contains(err.Error(), okumaHatasi.Error()) {
 				t.Fatalf("sonuç %v, hata %v", got, err)
 			}
@@ -241,7 +274,7 @@ func terfiOrnegi() *sahte {
 }
 
 func TestTerfi(t *testing.T) {
-	denetle := func(s *sahte) error { return Terfi(t.Context(), s, kaynak, production, hedef) }
+	denetle := func(s *sahte) error { return Terfi(t.Context(), s, urunu, kaynak, production, hedef) }
 	if err := denetle(terfiOrnegi()); err != nil {
 		t.Fatal(err)
 	}

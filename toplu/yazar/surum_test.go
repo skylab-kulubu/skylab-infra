@@ -16,7 +16,7 @@ func sha(n int) string { return fmt.Sprintf("%040x", n) }
 
 const yayinOzeti = "sha256:yeni"
 
-var yayinlanan = plan.Urun{Ad: pilot, KaynakSHA: sha(5), Agac: hedefAgac, HedefOzet: yayinOzeti}
+var yayinlanan = plan.Urun{Ad: urunu.Ad, KaynakSHA: sha(5), Agac: hedefAgac, HedefOzet: yayinOzeti}
 
 const onayliDegisiklikler = "### Düzeltme\n\n- ilk (#7)\n- **liste:** boş kutu (#8)\n\n"
 

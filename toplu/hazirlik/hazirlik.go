@@ -15,6 +15,7 @@ import (
 	"github.com/skylab-kulubu/skylab-infra/toplu/ghpr"
 	"github.com/skylab-kulubu/skylab-infra/toplu/kapi"
 	"github.com/skylab-kulubu/skylab-infra/toplu/prsatir"
+	"github.com/skylab-kulubu/skylab-infra/toplu/urun"
 )
 
 type Girdi struct {
@@ -27,7 +28,7 @@ type Girdi struct {
 	Gecmis         []Commit // main ucundan geriye, ilk ebeveyn boyunca.
 	Ekip           []string
 	YasakGoc       []string
-	GocTaramasi    bool // İki ağaçta göç yok ve her PR'ın eski ve yeni yolları okundu.
+	GocTaramasi    bool // İki ağacın göçleri ve her PR'ın eski ve yeni yolları okundu.
 }
 
 type Commit struct {
@@ -40,7 +41,6 @@ type Commit struct {
 type Sonuc struct {
 	PRlar       []PR // En eskiden yeniye.
 	Girmeyen    []int
-	Gocler      []Goc
 	UyariSayisi int
 }
 
@@ -51,12 +51,6 @@ type PR struct {
 	SHA         string // Main'e giren commit.
 	BasSHA      string // PR'ın kendi ucundaki commit.
 	KanitOzeti  string // Yazar, yayın satırları ve geçerli etiket olayları, SHA-256.
-}
-
-// Goc onay özetinde gösterilecek göç kaydıdır. Göçsüz pilotta liste boştur.
-type Goc struct {
-	Yol, SHA256 string
-	Lint        bool
 }
 
 // ErrDegisiklikYok ileri yönlü yayında hem main ucu hem seçilen kaynak
@@ -122,8 +116,8 @@ func gecerliSHA(s string) bool {
 // Aralik PR bilgisi okunacak [bas, son) dilimini verir. Production'a squash
 // ile çıkıldığından taban, aynı ağacı taşıyan en yeni main commit'idir.
 func Aralik(g Girdi) (bas, son int, err error) {
-	if g.Depo != "skymail-frontend" || len(g.YasakGoc) > 0 {
-		return 0, 0, errors.New("gölge pilot yalnız göçsüz skymail-frontend için çalışır, yasak_goc desteklenmiyor")
+	if u, ok := urun.Bul(g.Depo); !ok || u.Goc == nil && len(g.YasakGoc) > 0 {
+		return 0, 0, errors.New("ürün toplu yayının tablosunda olmalı, göçsüz üründe yasak_goc verilmez")
 	}
 	if !gecerliSHA(g.ProductionAgac) {
 		return 0, 0, errors.New("production ağacı gerekli, ilk yayın desteklenmiyor")
@@ -182,6 +176,7 @@ func Denetle(g Girdi) (Sonuc, error) {
 	if !g.GocTaramasi {
 		return Sonuc{}, kapi.Goc.Hata(errors.New("göç yollarının taraması tamamlanmadı"))
 	}
+	u, _ := urun.Bul(g.Depo)
 	var s Sonuc
 	onceki := map[int]bool{}
 	for i := son - 1; i >= bas; i-- {
@@ -194,8 +189,11 @@ func Denetle(g Girdi) (Sonuc, error) {
 		if !p.Birlesti || p.Taban != etiket.AnaDal {
 			return Sonuc{}, kapi.Kapsam.Hata(fmt.Errorf("#%d main dalına birleşmemiş", c.No))
 		}
-		if p.Goc {
-			return Sonuc{}, kapi.Goc.Hata(fmt.Errorf("#%d göç yolu değiştiriyor, pilotta göç motoru yok", c.No))
+		if p.Goc && u.Goc == nil {
+			return Sonuc{}, kapi.Goc.Hata(fmt.Errorf("#%d göçsüz üründe göç yolu değiştiriyor", c.No))
+		}
+		if g.GeriAl { // Geri alma göç uygulamaz, göç incelemesi aranmaz.
+			p.Goc = false
 		}
 		pr := PR{No: p.No, Yazar: p.Yazar, Birlestiren: p.Birlestiren, SHA: c.SHA, BasSHA: c.Bilgi.BasSHA}
 		if !pr.AdlarGecerli() {

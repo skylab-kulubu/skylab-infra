@@ -111,6 +111,13 @@ func (i *Istemci) Dagitimlar(ctx context.Context, ortam string) ([]Dagitim, erro
 	return d, err
 }
 
+// DagitimSayfasi ortamın Deployment kayıtlarının 1'den başlayan sayfasıdır (sayfada en çok 100, en yeni önce).
+func (i *Istemci) DagitimSayfasi(ctx context.Context, ortam string, sayfa int) ([]Dagitim, error) {
+	var d []Dagitim
+	err := i.al(ctx, fmt.Sprintf("%s/deployments?per_page=100&page=%d&environment=%s", i.depoYolu(), sayfa, url.QueryEscape(ortam)), &d)
+	return d, err
+}
+
 // EnSonKosu iş akışının dal'daki, olay ile tetiklenmiş en yeni koşusunu okur (koşular oluşturulma sırasıyla, en yeni
 // önce gelir; eski bir koşunun yeniden denenmesi yeni koşu açmaz). Koşu yoksa kimlik 0.
 func (i *Istemci) EnSonKosu(ctx context.Context, isAkisiDosyasi, dal, olay string) (Kosu, error) {

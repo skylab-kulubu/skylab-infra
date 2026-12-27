@@ -31,6 +31,7 @@ import (
 	"github.com/skylab-kulubu/skylab-infra/agent/politika"
 	"github.com/skylab-kulubu/skylab-infra/agent/rapor"
 	"github.com/skylab-kulubu/skylab-infra/agent/sunucu"
+	"github.com/skylab-kulubu/skylab-infra/agent/veritabani"
 )
 
 // Dokploy okunan ve yazılan uçlardır (testte sahte).
@@ -74,6 +75,8 @@ type Sonuc struct {
 	// Sagliksiz yalnız Bekle'de doludur: ilk yazımdan önce site dışarıdan yanıt verdi ama sağlıklı değil; denetimin
 	// satırlarıdır. Kısa sürebilir, ne kadar bekleneceğine çağıran karar verir.
 	Sagliksiz []rapor.Satir
+	// Donus yalnız Yarim'da anlamlıdır: önceki imaj için verilen karar.
+	Donus sunucu.Donus
 }
 
 // Sureler en uzun beklemelerdir.
@@ -95,11 +98,16 @@ type Sureler struct {
 }
 
 // UrunSureleri ürünün süreleridir; ortak kilit bir üründe iki Yon süresi kadar tutulur (kuyruk beklemesi ve süreyi aşan
-// son denetim hariç). Göçsüz üründe dağıtım 4, yerleşme 4, doğrulama 2 dakika: yön başına 10, toplam 20 dakika. Göçlü bir
-// ürün canlı kipe alınırken kendi değerini burada alır.
-func UrunSureleri(politika.Urun) Sureler {
-	return Sureler{Aralik: 10 * time.Second, Dagitim: 4 * time.Minute, Yerlesme: 4 * time.Minute, Dogrulama: 2 * time.Minute,
-		Sira: 5 * time.Minute, Yon: 10 * time.Minute}
+// son denetim hariç). Göçsüz üründe dağıtım 4, yerleşme 4, doğrulama 2 dakika: yön başına 10, toplam 20 dakika. Veritabanı
+// olan üründe yeni görev açılırken göçleri uygular; dağıtım ve yerleşme üç kat uzun beklenir, yön başına 26 dakika.
+func UrunSureleri(u politika.Urun) Sureler {
+	s := Sureler{Aralik: 10 * time.Second, Dagitim: 4 * time.Minute, Yerlesme: 4 * time.Minute, Dogrulama: 2 * time.Minute,
+		Sira: 5 * time.Minute}
+	if u.Goc {
+		s.Dagitim, s.Yerlesme = 3*s.Dagitim, 3*s.Yerlesme
+	}
+	s.Yon = s.Dagitim + s.Yerlesme + s.Dogrulama
+	return s
 }
 
 // kayipOkuma: kuyrukta da dağıtım kayıtlarında da olmayan bir istek art arda bu kadar okumadan sonra kaybolmuş sayılır.
@@ -171,7 +179,7 @@ func (i *is) kos(ctx context.Context) (Sonuc, error) {
 	yarim, var_, err := i.isaret.YarimOku()
 	if err != nil || var_ && yarim.Urun != i.u.Ad {
 		i.ayrinti("yarım yayın işareti: %v", err)
-		return i.son(Yarim, "yarım yayın işareti okunamadı ya da başka bir ürünün")
+		return i.yarim(sunucu.DonusBelirsiz, "yarım yayın işareti okunamadı ya da başka bir ürünün")
 	}
 	if var_ && yarim.Yon == gunluk.YonGeri {
 		return i.geri(ctx)
@@ -192,7 +200,7 @@ func (i *is) kos(ctx context.Context) (Sonuc, error) {
 	var u *ulasilmaz
 	switch {
 	case okuma != nil:
-		return i.son(Yarim, "yarım yayın işareti okunamadı")
+		return i.yarim(sunucu.DonusBelirsiz, "yarım yayın işareti okunamadı")
 	case !basladi && errors.As(err, &g):
 		s, err := i.son(Bekle, g.neden)
 		s.Sagliksiz = g.sagliksiz
@@ -202,17 +210,17 @@ func (i *is) kos(ctx context.Context) (Sonuc, error) {
 	case errors.As(err, &b):
 		return i.iptal(ctx, yarim, b.neden)
 	case errors.As(err, &u):
-		return i.son(Yarim, "yeni özet koşuyor, geri dönülmedi: "+u.Error())
+		return i.yarim(sunucu.DonusUlasilmaz, "yeni özet koşuyor, geri dönülmedi: "+u.Error())
 	}
 	i.yaz(rapor.Kaldi, "yeni özet yayına alınamadı: "+err.Error())
-	otomatik, satir := sunucu.GeriAlma(i.u, i.p)
-	i.satir(satir)
+	otomatik, satirlar := sunucu.GeriAlma(i.u, i.p, i.gocKaydi(ctx))
+	i.satir(satirlar...)
 	if !otomatik {
-		return i.son(Yarim, "geri dönüş elle: "+err.Error())
+		return i.yarim(sunucu.DonusKarari(i.p), "geri dönüş elle: "+err.Error())
 	}
 	neden := err.Error()
 	if err := i.don(yarim, gunluk.YonGeri); err != nil {
-		return i.son(Yarim, "geri dönüş başlamadı: "+err.Error())
+		return i.yarim(sunucu.DonusVar, "geri dönüş başlamadı: "+err.Error())
 	}
 	s, err := i.geri(ctx)
 	if err == nil && s.Tur == GeriAlindi {
@@ -243,14 +251,14 @@ func (i *is) geri(ctx context.Context) (Sonuc, error) {
 	case ctx.Err() != nil:
 		return Sonuc{}, ctx.Err()
 	}
-	return i.son(Yarim, "geri dönüş tamamlanamadı: "+err.Error())
+	return i.yarim(sunucu.DonusVar, "geri dönüş tamamlanamadı: "+err.Error())
 }
 
 // iptal başlamamış bir dağıtımdan sonra imaj alanını eski özete döndürür. Görevlere dokunulmamış olmalı; dokunulmuşsa
 // (ör. iptal sırasında başlamış) ürün geri dönüşle toplanır.
 func (i *is) iptal(ctx context.Context, y gunluk.Yarim, neden string) (Sonuc, error) {
 	if err := i.don(y, gunluk.YonIptal); err != nil {
-		return i.son(Yarim, "başlamayan dağıtım iptal edilemedi: "+err.Error())
+		return i.yarim(sunucu.DonusVar, "başlamayan dağıtım iptal edilemedi: "+err.Error())
 	}
 	i.bitis = i.simdi().Add(i.Sureler.Dogrulama)
 	err := i.okuyana(ctx, func() error {
@@ -272,12 +280,13 @@ func (i *is) iptal(ctx context.Context, y gunluk.Yarim, neden string) (Sonuc, er
 		return Sonuc{}, ctx.Err()
 	}
 	if err != nil {
-		if otomatik, _ := sunucu.GeriAlma(i.u, i.p); !otomatik {
-			return i.son(Yarim, "başlamayan dağıtım iptal edilemedi: "+err.Error())
+		if otomatik, satirlar := sunucu.GeriAlma(i.u, i.p, i.gocKaydi(ctx)); !otomatik {
+			i.satir(satirlar...)
+			return i.yarim(sunucu.DonusKarari(i.p), "başlamayan dağıtım iptal edilemedi: "+err.Error())
 		}
 		i.yaz(rapor.Kaldi, "başlamayan dağıtım iptal edilemedi: "+err.Error())
 		if err := i.don(y, gunluk.YonGeri); err != nil {
-			return i.son(Yarim, "geri dönüş başlamadı: "+err.Error())
+			return i.yarim(sunucu.DonusVar, "geri dönüş başlamadı: "+err.Error())
 		}
 		return i.geri(ctx)
 	}
@@ -290,6 +299,12 @@ func (i *is) bitti(t Tur, neden string) (Sonuc, error) {
 		i.ayrinti("yarım yayın işareti silinemedi: %v", err)
 	}
 	return i.son(t, neden)
+}
+
+func (i *is) yarim(d sunucu.Donus, neden string) (Sonuc, error) {
+	s, err := i.son(Yarim, neden)
+	s.Donus = d
+	return s, err
 }
 
 func (i *is) son(t Tur, neden string) (Sonuc, error) {
@@ -343,6 +358,11 @@ func (i *is) getir(ctx context.Context, yon string) error {
 			if dagitimBitti {
 				i.yaz(rapor.Bilgi, "önceden istenmiş Dokploy dağıtımı bitmiş; ikinci kez istenmedi")
 			}
+		}
+		if yon == gunluk.YonIleri && !dagitimBitti && i.p.Gocler.Var() {
+			// Göçü dağıtım başlatır ve kapılar yazımdan hemen önceki an için geçerliydi: istek geri alınır, yayın baştan
+			// (taze döküm ve kapılarla) denenir.
+			return &baslamadi{"ajan göçü başlatacak dağıtımdan önce durmuştu"}
 		}
 		if err := i.okuyana(ctx, func() error { a, err = i.kapilar(ctx, yon, true); return err }); err != nil {
 			return err
@@ -408,11 +428,31 @@ func (i *is) ilkKapilar(ctx context.Context) (dokploy.Uygulama, error) {
 	case !s.Gecti:
 		return a, &gecici{neden: "site dışarıdan sağlıklı yanıt vermiyor", sagliksiz: s.Satirlar}
 	}
+	if i.u.Goc {
+		g := i.Denetci.GocOncesi(ctx, i.u, i.p, "yazim-oncesi", false)
+		if g.Gecici {
+			return a, okunmadi("göç şimdi başlayamaz: " + g.Bekleten())
+		}
+		if !g.Gecti {
+			i.satir(g.Satirlar...)
+			return a, dur("göç kapısı tutmadı")
+		}
+		s.Satirlar = append(s.Satirlar, g.Satirlar...)
+	}
 	if err := i.izKapisi(ctx, false); err != nil {
 		return a, err
 	}
 	i.satir(s.Satirlar...)
 	return a, nil
+}
+
+// gocKaydi göç kaydının o anki halidir; göçsüz üründe ve okunamazsa nil.
+func (i *is) gocKaydi(ctx context.Context) *veritabani.GocKaydi {
+	k, err := i.Denetci.GocKaydi(ctx, i.u)
+	if err != nil {
+		i.ayrinti("göç kaydı: %v", err)
+	}
+	return k
 }
 
 func okunmadi(neden string) error { return &gecici{neden: neden} }
@@ -746,7 +786,19 @@ func (i *is) sil(ctx context.Context, id string) bool {
 
 // yerlesme Swarm güncellemesinin bitmesini, bütün görevlerin özete geçmesini ve sağlıklı olmasını bekler.
 func (i *is) yerlesme(ctx context.Context, yon, ozet string) error {
+	var yarim *veritabani.GocKaydi
 	return i.bekle(ctx, i.Sureler.Yerlesme, "görevler süresinde "+rapor.KisaOzet(ozet)+" özetine geçip sağlıklı olmadı", func() (bool, error) {
+		// Göçü yarıda kalan imaj hiç açılmaz; sürenin dolması beklenmez. İşaret koşan göçte de vardır: araç kilidi boşken
+		// art arda iki okumada aynı kalmalı.
+		k := i.gocKaydi(ctx)
+		if k != nil && k.Kirli && k.KilitTutan == 0 {
+			if yarim != nil && *yarim == *k {
+				return false, dur("göç %s yarıda kaldı (dirty)", k.Surum)
+			}
+			yarim = k
+		} else {
+			yarim = nil
+		}
 		s, err := i.Denetci.Docker.Servis(ctx, i.u.Uygulama)
 		if err != nil {
 			i.ayrinti("Swarm servisi: %v", err)

@@ -51,7 +51,14 @@ type Kanit struct {
 }
 
 type PR = hazirlik.PR
-type Goc = hazirlik.Goc
+
+// Goc plandaki göçün, onaylayana gösterilen bilgileriyle halidir.
+type Goc struct {
+	plan.Goc
+	Dosya      string
+	LintDisi   bool     // Göç denetiminden önce birleşmiş, kilit kurallarından geçmemiş.
+	Istisnalar []string // Kilit kurallarından gerekçeli muafiyetler, "kural: gerekçe".
+}
 
 // Cikti.Plan, zip içindeki tek plan.json dosyasının baytlarıdır. Ozet bu
 // baytların, KanitOzeti ise kapsam ve denetim girdilerinin sha256 özetidir.
