@@ -24,6 +24,7 @@ import (
 	"github.com/skylab-kulubu/skylab-infra/agent/internal/sahtegithub"
 	"github.com/skylab-kulubu/skylab-infra/agent/kayit"
 	"github.com/skylab-kulubu/skylab-infra/agent/kilit"
+	"github.com/skylab-kulubu/skylab-infra/agent/politika"
 	"github.com/skylab-kulubu/skylab-infra/agent/rapor"
 	"github.com/skylab-kulubu/skylab-infra/agent/sunucu"
 	"github.com/skylab-kulubu/skylab-infra/agent/uygula"
@@ -44,10 +45,12 @@ type canliDunya struct {
 	a     *Ajan
 	gh    *sahtegithub.Sunucu
 	cikti *bytes.Buffer
+	urun  politika.Urun
 	simdi time.Time
 	uyku  func() // her beklemede (saat ilerledikten sonra)
 
 	dagitinca func() // dağıtım isteği gelince
+	acilinca  func() // dağıtımın yeni görevleri açılınca
 
 	prod, alan, kosan, konu string
 	tanim                   string      // Swarm servis tanımının imajı
@@ -74,7 +77,8 @@ type canliDunya struct {
 func yeniCanli(t *testing.T) *canliDunya {
 	t.Helper()
 	a, gh, _, cikti, _ := kur(t)
-	w := &canliDunya{t: t, gh: gh, cikti: cikti, simdi: saat0.Add(30 * time.Minute), prod: onceki, alan: alanOn, tanim: alanOn, kosan: onceki,
+	u, _ := politika.UrunBul("skymail-frontend")
+	w := &canliDunya{t: t, gh: gh, cikti: cikti, urun: u, simdi: saat0.Add(30 * time.Minute), prod: onceki, alan: alanOn, tanim: alanOn, kosan: onceki,
 		konu:       "Yayın: önceki (toplu 1)",
 		dagitimlar: []map[string]any{{"status": "done", "createdAt": "2026-12-01T10:00:00.000Z"}}}
 	dp := httptest.NewServer(http.HandlerFunc(w.dokploy))
@@ -127,12 +131,15 @@ func (w *canliDunya) ilerle() {
 	if w.bekleyen && !w.simdi.Before(w.mesgul) {
 		w.bekleyen = false
 		w.dagitimlar = append([]map[string]any{{"status": "running", "createdAt": w.simdi.UTC().Format("2006-01-02T15:04:05.000Z")}}, w.dagitimlar...)
-		w.bitis, w.suren = w.simdi.Add(time.Minute), strings.TrimPrefix(w.alan, imaj+"@")
+		w.bitis, w.suren = w.simdi.Add(time.Minute), strings.TrimPrefix(w.alan, w.urun.Imaj+"@")
 	}
 	if w.suren == "" || w.simdi.Before(w.bitis) {
 		return
 	}
-	w.dagitimlar[0]["status"], w.kosan, w.tanim, w.suren = "done", w.suren, imaj+"@"+w.suren, ""
+	w.dagitimlar[0]["status"], w.kosan, w.tanim, w.suren = "done", w.suren, w.urun.Imaj+"@"+w.suren, ""
+	if w.acilinca != nil {
+		w.acilinca()
+	}
 }
 
 func (w *canliDunya) dokploy(rw http.ResponseWriter, r *http.Request) {
@@ -152,10 +159,10 @@ func (w *canliDunya) dokploy(rw http.ResponseWriter, r *http.Request) {
 	switch r.Method + " " + r.URL.Path {
 	case "GET /api/project.all":
 		yaz([]any{map[string]any{"name": "SKY LAB Production", "projectId": "p", "environments": []any{
-			map[string]any{"name": "production", "environmentId": "e", "isDefault": true, "applications": []any{map[string]any{"applicationId": "app-sf", "name": "skymail-frontend"}}},
+			map[string]any{"name": "production", "environmentId": "e", "isDefault": true, "applications": []any{map[string]any{"applicationId": "app-sf", "name": w.urun.Ad}}},
 		}}})
 	case "GET /api/application.one":
-		yaz(map[string]any{"applicationId": "app-sf", "name": "skymail-frontend", "environmentId": "e", "serverId": nil, "appName": uygulama,
+		yaz(map[string]any{"applicationId": "app-sf", "name": w.urun.Ad, "environmentId": "e", "serverId": nil, "appName": w.urun.Uygulama,
 			"dockerImage": w.alan, "sourceType": "docker", "username": nil, "registryUrl": "", "env": "GIZLI_DEGER=${{vault:x}}"})
 	case "GET /api/deployment.all":
 		yaz(w.dagitimlar)
@@ -271,7 +278,7 @@ func (w *canliDunya) Kod(context.Context, string) (int, error) {
 	if w.bozuk != nil && w.bozuk() {
 		return 503, nil
 	}
-	return 200, nil
+	return w.urun.SaglikKod, nil
 }
 
 // tur ajanın bir yoklama turudur. Süreç turda ölürse doğru döner.

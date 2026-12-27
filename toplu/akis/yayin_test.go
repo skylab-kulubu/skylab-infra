@@ -294,6 +294,19 @@ func TestUzunBaslik(t *testing.T) {
 	}
 }
 
+func TestYayinPRiGocleriSayar(t *testing.T) {
+	yeni, geride := plan.Goc{Surum: "20261228100000"}, plan.Goc{Surum: "20261227100000", KaynaktaYok: true}
+	v := yayin{u: plan.Urun{Ad: "skynotify-backend", Gocler: &plan.Gocler{Yeni: []plan.Goc{yeni}, Arada: []plan.Goc{geride}}},
+		c: Cikti{Kanitlar: []Kanit{{Gocler: []Goc{{Goc: geride, Dosya: "20261227100000_b.up.sql"}, {Goc: yeni, Dosya: "20261228100000_a.up.sql"}}}}}}
+	if _, govde := v.metin(""); !strings.Contains(govde, "\nGöçler: `20261228100000_a.up.sql`.\n") {
+		t.Error(govde)
+	}
+	v.u.Gocler.Yeni = nil
+	if _, govde := v.metin(""); !strings.Contains(govde, "\nGöç yok.\n") {
+		t.Error(govde)
+	}
+}
+
 func (y *bellekteYayin) calistir(t *testing.T) (Sonuc, error) {
 	t.Helper()
 	g := gercekIstek()

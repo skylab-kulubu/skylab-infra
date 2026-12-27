@@ -16,11 +16,12 @@ import (
 	"github.com/skylab-kulubu/skylab-infra/toplu/etiket"
 	"github.com/skylab-kulubu/skylab-infra/toplu/hazirlik"
 	"github.com/skylab-kulubu/skylab-infra/toplu/kapi"
+	"github.com/skylab-kulubu/skylab-infra/toplu/urun"
 )
 
 var (
 	// Okuyucunun ham hatası public iş özetine ya da günlüğüne taşınmaz.
-	// Yanına yalnız duran kapının sabit listedeki adı eklenir.
+	// Yanına yalnız duran kapının sabit listedeki adı ve varsa açık nedeni eklenir.
 	ErrKanit = errors.New("ürünün kapsamı, testleri, imaj kanıtı veya sandbox doğrulanamadı")
 	// ErrDegisiklikYok bir arıza değildir, plan işi bu durumda başarıyla biter.
 	ErrDegisiklikYok = hazirlik.ErrDegisiklikYok
@@ -80,7 +81,7 @@ func Dogrula(ctx context.Context, g Girdi, o Okuyucu, ham []byte, beklenen, kani
 
 func (g Girdi) ortam() (string, error) {
 	if g.Kosu <= 0 || g.Deneme < 1 || !sha.MatchString(g.KaynakCommit) || g.AjanSurumu != AjanSurumu ||
-		g.Simdi.IsZero() || len(g.Urunler) == 0 || len(g.Ekip) == 0 || len(g.YasakGoc) != 0 {
+		g.Simdi.IsZero() || len(g.Urunler) == 0 || len(g.Ekip) == 0 {
 		return "", errGirdi
 	}
 	for _, ad := range g.Ekip {
@@ -92,7 +93,8 @@ func (g Girdi) ortam() (string, error) {
 	goruldu := make(map[string]bool)
 	for _, u := range g.Urunler {
 		p, ok := politika.UrunBul(u.Ad)
-		if !ok || p.Goc || goruldu[u.Ad] || (ortam != "" && ortam != p.Ortam) ||
+		hedef, tabloda := urun.Bul(u.Ad)
+		if !ok || !tabloda || p.Goc != (hedef.Goc != nil) || !p.Goc && len(g.YasakGoc) != 0 || goruldu[u.Ad] || (ortam != "" && ortam != p.Ortam) ||
 			((g.GeriAl || u.KaynakSHA != "") && !sha.MatchString(u.KaynakSHA)) {
 			return "", errGirdi
 		}
@@ -106,7 +108,8 @@ func (i Istek) eslesir(u plan.Urun) bool {
 }
 
 func (k Kanit) gecerli() bool {
-	if len(k.Kapsam) == 0 || len(k.Gocler) != 0 || k.UyariSayisi < 0 {
+	if len(k.Kapsam) == 0 || k.UyariSayisi < 0 ||
+		!slices.EqualFunc(k.Gocler, k.Urun.Gocler.Liste(), func(a Goc, b plan.Goc) bool { return a.Surum == b.Surum && a.SHA256 == b.SHA256 }) {
 		return false
 	}
 	numaralar := make(map[int]bool)
@@ -137,6 +140,9 @@ func hesapla(ctx context.Context, g Girdi, o Okuyucu, ortam string, zaman time.T
 		}
 	}
 	if ad := kapi.Adi(err); ad != "" {
+		if neden := kapi.AcikNeden(err); neden != "" {
+			return Cikti{}, fmt.Errorf("%w (duran kapı: %s). %s", ErrKanit, ad, neden)
+		}
 		return Cikti{}, fmt.Errorf("%w (duran kapı: %s)", ErrKanit, ad)
 	}
 	if err != nil || ctx.Err() != nil || len(kanitlar) != len(g.Urunler) {
@@ -222,8 +228,14 @@ func onayMetni(c Cikti, p plan.Plan, g Girdi, kanitlar []Kanit) string {
 		for _, no := range k.Girmeyen {
 			fmt.Fprintf(&b, " #%d", no)
 		}
-		b.WriteString("\n\n**Göçler ve lint** · Göç yok, lint gerekmiyor.\n\n")
+		b.WriteString("\n\n" + gocMetni(k))
+		if g.GeriAl && u.Gocler != nil {
+			b.WriteString("Göçler geri alınmaz, veritabanı bugünkü şemasında kalır.\n\n")
+		}
 		sandbox := ", imaj kanıtı ve sandbox geçti."
+		if hedef, _ := urun.Bul(u.Ad); hedef.SandboxSayfa == "" {
+			sandbox = ", imaj kanıtı ve sandbox sağlığı geçti. Sandbox'ın hangi derlemeyi çalıştırdığı okunamıyor."
+		}
 		if k.SandboxSorunu != "" {
 			sandbox = " ve imaj kanıtı geçti. Sandbox " + k.SandboxSorunu + " (geri almada yalnız bilgi)."
 		}
@@ -240,6 +252,10 @@ func onayMetni(c Cikti, p plan.Plan, g Girdi, kanitlar []Kanit) string {
 		}
 	}
 	if g.Gercek {
+		if slices.ContainsFunc(kanitlar, func(k Kanit) bool { return k.Urun.Gocler.Var() }) {
+			b.WriteString(gocluGeriAlma)
+			return b.String()
+		}
 		b.WriteString("**Beklenen kesinti** · Yeni kopya sağlıklı olunca eskisi kapanır, kesinti beklenmez.\n\n")
 		b.WriteString("**Geri alma planı** · Yeni imaj sunucuda tutmazsa ajan önceki özete döner (düzeltme yayınında dönmez). Sonradan geri almak için iş akışı `geri_al` ile çalıştırılır.\n")
 		return b.String()
@@ -247,6 +263,61 @@ func onayMetni(c Cikti, p plan.Plan, g Girdi, kanitlar []Kanit) string {
 	b.WriteString("**Beklenen kesinti** · Gölge doğrulama ürünlere yazmaz ve kesinti oluşturmaz.\n\n")
 	b.WriteString("**Geri alma planı** · Bu koşu dağıtım yapmaz. Gerçek yayında doğrulama başarısızsa önceki imaj özeti ve sağlık durumu doğrulanır.\n")
 	return b.String()
+}
+
+const gocluGeriAlma = "**Beklenen kesinti** · Eski kopya, göçler bitip yeni kopya sağlıklı olana kadar çalışır. " +
+	"Göç, dokunduğu tabloyu kilitlediği sürece o tabloyu kullanan istekler bekler. Ağır göçte bu uzun sürebilir.\n\n" +
+	"**Geri alma planı** · Yayın göç taşıdığı için yeni imaj sunucuda tutmazsa ajan önceki imaja **kendiliğinden dönmez**. " +
+	"Durur, adımları dağıtım kaydına, komutların tamamını sunucuya yazar. Bir kişi oradan sürdürür. Göçler geri alınmaz. " +
+	"Önceki imajın yeni şemayla **açıldığı** kendi kaynağından doğrulandı, sorgularının çalıştığı doğrulanmadı: " +
+	"sütun, tablo ya da işlev kaldıran bir göçten sonra önceki imaj açılsa da hata verebilir. Yayından önce veritabanının şifreli dökümü alınır. " +
+	"Sonradan geri almak için iş akışı `geri_al` ile çalıştırılır.\n"
+
+// gocMetni ürünün göçlerini ve göç denetiminin sonuçlarını listeler. Gerekçeler göç dosyasından gelir.
+func gocMetni(k Kanit) string {
+	g := k.Urun.Gocler
+	if len(k.Gocler) == 0 && (g == nil || len(g.Yasak) == 0) {
+		return "**Göçler ve lint** · Göç yok, lint gerekmiyor.\n\n"
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "**Göçler ve lint** · Production dalının son göçü `%s`.\n\n", g.ProductionSon)
+	for _, x := range k.Gocler {
+		ne := "yeni"
+		if x.KaynaktaYok {
+			ne = "bu kaynakta yok, veritabanında kalmış olabilir"
+		} else if x.Surum <= g.ProductionSon {
+			ne = "production dalında, sunucuda doğrulanmadı"
+		}
+		kilit := "yazılmamış, bütün tablolara bakılır"
+		if len(x.Kilit) > 0 {
+			kilit = kod(strings.Join(x.Kilit, ", "))
+		}
+		lint := "geçti"
+		if x.LintDisi {
+			lint = "**bakılmadı** (denetimden önce birleşmiş)"
+		}
+		fmt.Fprintf(&b, "- %s · %s · dosya SHA-256 `%s` · kilitlediği tablolar: %s · lint %s · doğrulama sorgusu var\n",
+			kod(x.Dosya), ne, x.SHA256, kilit, lint)
+		if x.Agir {
+			b.WriteString("  - **Ağır olabilir:** tablosunu uzun süre kilitleyebilir\n")
+		}
+		for _, i := range x.Istisnalar {
+			fmt.Fprintf(&b, "  - Kilit kuralından muaf: %s\n", kod(i))
+		}
+	}
+	for _, x := range g.Yasak {
+		fmt.Fprintf(&b, "- Yasak göç `%s`: bu yayında yok, ajan veritabanında da olmadığını denetler\n", x.Surum)
+	}
+	return b.String() + "\n"
+}
+
+// kod depodan gelen metni onay ekranında düz metin olarak gösterir.
+func kod(s string) string {
+	s = strings.Join(strings.Fields(strings.ReplaceAll(s, "`", "'")), " ")
+	if r := []rune(s); len(r) > 300 {
+		s = string(r[:300]) + "…"
+	}
+	return "`" + s + "`"
 }
 
 // baskasininkiler onaylayana, kendisinin yazmadığı ya da birleştirmediği değişiklikleri söyler. İzinli botların PR'ları

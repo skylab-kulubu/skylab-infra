@@ -10,6 +10,8 @@
 // sağlık adresi üç kez art arda beklenen kodu veriyor; ön yüzün sayfasındaki derleme işareti plandaki kaynak commit; ürünün production dalının
 // başı bu toplu yayının izini taşıyor.
 //
+// Veritabanı olan üründe ikisine de göç kapıları eklenir (goc.go).
+//
 // Her denetim rapora bir satır yazar; satırlar yalnız sabit metin, sayı ve kısaltılmış özet taşır.
 package sunucu
 
@@ -34,6 +36,7 @@ import (
 	"github.com/skylab-kulubu/skylab-infra/agent/plan"
 	"github.com/skylab-kulubu/skylab-infra/agent/politika"
 	"github.com/skylab-kulubu/skylab-infra/agent/rapor"
+	"github.com/skylab-kulubu/skylab-infra/agent/veritabani"
 )
 
 // Dokploy, Docker, GHCR, Saglik ve Iz denetimlerin okuduğu kaynaklardır (testte sahte).
@@ -71,6 +74,8 @@ type Denetci struct {
 	Saglik  Saglik
 	Isaret  Isaret
 	Iz      Iz
+	// Goc yalnız veritabanı olan üründe gerekir.
+	Goc *GocKaynaklari
 	// SaglikAraligi dış sağlık denemeleri arasındaki bekleme (sihirbazlarda birkaç saniye).
 	SaglikAraligi time.Duration
 }
@@ -85,6 +90,23 @@ type Sonuc struct {
 	DisariYok bool
 	// Kosan yalnız hazırlıkta doludur: yayından önce koşan özet. Yayın tutmazsa geri dönülecek yer budur.
 	Kosan string
+}
+
+// Bekleten geçici sonucun nedenidir: bekleten ilk satır, varsa kaç tane daha olduğu.
+func (s Sonuc) Bekleten() string {
+	ilk, n := "", 0
+	for _, x := range s.Satirlar {
+		if x.Sonuc != rapor.Bekle {
+			continue
+		}
+		if n++; n == 1 {
+			ilk = x.Ileti
+		}
+	}
+	if n > 1 {
+		return fmt.Sprintf("%s (ve %d neden daha)", ilk, n-1)
+	}
+	return ilk
 }
 
 type toplayici struct {
@@ -153,9 +175,18 @@ func hataSinifi(err error) string {
 		return "Dokploy okunamadı"
 	case strings.HasPrefix(err.Error(), "GHCR"):
 		return "GHCR okunamadı"
+	case rePostgres.MatchString(err.Error()):
+		return "Postgres " + rePostgres.FindStringSubmatch(err.Error())[1]
+	case errors.Is(err, veritabani.ErrSorgu):
+		return "0 ya da 1 vermedi"
+	case strings.HasPrefix(err.Error(), "Postgres"):
+		return "Postgres okunamadı"
 	}
 	return "okunamadı"
 }
+
+// rePostgres veritabani paketinin hata metnindeki SQLSTATE kodudur.
+var rePostgres = regexp.MustCompile(`(?:^|: )Postgres: ([0-9A-Z]{5})\b`)
 
 func (d *Denetci) uygulama(ctx context.Context, t *toplayici, u politika.Urun) (dokploy.Uygulama, bool) {
 	a, err := d.Dokploy.UygulamaBul(ctx, u.Uygulama)
@@ -318,6 +349,9 @@ func (d *Denetci) Hazirlik(ctx context.Context, u politika.Urun, p plan.Urun, go
 			t.gecici("site sağlığı ölçülemedi; düzeltme yayını yalnız sağlıksız sitede çıkar")
 		}
 	}
+	if u.Goc {
+		t.ekle(d.GocOncesi(ctx, u, p, t.adim, golge), false)
+	}
 	return t.s
 }
 
@@ -381,6 +415,9 @@ func (d *Denetci) Dogrulama(ctx context.Context, u politika.Urun, p plan.Urun, k
 		t.iyi("GHCR :production test edilmiş özet (%s)", rapor.KisaOzet(prod))
 	}
 	d.dagitim(ctx, t, u, p.HedefOzet, "test edilmiş özet", golge, false)
+	if u.Goc && !t.s.Gecici {
+		t.ekle(d.GocSonrasi(ctx, u, p, golge), false)
+	}
 	if t.s.Gecici {
 		return t.s
 	}
@@ -627,22 +664,87 @@ func (h HTTPSaglik) al(ctx context.Context, adres string) (*http.Response, error
 	return res, err
 }
 
-// GeriAlma, doğrulama düşerse ne yapılacağıdır. Göçsüz üründe ajan kendisi önceki özete döner (imaj alanı + dağıtım +
-// doğrulama). Göçlü üründe durur ve platform sorumlusuna yazar: eski imaj yeni şemada göç kipi açıkken açılmayabilir; geri dönüş
-// önce göç kipini kapatmayı ister (bilet 16 ve 32 kapanınca bu da otomatik olur).
-func GeriAlma(u politika.Urun, p plan.Urun) (otomatik bool, satir rapor.Satir) {
-	if p.OncekiOzet == p.HedefOzet {
-		return false, rapor.Yeni("geri-alma", u.Ad, rapor.Bilgi, "elle: yayından önce de aynı özet koşuyordu; dönülecek başka bir özet yok")
+// Donus yayın tutmadığında önceki imaj için verilen karardır. Rapor satırları (GeriAlma) ve sunucudaki geri-alma.txt
+// (GeriAlmaKomutlari) aynı karardan yazılır.
+type Donus int
+
+const (
+	// DonusBelirsiz: ajan yarım yayın işaretini okuyamadı, yayını nerede bıraktığını bilmiyor.
+	DonusBelirsiz Donus = iota
+	// DonusVar: önceki imaja dönülür.
+	DonusVar
+	// DonusAyniOzet, DonusDuzeltme ve DonusUlasilmaz: önceki imaja dönülmez.
+	DonusAyniOzet
+	DonusDuzeltme
+	DonusUlasilmaz
+)
+
+func (d Donus) String() string {
+	switch d {
+	case DonusVar:
+		return "önceki imaja dönülür"
+	case DonusAyniOzet:
+		return "yayından önce de aynı özet koşuyordu; dönülecek başka bir özet yok"
+	case DonusDuzeltme:
+		return "düzeltme yayını; site yayından önce de sağlıksızdı, eski imaja dönmek onu düzeltmez"
+	case DonusUlasilmaz:
+		return "görevler sağlıklı ama siteye dışarıdan bağlanılamıyor; eski imaj da aynı kesintinin arkasında kalırdı"
 	}
-	if p.Duzeltme {
-		return false, rapor.Yeni("geri-alma", u.Ad, rapor.Bilgi, "elle: düzeltme yayını; site yayından önce de sağlıksızdı, eski imaja dönmek onu düzeltmez")
+	return "ajan yayını nerede bıraktığını okuyamadı"
+}
+
+// DonusKarari yeni imaj tutmadığında planın izin verdiği dönüştür.
+func DonusKarari(p plan.Urun) Donus {
+	switch {
+	case p.OncekiOzet == p.HedefOzet:
+		return DonusAyniOzet
+	case p.Duzeltme:
+		return DonusDuzeltme
 	}
-	if !u.Goc {
-		return true, rapor.Yeni("geri-alma", u.Ad, rapor.Bilgi,
-			fmt.Sprintf("otomatik: imaj alanı yayın öncesi özete (%s), dağıtım, doğrulama", rapor.KisaOzet(p.OncekiOzet)))
+	return DonusVar
+}
+
+// GeriAlma, doğrulama düşerse ne yapılacağıdır. Şema yayından önceki haldeyse ajan kendisi önceki özete döner (imaj alanı +
+// dağıtım + doğrulama). Göç taşıyan yayında durur ve adımları yazar: göç yarıda kalmışsa önceki imaj da açılmaz, hangi
+// adımın gerektiğine veritabanına bakan bir kişi karar verir. Göçler hiçbir durumda geri alınmaz: her göç bir önceki imajı
+// çalışır bırakmak zorundadır ve önceki imaj kendisinden yeni şemayla açılır.
+//
+// kayit, veritabanı olan üründe dönüşten hemen önce okunan göç kaydıdır; nil okunmadı demektir. Planda göç olmaması yetmez:
+// önceki bir yayının yarıda kalmış göçünü de yeni imaj başlatmış olabilir.
+func GeriAlma(u politika.Urun, p plan.Urun, kayit *veritabani.GocKaydi) (otomatik bool, satirlar []rapor.Satir) {
+	satir := func(ileti string, a ...any) {
+		satirlar = append(satirlar, rapor.Yeni("geri-alma", u.Ad, rapor.Bilgi, fmt.Sprintf(ileti, a...)))
 	}
-	return false, rapor.Yeni("geri-alma", u.Ad, rapor.Bilgi,
-		fmt.Sprintf("elle: önce göç kipi kapalı, sonra imaj alanı yayın öncesi özete (%s) ve dağıtım; göçler geri alınmaz", rapor.KisaOzet(p.OncekiOzet)))
+	semaAyni := !u.Goc || p.Gocler != nil && !p.Gocler.Var() && kayit != nil && kayit.Temiz() && p.Gocler.Tamam(kayit.Surum)
+	donus := DonusKarari(p)
+	switch {
+	case donus != DonusVar:
+		satir("elle: %s", donus)
+	case semaAyni:
+		satir("otomatik: imaj alanı yayın öncesi özete (%s), dağıtım, doğrulama", rapor.KisaOzet(p.OncekiOzet))
+		return true, satirlar
+	case p.Gocler.Var():
+		satir("elle: yayın veritabanı göçü taşıyor, ajan kendiliğinden geri dönmez; adımlar sırayla:")
+	default:
+		satir("elle: yayın göç taşımıyor ama göç kaydı okunamadı ya da beklenen sürümde ve temiz değil; adımlar sırayla:")
+	}
+	if !semaAyni {
+		satir("göç kaydı (schema_migrations) son okumada: %s", gocOzeti(kayit))
+		satir("önce göç kaydına bakılır; dirty ise hiçbir imaj açılmaz, kayıt ürün deposundaki göç belgesine göre onarılır")
+		satir("onarım aynı gün, gece sır yenilemesinden önce biter: yenileme servisi yeniden başlatır, dirty kayıtla açılmaz")
+	}
+	if donus == DonusVar {
+		satir("sonra Dokploy'da %s imaj alanı yayın öncesi özete (%s) yazılır, kaydedilir ve dağıtılır", u.Ad, rapor.KisaOzet(p.OncekiOzet))
+		satir("imaj alanına production etiketi yazılmaz: o etiket artık yeni imajı gösterir")
+		satir("göçler geri alınmaz, down koşulmaz, yedekten dönülmez")
+		if p.Gocler != nil && p.Gocler.OncekiAcilir {
+			satir("önceki imaj yeni şemayla açılır (yayından önce kaynağından doğrulandı)")
+		} else {
+			satir("önceki imajın yeni şemayla açılıp açılmadığı doğrulanmadı: dönmeden önce ürün deposundaki göç belgesine bakılır")
+		}
+		satir("ürün düzelince production dalı için toplu yayın geri_al ile çalıştırılır")
+	}
+	return false, satirlar
 }
 
 // GitHubIz ürün deposunun production dalının başındaki commit'in konusunu GitHub'dan kimliksiz okur (ürün depoları

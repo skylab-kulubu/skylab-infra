@@ -186,3 +186,26 @@ func TestOkuma(t *testing.T) {
 		t.Fatalf("yanlış anahtar: %v", err)
 	}
 }
+
+func TestOrtamdaMi(t *testing.T) {
+	for ortam, bek := range map[string]bool{
+		`"A=1\nGOC=apply\nB=2"`:         true,
+		`"  export GOC = \"apply\" \r"`: true,
+		`"GOC='apply'"`:                 true,
+		`"GOC=off"`:                     false,
+		`"GOC=apply\nGOC=off"`:          false,
+		`"#GOC=apply"`:                  false,
+		`"XGOC=apply\nGOC_2=apply"`:     false,
+		`"GOC=${{vault.goc}}"`:          false,
+		`""`:                            false,
+		`null`:                          false,
+	} {
+		i := sahteDokploy(t, liste, `{"applicationId":"a1","env":`+ortam+`}`, baska)
+		if v, err := i.OrtamdaMi(t.Context(), "a1", "GOC", "apply"); err != nil || v != bek {
+			t.Errorf("%s: %v %v", ortam, v, err)
+		}
+	}
+	if _, err := sahteDokploy(t, liste, `{"applicationId":"baska","env":"GOC=apply"}`, baska).OrtamdaMi(t.Context(), "a1", "GOC", "apply"); err == nil {
+		t.Error("başka uygulamanın ortamı kabul edildi")
+	}
+}

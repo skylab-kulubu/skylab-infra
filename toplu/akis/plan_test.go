@@ -196,6 +196,7 @@ func TestDurmaNedeni(t *testing.T) {
 		metin          string
 	}{
 		"kapı":           {kapi.Imza.Hata(gizli), ErrKanit, ErrKanit.Error() + " (duran kapı: imza)"},
+		"açık neden":     {kapi.Goc.Hata(kapi.Acik("Dosya yok. Eklenir.", gizli)), ErrKanit, ErrKanit.Error() + " (duran kapı: göç). Dosya yok. Eklenir."},
 		"sarılı kapı":    {fmt.Errorf("ghs_sahte: %w", kapi.Goc.Hata(gizli)), ErrKanit, ErrKanit.Error() + " (duran kapı: göç)"},
 		"liste dışı":     {kapi.Kapi(99).Hata(gizli), ErrKanit, ErrKanit.Error()},
 		"kapısız":        {gizli, ErrKanit, ErrKanit.Error()},
