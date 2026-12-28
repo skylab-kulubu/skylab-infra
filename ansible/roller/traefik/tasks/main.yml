@@ -28,7 +28,7 @@
 - name: Hiçbir dinamik dosyada boş bölüm olmamalı
   ansible.builtin.assert:
     that: traefik_bos | trim == ''
-    fail_msg: "{{ item | basename }} içinde boş bölüm: {{ traefik_bos }}"
+    fail_msg: "{{ item | basename }} içinde boş bölüm: {{ traefik_bos | trim }}"
     quiet: true
   loop: "{{ traefik_dosyalar.files | map(attribute='path') | sort }}"
   vars:

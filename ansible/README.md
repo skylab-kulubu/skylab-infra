@@ -8,6 +8,8 @@ hiçbir iş akışı sunucuya bağlanmaz ve hiçbir yer bu ayarları uygulamaz.
 | `sunucu.yml` | Tek oyun; rollerin sırası |
 | `envanter/` | Tek makine, yerel bağlantı; herkese açık değerler `group_vars/all/` altında |
 | `roller/on_kosul/` | Depo dışı değer dosyasını denetler ve yükler; koşul tutmazsa hiçbir rol koşmaz |
+| `roller/traefik/` | Traefik'in dinamik dosyaları: CORS listeleri ve köken kilidi |
+| `deneme/` | CI'ın deneme kabı için örnek değerler; sunucuda okunmaz |
 | `denetim/` | Güvenlik kuralları (Go) |
 | `gereksinimler.txt`, `lint/` | Özetle sabit Python paketleri; `ci/ansible.sh kilitle` üretir |
 | `koleksiyonlar.liste` | Commit'le sabit koleksiyonlar |
@@ -25,10 +27,20 @@ yüklenir. Onu kullanan her görevde `no_log: true` bulunur ve sonucu saklanmaz.
 anahtar, dosya ve yazma yeri reddedilir. Komut çalıştıran modüller, dosya ya da adres okuyan ifadeler, depoda
 `host_vars`, eklentiler ve açık değerler yasaktır. Yeni bir rol yeni bir modül ya da yol isterse liste aynı PR'da genişler.
 
+## Traefik
+
+- `cors.yml` üç orta katman yazar: bugünkü ortak liste (`cors-pub`), `cors-production` ve `cors-sandbox`. Yerel
+  geliştirme kökenleri (`http://localhost` ve `http://127.0.0.1`, her port) yalnız `cors-sandbox`'tadır.
+- `cors-pub` girişin varsayılanı olduğu sürece ön-isteği o cevaplar; ortam listeleri ancak `cors-pub` girişten kaldırılıp
+  her yönlendirmeye kendi ortamının listesi bağlanınca etkili olur. O geçiş bu rolde yoktur.
+- Canlıdaki `cors.yml` henüz içe aktarılmadı; eksikler `envanter/group_vars/all/traefik.yml` başında yazar.
+- Traefik, bir dosyada `routers: {}` gibi boş bir bölüm görünce bütün dinamik dosyaları birden bırakır. Denetim paketi
+  şablonlarda, rol de dizindeki bütün dosyalarda bunu arar.
+
 ## Ajan için sözleşme
 
-- Çıktı `ansible.posix.json` biçimindedir. Zaman, süre ve görev kimlikleri her koşuda değişir; plan karşılaştırılmadan
-  önce çıkarılır.
+- Çıktı `ansible.posix.json` biçimindedir. `duration`, `id`, `after_header` ve `before_header` alanları her koşuda
+  değişir; plan karşılaştırılmadan önce çıkarılır. Geri kalanı aynı durumda aynıdır (`ci/ansible-kap.sh` sınar).
 - `no_log` yüzünden depo dışı bir değerin değişmesi çıktıda görünmez. Bu yüzden plan, `depo-disi.yml` dosyasının SHA-256
   özetini de içermelidir; yoksa onaydan sonra değişen değer fark edilmez.
 - Bir commit Ansible'a verilmeden önce `denetim` paketi sunucuda yeniden koşar.

@@ -105,7 +105,7 @@ var (
 	reIPv4   = regexp.MustCompile(`(^|[^0-9.])([0-9]{1,3}(\\?\.[0-9]{1,3}){3})`)
 	reIPv6   = regexp.MustCompile(`(?i)(^|[^0-9a-z:])([0-9a-f]{0,4}(:[0-9a-f]{0,4}){2,7})`)
 	reEposta = regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}`)
-	reHTTP   = regexp.MustCompile(`http://([^\s/:"']*)`)
+	reHTTP   = regexp.MustCompile("http://([^\\s/:\"'`,;)]*)")
 	reYol    = regexp.MustCompile(`(^|[^A-Za-z0-9_.:/@}-])(/(bin|boot|data|dev|etc|home|lib|mnt|opt|proc|root|run|sbin|srv|sys|tmp|usr|var)(/[^\s"'` + "`" + `,;)\]}]*)?)`)
 	// izinliYollar herkese açık dosyalarda adı geçebilecek sunucu yollarıdır.
 	izinliYollar = regexp.MustCompile(`^(/etc/dokploy/traefik/dynamic(/.*)?|/etc/skylab-infra/ansible(/.*)?|/usr/bin/python3)$`)
@@ -229,7 +229,7 @@ func (d *denetci) acikDegerler(ad string, icerik []byte) {
 			}
 		}
 		for _, m := range reHTTP.FindAllStringSubmatch(satir, -1) {
-			if h := strings.TrimSuffix(strings.ReplaceAll(m[1], `\`, ""), "("); h != "localhost" && h != "127.0.0.1" && h != "(localhost|127.0.0.1)" {
+			if h := strings.ReplaceAll(m[1], `\`, ""); h != "localhost" && h != "127.0.0.1" && h != "(localhost|127.0.0.1" {
 				d.ekle(ad, i+1, KuralDeger, "iç adres (http://)")
 			}
 		}
