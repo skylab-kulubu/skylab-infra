@@ -58,16 +58,17 @@ type kesilenIs struct {
 	d *dunya
 }
 
+func (k kesilenIs) Hazirla(ctx context.Context, u politika.Urun, ozet string) error {
+	return k.d.bellek.arasinda(func() error { return k.GocIsi.Hazirla(ctx, u, ozet) })
+}
+
 func (k kesilenIs) Kos(ctx context.Context, u politika.Urun, ozet string) error {
 	return k.d.bellek.arasinda(func() error { return k.GocIsi.Kos(ctx, u, ozet) })
 }
 
-// Ajan her yazımın ve işaret değişikliğinin önünde ve arkasında bir kez ölür. O arada kimse bir şey yapmadıysa yeniden başlayan
-// ajan ürünü hiç ölmemiş gibi aynı yere getirir. Araya elle bir yayın girdiyse onun yazdığı imaj alanının üstüne yazmaz,
-// sıradaki işini silmez, dağıtım istemez ve yayını tutmuş saymaz.
-func TestHerAndaKesinti(t *testing.T) {
-	alanYabanc := urun.Imaj + "@" + yabanc
-	duzenler := map[string]func(*dunya) (politika.Urun, plan.Urun){
+var (
+	alanYabanc       = urun.Imaj + "@" + yabanc
+	kesintiDuzenleri = map[string]func(*dunya) (politika.Urun, plan.Urun){
 		"göçsüz ürün":                 func(*dunya) (politika.Urun, plan.Urun) { return urun, pl },
 		"açılışta göçlü, göç var":     func(d *dunya) (politika.Urun, plan.Urun) { return goclu(d, yeniGoc) },
 		"açılışta göçlü, göç yok":     func(d *dunya) (politika.Urun, plan.Urun) { return goclu(d) },
@@ -75,7 +76,7 @@ func TestHerAndaKesinti(t *testing.T) {
 		"göçü ayrı işte, göç yok":     func(d *dunya) (politika.Urun, plan.Urun) { return ayriIsKesilen(d) },
 		"göçü ayrı işte, iş tutmamış": func(d *dunya) (politika.Urun, plan.Urun) { return isTutmaz(d) },
 	}
-	haller := map[string]func(*dunya){
+	kesintiHalleri = map[string]func(*dunya){
 		"yayın tutuyor":       func(*dunya) {},
 		"yeni özet sağlıksız": func(d *dunya) { d.kotu, d.kotuluk = hedef, "sagliksiz" },
 		"istek kayboluyor": func(d *dunya) {
@@ -84,16 +85,37 @@ func TestHerAndaKesinti(t *testing.T) {
 		"kuyruk tıkalı": func(d *dunya) {
 			d.dagit = func() (bool, error) { d.dagit, d.mesgul = nil, d.simdi.Add(6*time.Minute); return true, nil }
 		},
+		"istek kayboluyor, kuyruk okunamıyor": func(d *dunya) {
+			d.dagit = func() (bool, error) {
+				d.dagit, d.hata["kuyruk"] = nil, errors.New("zaman aşımı")
+				return false, nil
+			}
+		},
+		"alan yazılınca eski imaj yeniden dağıtılıyor": func(d *dunya) {
+			d.imajYaz = func() error {
+				d.imajYaz, d.suren, d.bitis = nil, onceki, d.simdi.Add(time.Minute)
+				d.kayitli = append(d.kayitli, dokploy.Dagitim{Durum: "running", Olusturma: damga(d.simdi)})
+				return nil
+			}
+		},
 	}
-	araya := map[string]func(*dunya){
-		"dağıtımı sırada": func(d *dunya) { d.bekleyen = append(d.bekleyen, d.simdi.Add(24*time.Hour)) },
+	// elleYayin araya giren yayının alanı yazdıktan sonra vardığı yerdir.
+	elleYayin = map[string]func(*dunya){
+		"yalnız alan yazılmış": func(*dunya) {},
+		"dağıtımı sırada":      func(d *dunya) { d.bekleyen = append(d.bekleyen, d.simdi.Add(24*time.Hour)) },
 		"dağıtımı bitmiş": func(d *dunya) {
 			d.kosan, d.tanim, d.suren, d.bekleyen = yabanc, alanYabanc, "", nil
 			d.kayitli = append(d.kayitli, dokploy.Dagitim{Durum: "done", Olusturma: damga(d.simdi)})
 		},
 	}
-	for duzen, kur := range duzenler {
-		for hal, boz := range haller {
+)
+
+// Ajan her yazımın ve işaret değişikliğinin önünde ve arkasında bir kez ölür. O arada kimse bir şey yapmadıysa yeniden başlayan
+// ajan ürünü hiç ölmemiş gibi aynı yere getirir. Araya elle bir yayın girdiyse onun yazdığı imaj alanının üstüne yazmaz,
+// sıradaki işini silmez, dağıtım istemez ve yayını tutmuş saymaz.
+func TestHerAndaKesinti(t *testing.T) {
+	for duzen, kur := range kesintiDuzenleri {
+		for hal, boz := range kesintiHalleri {
 			t.Run(duzen+", "+hal, func(t *testing.T) {
 				t.Parallel()
 				// dunyaKur ajanı n'inci anda öldürür (0: hiç) ve o ana dek geçen anları sayar.
@@ -150,7 +172,7 @@ func TestHerAndaKesinti(t *testing.T) {
 					if m := bitir(d, u, p); m != beklenen {
 						t.Errorf("an %d (%s): %s\nbeklenen %s\n%s", n, onceki_, m, beklenen, rapor.Ozet(d.satirlar))
 					}
-					for ad, gir := range araya {
+					for ad, gir := range elleYayin {
 						d, u, p, _ := olum(n)
 						y, yarim, _ := d.yarimOku()
 						d.alan = alanYabanc
@@ -168,6 +190,67 @@ func TestHerAndaKesinti(t *testing.T) {
 					}
 				}
 			})
+		}
+	}
+}
+
+// Ajan yaşarken elle yayın yapılır: yeni imaj çekilirken, son kapı okunurken, göç işi koşarken ya da ajanın herhangi bir
+// beklemesinde. Ajan ondan sonra imaj alanını yazmaz, dağıtım istemez, sıradaki işi silmez ve yayını tutmuş saymaz.
+func TestBeklerkenElleYayin(t *testing.T) {
+	for duzen, kur := range kesintiDuzenleri {
+		for hal, boz := range kesintiHalleri {
+			for ad, gir := range elleYayin {
+				t.Run(duzen+", "+hal+", "+ad, func(t *testing.T) {
+					t.Parallel()
+					for n := 1; ; n++ {
+						d := kayitsiz(t)
+						d.bellek = &bellekIsaret{an: func() {}}
+						u, p := kur(d)
+						boz(d)
+						an, yazilan, cekilirken, kapida := 0, -1, false, false
+						bekle := func() bool {
+							if an++; an == n {
+								d.alan = alanYabanc
+								gir(d)
+								yazilan = len(d.yazimlar)
+							}
+							return false
+						}
+						d.olum, d.kapida = bekle, func() { once := yazilan; bekle(); kapida = kapida || once != yazilan }
+						if x, ayri := d.gocIsi.(*sahteIs); ayri {
+							isi := x.uygula
+							if x.kos != nil {
+								isi = x.kos
+							}
+							x.hazirla = func() error { bekle(); cekilirken = yazilan >= 0; return nil }
+							x.kos = func() error { bekle(); return isi() }
+						}
+						var s Sonuc
+						for range 4 {
+							d.simdi = d.simdi.Add(time.Minute)
+							if s, _ = d.kosPlan(u, p); yazilan >= 0 || s.Tur != Baslamadi && s.Tur != Bekle {
+								break
+							}
+						}
+						if yazilan < 0 {
+							if n < 3 {
+								t.Errorf("%d bekleme", n-1)
+							}
+							return
+						}
+						tamam := s.Tur == Yazilmadi || s.Tur == Yarim && (s.Donus == sunucu.DonusAraya || s.Donus == sunucu.DonusBaskaAlan)
+						if kapida && s.Tur == Yayinda { // yayın o okumadan önce doğrulanmıştı
+							tamam = true
+						}
+						if cekilirken { // hiçbir yazım başlamadı: kurtarma da gerekmez
+							tamam = s.Tur == Yazilmadi && !d.isaret()
+						}
+						if !tamam || d.alan != alanYabanc || len(d.yazimlar) != yazilan {
+							t.Errorf("bekleme %d (%v): sonuç %d (%s), dönüş %q, alan %s, sonra yazılan %v", n, d.yazimlar[:yazilan], s.Tur, s.Neden, s.Donus, d.alan, d.yazimlar[yazilan:])
+						}
+					}
+				})
+			}
 		}
 	}
 }

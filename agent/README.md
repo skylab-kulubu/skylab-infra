@@ -225,7 +225,8 @@ göç işi (en çok 15 dakika), kapat, rol denetimi. Açmanın bu sıradan başk
 
 **Göç işi.** Yayın kapıları geçince, dağıtımdan önce koşar. Bekleyen göç yoksa hiçbiri olmaz: imaj çekilmez, giriş açılmaz.
 
-1. Yeni imaj çekilir ve uygulamanın veritabanı adresine bakılır (giriş daha kapalıdır). Sonra öbür göç kapıları okunur.
+1. Yeni imaj çekilir ve uygulamanın veritabanı adresine bakılır (giriş daha kapalıdır). Çekme dakikalar sürebilir;
+   yayının bütün kapıları ondan sonra okunur.
 2. Dokploy imaj alanı eski özete sabitlenir. İş yarıda kalırsa araya giren bir dağıtım yeni imajı açmasın.
 3. Sahip girişi açılır, ürünün göç komutu (katalogda) yeni imajın `skylab-goc-<ürün>` adlı kabında koşar: koşan uygulama
    görevinin ağ alanında, salt okur dosya sistemiyle, yetkisiz. Adres kaba 0600 bir ortam dosyasıyla geçer, dosya kap açılınca
@@ -397,7 +398,10 @@ Toplu yayın kaydı için adımlar:
    yüzünden sunucuya yazılmadan kalmasın. Beş dakika aralıksız kötüyse ajan yazmadan durur.
 5. **Geri dönüş**: denetim tutmazsa ürün hazırlıkta koşan özete döner ve o da doğrulanır; yayın düşmüş sayılır. Araya
    başka bir yayın girdiyse geri dönülmez: imaj alanında ajanın yazmadığı bir değer varsa üstüne yazılmaz, sıradaki
-   dağıtım da silinmez. Ajan kapalıyken elle yapılmış yayın da böyle korunur. Yayının özeti önceden de koşuyorsa dönülecek yer yoktur; ajan durur. Göç
+   dağıtım da silinmez. Ajan kapalıyken ya da beklerken elle yapılmış yayın da böyle korunur: alan her yazımdan, dağıtım
+   isteğinden ve kuyruktan silmeden hemen önce yeniden okunur. Tek istisna `:production` etiketidir. Alan ilk yayından önce
+   de onu taşıdığı için ajanın kendi değeri sayılır: elle `:production` ile yapılan yayın bu yayın sanılır ve bazı
+   durumlarda eski özete döndürülür. Etiket zaten bu yayının imajını gösterir. Yayının özeti önceden de koşuyorsa dönülecek yer yoktur; ajan durur. Göç
    taşıyan yayında da durur (aşağıda). Veritabanı olan üründe planda göç olmaması yetmez: göç kaydı dönüşten hemen önce
    okunur, yayından önceki sürümde ve temiz değilse ajan dönmez. Görevler zaten eski özette ve sağlıklıysa, servis tanımı
    da o özete sabitse yalnız imaj alanı döner. Tanım hâlâ `:production` diyorsa (Swarm kendisi geri dönmüş ya da dağıtım düşmüş olabilir) eski özet
@@ -426,8 +430,8 @@ kaybederse ajan isteği kuyruktan siler, imaj alanını eski özete döndürür 
 dokunulmamıştır, düşüş sayılmaz. Üç denemede başlamazsa durur. Geri dönüşte istek silinmez: sırası gelince eski imajı
 dağıtır ve sonuç metni bunu söyler.
 
-Dokploy sıradaki işin kimin olduğunu söylemez. Kuyruk 5 dakikadan uzun tıkalıyken aynı uygulama için elle istenen bir
-dağıtım, ajanın isteğiyle birlikte silinebilir. Ajan bir ürünü yayınlarken o ürün Dokploy'dan elle dağıtılmaz.
+Dokploy sıradaki işin kimin olduğunu söylemez. Kuyruk 5 dakikadan uzun tıkalıyken aynı uygulama için imaj alanı
+değiştirilmeden istenen bir dağıtım, ajanın isteğiyle birlikte silinebilir. Ajan bir ürünü yayınlarken o ürün Dokploy'dan elle dağıtılmaz.
 
 **Önceki yayın geri alındıysa** GHCR `:production` düşen imajda, sunucu eski özette kalır. Sonraki yayın (düzeltme ya da
 geri alma) yine de çıkabilir; tutmazsa düşen imaja değil koşan özete dönülür.
