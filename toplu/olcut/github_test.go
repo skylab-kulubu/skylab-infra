@@ -191,12 +191,16 @@ func TestSonucHalleri(t *testing.T) {
 		{"failure", "geri dönüş tamamlanamadı: süre doldu; yayın yarım kaldı, kurtarma gerekir", Kirik},
 		{"failure", "hazırlığın ya da planın süresi doldu; terfi edilen imaj sunucuya yazılmadı", Kirik},
 	} {
-		s := yeniSahte(t)
-		s.ekle(1, time.Now().Add(-time.Hour), hazirDurumu, terfiDurumu, ajanSonucu(x.durum, x.neden))
-		s.yayinla(1, "Yayın: main (aaaaaaa) production'a", kaynakA, 7)
-		l, err := s.istemci().Oku(context.Background(), time.Now())
-		if err != nil || len(l) != 1 || l[0].Hal != x.hal {
-			t.Errorf("%s %q: %+v, %v", x.durum, x.neden, l, err)
+		// Eski ajanların GitHub'da duran kayıtları da sayılır: yazdıkları metin burada elle tutulur, bugünkü koddan üretilmez.
+		eski := politika.AjanBot + "|" + x.durum + "|yayin: " + map[string]string{"success": "GEÇTİ", "failure": "KALDI"}[x.durum] + " — " + x.neden
+		for ad, durum := range map[string]string{"eski": eski, "bugünkü": ajanSonucu(x.durum, x.neden)} {
+			s := yeniSahte(t)
+			s.ekle(1, time.Now().Add(-time.Hour), hazirDurumu, terfiDurumu, durum)
+			s.yayinla(1, "Yayın: main (aaaaaaa) production'a", kaynakA, 7)
+			l, err := s.istemci().Oku(context.Background(), time.Now())
+			if err != nil || len(l) != 1 || l[0].Hal != x.hal {
+				t.Errorf("%s kayıt, %s %q: %+v, %v", ad, x.durum, x.neden, l, err)
+			}
 		}
 	}
 }
@@ -274,7 +278,8 @@ func TestYaz(t *testing.T) {
 // Kayıtları yazan kodun metinleri değişirse ölçüm sessizce yanlış çıkmasın.
 func TestYazanKodlaAyniMetinler(t *testing.T) {
 	for dosya, metinler := range map[string][]string{
-		"../../agent/ajan/canli.go":    {`urunGeriAlindi = "` + geriAlindi + `"`, `return "` + elleKurtarildi + `" + sonuc + ")"`, `rapor.Yeni("yayin", "", rapor.Kaldi, neden)`},
+		"../../agent/ajan/canli.go":    {`urunGeriAlindi = "` + geriAlindi + `"`, `return "` + elleKurtarildi + `" + sonuc + ")"`, `rapor.Yeni(metin.adim, "", rapor.Kaldi, neden)`},
+		"../../agent/ajan/ayar.go":     {`m.adim, m.kontrol, m.posta = "yayin", `},
 		"../../agent/uygula/uygula.go": {`neden := "` + geriAlindi + `"`},
 		"../akis/yayin.go": {`ne := "Yayın"`, `ne = "Geri alma"`, `"%s: main (`, `"- #%d\n"`, `"Kaynak %s (main), `,
 			`"release/toplu-%d-%d-%d"`, `Gorev: "deploy:toplu"`},
