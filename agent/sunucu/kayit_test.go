@@ -181,13 +181,14 @@ func TestSatirKaydiOnarimi(t *testing.T) {
 			boz       func(s *sahteGoc, p *plan.Gocler)
 			var_, yok []string
 		}{
-			"hepsi uygulanmış":  {[]string{x.eski, x.son, x.yeni1, x.yeni2}, nil, []string{"Kayıt " + x.yeni2 + " ve temiz", "uygulanmamış göçü: 0. Onarım gerekmez"}, []string{drop, bak}},
-			"ilk göç düştü":     {[]string{x.eski, x.son}, nil, []string{"uygulanmamış göçü: 2, ilki " + x.yeni1, "kayıt onarımı yoktur"}, []string{drop, bak}},
-			"ikinci göç düştü":  {[]string{x.eski, x.son, x.yeni1}, nil, []string{"uygulanmamış göçü: 1, ilki " + x.yeni2}, []string{drop}},
-			"boşluktaki göç":    {[]string{x.eski, x.son, x.yeni2}, nil, []string{"uygulanmamış göçü: 1, ilki " + x.yeni1}, []string{drop}},
-			"indeks yarım":      {[]string{x.eski, x.son}, func(s *sahteGoc, _ *plan.Gocler) { s.indeks.Gecersiz = []string{"mail_queue_due_idx"} }, []string{"ilki " + x.yeni1, drop}, []string{"REINDEX"}},
-			"indeks kuruluyor":  {[]string{x.eski, x.son}, func(s *sahteGoc, _ *plan.Gocler) { s.indeks.Kurulan = 1 }, []string{"hâlâ sürüyor", bak}, []string{drop}},
-			"kayıt yazılamamış": {[]string{x.eski, x.son}, func(s *sahteGoc, _ *plan.Gocler) { s.var_[x.yeni1] = true }, []string{"kayıtta yok ama nesneleri yerinde", bak}, []string{drop}},
+			"hepsi uygulanmış":          {[]string{x.eski, x.son, x.yeni1, x.yeni2}, nil, []string{"Kayıt " + x.yeni2 + " ve temiz", "uygulanmamış göçü: 0. Onarım gerekmez"}, []string{drop, bak}},
+			"ilk göç düştü":             {[]string{x.eski, x.son}, nil, []string{"uygulanmamış göçü: 2, ilki " + x.yeni1, "kayıt onarımı yoktur"}, []string{drop, bak}},
+			"ikinci göç düştü":          {[]string{x.eski, x.son, x.yeni1}, nil, []string{"uygulanmamış göçü: 1, ilki " + x.yeni2}, []string{drop}},
+			"boşluktaki göç":            {[]string{x.eski, x.son, x.yeni2}, nil, []string{"uygulanmamış göçü: 1, ilki " + x.yeni1}, []string{drop}},
+			"indeks yarım":              {[]string{x.eski, x.son}, func(s *sahteGoc, _ *plan.Gocler) { s.indeks.Gecersiz = []string{"mail_queue_due_idx"} }, []string{"ilki " + x.yeni1, "Tamamlanmamış indeks: mail_queue_due_idx. Bu adımda düşürülmez", yarimIndeksSorgusu}, []string{"REINDEX"}},
+			"indeks yarım, göç kayıtlı": {[]string{x.eski, x.son, x.yeni1}, func(s *sahteGoc, _ *plan.Gocler) { s.indeks.Gecersiz = []string{"mail_queue_due_idx"} }, []string{"ilki " + x.yeni2, yarimIndeksSorgusu}, []string{"REINDEX"}},
+			"indeks kuruluyor":          {[]string{x.eski, x.son}, func(s *sahteGoc, _ *plan.Gocler) { s.indeks.Kurulan = 1 }, []string{"hâlâ sürüyor", bak}, []string{drop}},
+			"kayıt yazılamamış":         {[]string{x.eski, x.son}, func(s *sahteGoc, _ *plan.Gocler) { s.var_[x.yeni1] = true }, []string{"kayıtta yok ama nesneleri yerinde", bak}, []string{drop}},
 			"kaydı var, nesnesi yok": {[]string{x.eski, x.son, x.yeni1}, func(s *sahteGoc, _ *plan.Gocler) { s.var_[x.yeni1] = false },
 				[]string{"kayıtlı ama nesneleri yerinde değil: " + x.yeni1, bak}, []string{drop, "Onarım gerekmez"}},
 			"uygulanmış, indeksi yarım": {[]string{x.eski, x.son, x.yeni1, x.yeni2}, func(s *sahteGoc, _ *plan.Gocler) { s.indeks.Gecersiz = []string{"mail_queue_due_idx"} },
@@ -217,6 +218,12 @@ func TestSatirKaydiOnarimi(t *testing.T) {
 					if strings.Contains(m, v) {
 						t.Errorf("%q var", v)
 					}
+				}
+				// Silme komutu yalnız göçü yeniden deneyen kalmayınca, indeksin hâlâ geçersiz olduğu sorulduktan sonra verilir.
+				once, sonra, var_ := strings.Cut(m, drop)
+				if donme := strings.Index(once, "2) ÖNCEKİ İMAJ\n"); var_ && (donme < 0 || !strings.Contains(once[donme:], "önceki özetteyken yeniden sorulur") || !strings.Contains(once[donme:], yarimIndeksSorgusu)) ||
+					var_ && strings.Contains(sonra, drop) || var_ != (strings.HasPrefix(ad, "indeks yarım") && donus == DonusVar) {
+					t.Error("indeks silme komutunun yeri")
 				}
 				if t.Failed() {
 					t.Log(m)

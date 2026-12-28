@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/skylab-kulubu/skylab-infra/agent/gocisi"
 	"github.com/skylab-kulubu/skylab-infra/agent/plan"
 	"github.com/skylab-kulubu/skylab-infra/agent/politika"
 	"github.com/skylab-kulubu/skylab-infra/agent/rapor"
@@ -88,6 +89,8 @@ func (s *sahteGoc) RolDenetimi(_ context.Context, v politika.Veritabani) error {
 	return s.hata["rol"]
 }
 
+func (s *sahteGoc) Uygun(context.Context, politika.Urun) error { return s.hata["goc-isi"] }
+
 type sahteGocDokploy struct{ *sahteGoc }
 
 func (s sahteGocDokploy) OrtamdaMi(_ context.Context, _, ad, deger string, yokken bool) (bool, error) {
@@ -115,7 +118,7 @@ func (s sahteGocDocker) KokDizin(context.Context) (string, error) {
 }
 
 func (s *sahteGoc) kaynaklar() *GocKaynaklari {
-	return &GocKaynaklari{Veritabani: s, Dokploy: sahteGocDokploy{s}, Docker: sahteGocDocker{s},
+	return &GocKaynaklari{Veritabani: s, Dokploy: sahteGocDokploy{s}, Docker: sahteGocDocker{s}, GocIsi: s,
 		BosAlan: func(yol string) (int64, error) {
 			if yol == "/dokum" {
 				return s.dokumBos, nil
@@ -468,6 +471,41 @@ func TestAyriIsKapilari(t *testing.T) {
 			}
 			temizMi(t, r)
 		})
+	}
+}
+
+// Göç işinin koşamayacağı terfiden önce anlaşılır; uygulanacak göç yoksa bakılmaz.
+func TestGocIsineUygun(t *testing.T) {
+	for ad, d := range map[string]struct {
+		hata          error
+		gecti, gecici bool
+		metin         string
+	}{
+		"uygun":       {nil, true, false, "uygulamanın veritabanı adresi göç işine uygun"},
+		"uygun değil": {&gocisi.Hata{Neden: "veritabanının sertifikası göç kabına bağlanamıyor"}, false, false, "sertifikası göç kabına bağlanamıyor"},
+		"okunamadı":   {&gocisi.Hata{Neden: "gizli", Belirsiz: true}, false, true, "uygulamanın veritabanı adresi okunamadı"},
+	} {
+		t.Run(ad, func(t *testing.T) {
+			s := iyiGoc()
+			s.kip, s.hata["goc-isi"] = "off", d.hata
+			den := &Denetci{Dokploy: &sahte{}, Goc: s.kaynaklar()}
+			r := den.GocOncesi(t.Context(), ayriIs(), gocPlani(), "hazirlik", false)
+			if r.Gecti != d.gecti || r.Gecici != d.gecici || !strings.Contains(metin(r), d.metin) || strings.Contains(metin(r), "gizli") {
+				t.Errorf("geçti %v geçici %v\n%s", r.Gecti, r.Gecici, metin(r))
+			}
+			temizMi(t, r)
+			s.okuma, s.kayitlar[0].Surum, s.var_[goc1], s.var_[goc2] = 0, goc2, true, true
+			if r = den.GocOncesi(t.Context(), ayriIs(), gocPlani(), "hazirlik", false); !r.Gecti || strings.Contains(metin(r), "göç işine uygun") {
+				t.Errorf("göç yokken\n%s", metin(r))
+			}
+		})
+	}
+	s := iyiGoc()
+	s.kip = "off"
+	k := s.kaynaklar()
+	k.GocIsi = nil
+	if r := (&Denetci{Dokploy: &sahte{}, Goc: k}).GocOncesi(t.Context(), ayriIs(), gocPlani(), "hazirlik", true); r.Gecti || !strings.Contains(metin(r), "göç işini koşturamıyor") {
+		t.Errorf("bağsız\n%s", metin(r))
 	}
 }
 

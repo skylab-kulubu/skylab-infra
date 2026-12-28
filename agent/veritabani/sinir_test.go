@@ -51,9 +51,11 @@ const komutYazan = "sunucu/gerialma.go"
 // Ajanın Docker'a bütün çağrıları: docker paketi yalnız GET atar (hepsi al'dan geçer); göç kabını gocisi paketi docker
 // komutuyla açar ve yalnız bu alt komutları koşar. Kabın içinde komut koşan "exec" yalnız bu paketin psql ve dökümüdür.
 var (
-	dockerGet  = map[string][]string{"NewRequestWithContext": {"al"}, "MethodGet": {"al"}}
+	dockerGet  = map[string][]string{"NewRequestWithContext": {"al"}, "MethodGet": {"al"}, "Do": {"al"}}
 	gocKomutu  = map[string][]string{"run": {"Kos"}, "pull": {"Hazirla"}, "logs": {"ciktisi"}, "rm": {"sil"}}
-	httpYazimi = regexp.MustCompile(`^(?:Post|PostForm|Head|Get|NewRequest|NewRequestWithContext|Method\w+)$`)
+	httpYazimi = regexp.MustCompile(`^(?:Post|PostForm|Head|Get|Do|RoundTrip|Request|NewRequest|NewRequestWithContext|Method\w*)$`)
+	// gocisi paketinde süreci başlatan tek yol: docker → komut → kos (adsızlar bildirimdeki alan ve tür).
+	gocSureci = map[string][]string{"exec.CommandContext": {"kos"}, "kos": {"komut"}, "komut": {"docker"}, "Komut": {"", "", "komut", "komut", "komut"}}
 )
 
 // Bütün agent'ta çağıranı sabit olan işlevler: sahip girişini açan ve kapatan iki dışa açık işlev ile ajandaki tek sarmalı.
@@ -121,6 +123,7 @@ func sinirIhlalleri(dosyalar map[string]string) (ihlal []string) {
 	metinler := map[string]string{}                         // bu paketin bildirimi → içindeki metinler
 	surec := map[string]bool{}
 	get, goc := map[string][]string{}, map[string][]string{} // docker paketinin HTTP'si, göç kabının alt komutları
+	gocKos := map[string][]string{}                          // göç kabı paketinde süreç başlatanlar
 	for _, yol := range slices.Sorted(maps.Keys(dosyalar)) {
 		f, err := parser.ParseFile(token.NewFileSet(), yol, dosyalar[yol], parser.ParseComments)
 		if err != nil {
@@ -171,12 +174,17 @@ func sinirIhlalleri(dosyalar map[string]string) (ihlal []string) {
 					if bizim { // yöntem; aynı adlı yerel değişken sayılmaz
 						ic["."+x.Sel.Name] = append(ic["."+x.Sel.Name], ad)
 					}
-					if p, paket := x.X.(*ast.Ident); paket && p.Name == "exec" {
+					if p, paket := x.X.(*ast.Ident); paket && p.Name == "exec" && f.Name.Name == "gocisi" {
+						gocKos["exec."+x.Sel.Name] = append(gocKos["exec."+x.Sel.Name], ad)
+					} else if paket && p.Name == "exec" {
 						ic["exec."+x.Sel.Name] = append(ic["exec."+x.Sel.Name], yolda(bizim, ad))
 					}
 				case *ast.Ident:
 					if _, sabit := disCagiran[x.Name]; sabit {
 						dis[x.Name] = append(dis[x.Name], f.Name.Name+"."+ad)
+					}
+					if f.Name.Name == "gocisi" && slices.Contains([]string{"kos", "komut", "Komut"}, x.Name) && x.Name != ad {
+						gocKos[x.Name] = append(gocKos[x.Name], ad)
 					}
 					if bizim && x.Name != ad {
 						ic[x.Name] = append(ic[x.Name], ad)
@@ -223,6 +231,9 @@ func sinirIhlalleri(dosyalar map[string]string) (ihlal []string) {
 	}
 	if !maps.EqualFunc(goc, gocKomutu, slices.Equal) {
 		kotu("göç kabının docker komutları %q, beklenen %q", goc, gocKomutu)
+	}
+	if !maps.EqualFunc(gocKos, gocSureci, slices.Equal) {
+		kotu("göç kabı paketinde süreç başlatanlar %q, beklenen %q", gocKos, gocSureci)
 	}
 	for ad, bek := range disCagiran {
 		// Bildirimler: arayüzün ve istemcinin aynı adlı yöntemi, sarmalın kendisi.
@@ -341,6 +352,12 @@ func TestYazmaSiniriAsilamaz(t *testing.T) {
 		"Docker'a API ile yazma, metin yöntem": {yol: "docker/docker.go", eski: "http.MethodGet, taban", yeni: `"POST", taban`, bek: "docker paketinin HTTP çağrıları"},
 		"Docker'a hazır yöntemle yazma": {yol: "docker/yeni.go", metin: "package docker\n\nfunc (i *Istemci) Dur(kap string) {\n\th, taban := i.istemci()\n\t_, _ = h.Post(taban+\"/containers/\"+kap+\"/stop\", \"\", nil)\n}\n",
 			bek: "docker paketinin HTTP çağrıları"},
+		"Docker'a API ile yazma, sonradan değişen yöntem": {yol: "docker/docker.go", eski: "res, err := h.Do(req)", yeni: "req.Method = \"POST\"\n\tres, err := h.Do(req)", bek: "docker paketinin HTTP çağrıları"},
+		"Docker'a API ile yazma, elle kurulan istek":      {yol: "docker/yeni.go", metin: "package docker\n\nimport \"net/http\"\n\nvar istek = http.Request{}\n", bek: "docker paketinin HTTP çağrıları"},
+		"göç kabı paketinde ikinci süreç": {yol: "gocisi/gocisi.go", eski: "func (k *Kosucu) simdi() time.Time {", yeni: "func (k *Kosucu) girdi(ctx context.Context, kap string) error {\n" +
+			"\treturn exec.CommandContext(ctx, \"docker\", \"exec\", kap, \"sh\").Run()\n}\n\nfunc (k *Kosucu) simdi() time.Time {", bek: "göç kabı paketinde süreç başlatanlar"},
+		"göç kabı paketinde koşucuyu doğrudan çağırma": {yol: "gocisi/gocisi.go", eski: "func (k *Kosucu) simdi() time.Time {", yeni: "func (k *Kosucu) girdi(ctx context.Context, kap string) error {\n" +
+			"\treturn k.komut()(ctx, []string{\"docker\", \"exec\", kap, \"sh\"}, nil, nil, nil)\n}\n\nfunc (k *Kosucu) simdi() time.Time {", bek: "göç kabı paketinde süreç başlatanlar"},
 		"Docker soketi başka pakette":            {yol: "ajan/yeni.go", metin: "package ajan\n\nconst soket = \"/var/run/docker.sock\"\n", bek: "Docker soketine"},
 		"göç kabı paketinde exec":                {yol: "gocisi/gocisi.go", eski: `okumaSuresi, "logs", "--tail"`, yeni: `okumaSuresi, "exec", "--tail"`, bek: "göç kabının docker komutları"},
 		"göç kabı paketinde sabit olmayan komut": {yol: "gocisi/gocisi.go", eski: `okumaSuresi, "logs"`, yeni: `okumaSuresi, ad`, bek: "göç kabının docker komutları"},

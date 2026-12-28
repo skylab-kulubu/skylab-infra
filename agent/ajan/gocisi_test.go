@@ -164,11 +164,23 @@ func TestGocIsiTopla(t *testing.T) {
 			}
 		})
 	}
-	s, k, g, u := yeniGocIsi(t)
-	s.durum = veritabani.SahipDurumu{Giris: true, Oturum: 1}
-	ctx, iptal := context.WithCancel(t.Context())
-	k.topla = func(ctx context.Context) error { iptal(); return ctx.Err() }
-	if err := g.Topla(ctx, u); !errors.Is(err, context.Canceled) || s.kapatma != 0 {
-		t.Errorf("%v, %d kapatma", err, s.kapatma)
+	for ad, tc := range map[string]struct {
+		kap     bool
+		hata    error
+		kapatma int
+	}{
+		"durdu, kap koşuyor":    {true, nil, 0},
+		"durdu, kap okunamıyor": {false, errors.New("docker: HTTP 500"), 0},
+		"durdu, kap bitmiş":     {false, nil, 1},
+	} {
+		t.Run(ad, func(t *testing.T) {
+			s, k, g, u := yeniGocIsi(t)
+			s.durum, s.kap, s.kapHata = veritabani.SahipDurumu{Giris: true, Oturum: 1}, tc.kap, tc.hata
+			ctx, iptal := context.WithCancel(t.Context())
+			k.topla = func(ctx context.Context) error { iptal(); return ctx.Err() }
+			if err := g.Topla(ctx, u); !errors.Is(err, context.Canceled) || s.kapatma != tc.kapatma {
+				t.Errorf("%v, %d kapatma", err, s.kapatma)
+			}
+		})
 	}
 }

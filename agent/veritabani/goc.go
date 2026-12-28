@@ -47,6 +47,14 @@ func (k GocKaydi) AyniKayit(o GocKaydi) bool {
 	return k.Surum == o.Surum && k.Kirli == o.Kirli && slices.Equal(k.Uygulanan, o.Uygulanan)
 }
 
+// Iz kaydın bir metne sığan halidir: iki okumada aynıysa aynı göçler kayıtlıdır (yarıda kalan göçe bakmaz).
+func (k GocKaydi) Iz() string {
+	if k.Uygulanan == nil {
+		return k.Surum
+	}
+	return strings.Join(k.Uygulanan, ",")
+}
+
 // enCokGoc: kayıttan okunan en çok göç.
 const enCokGoc = 5000
 
