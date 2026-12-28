@@ -123,7 +123,7 @@ func (w *canliDunya) yenidenBaslat() {
 	e := w.a
 	y := &Ajan{GitHub: e.GitHub, Dogrulayici: &kayit.Dogrulayici{GitHub: e.Dogrulayici.GitHub, Gunluk: e.Gunluk, AjanSurumu: ajanSurumu, Saat: w.saat},
 		Gunluk: e.Gunluk, Kapilar: e.Kapilar, OrtakKilit: e.OrtakKilit, ProcLocks: e.ProcLocks, Dokploy: e.Dokploy, Denetci: e.Denetci,
-		Canli: e.Canli, Tam: e.Tam, Cikti: w.cikti, Saat: w.saat}
+		Canli: e.Canli, Tam: e.Tam, Cikti: w.cikti, Saat: w.saat, Sahip: e.Sahip, GocKabi: e.GocKabi, urunler: e.urunler}
 	w.a = y
 }
 

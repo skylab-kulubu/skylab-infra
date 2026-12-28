@@ -118,6 +118,22 @@ func TestKosanKap(t *testing.T) {
 	}
 }
 
+func TestYasayanKap(t *testing.T) {
+	for liste, bek := range map[string]bool{
+		`[]`: false,
+		`[{"Id":"k1","Names":["/skylab-goc-urun"]}]`:                                            true,
+		`[{"Id":"k1","Names":["/baska-skylab-goc-urun"]}]`:                                      false,
+		`[{"Id":"k1","Names":["/skylab-goc-urun"]},{"Id":"k2","Names":["/skylab-goc-urun-2"]}]`: true,
+	} {
+		if v, err := sunucu(t, map[string]string{"/containers/json": liste}).YasayanKap(t.Context(), "skylab-goc-urun"); err != nil || v != bek {
+			t.Errorf("%s: %v %v", liste, v, err)
+		}
+	}
+	if _, err := sunucu(t, nil).YasayanKap(t.Context(), "skylab-goc-urun"); err == nil {
+		t.Error("okunamayan kap listesi yok sayıldı")
+	}
+}
+
 func TestOrtamdaMi(t *testing.T) {
 	for ortam, bek := range map[string]bool{
 		`["A=1","GOC=apply"]`:          true,

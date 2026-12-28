@@ -1,4 +1,4 @@
-// Package uygula, yayın ajanının production'a yazan tek yeridir: bir ürünü onaylı plandaki özete getirir, doğrular;
+// Package uygula, yayın ajanının yayını production'a yazdığı tek yerdir: bir ürünü onaylı plandaki özete getirir, doğrular;
 // doğrulama tutmazsa ürünü yayın öncesi özete döndürür.
 //
 // Yazılan iki şey vardır ve ikisi de aynı makinedeki Dokploy API'sine kısa birer istektir: imaj alanı ve dağıtım.

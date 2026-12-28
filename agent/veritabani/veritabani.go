@@ -1,9 +1,12 @@
-// Package veritabani, yayın ajanının production Postgres'ine baktığı yerdir. Sihirbazlarla aynı yol: sorgu Postgres
+// Package veritabani, yayın ajanının production Postgres'ine gittiği tek yerdir. Sihirbazlarla aynı yol: sorgu Postgres
 // kabının içindeki psql'e standart girdiden verilir ("docker exec"). Parola kabın kendi ortamında kalır; ne ajana ne komut
 // satırına ne de günlüğe gelir.
 //
 // Her sorgu salt okur bir işlemde koşar, 60 saniyede kesilir ve kilit için en çok 5 saniye bekler. Yine de bir okuma,
 // sihirbazın o an koşan göçünü bekletebilir: çağıran bu paketi yalnız ortak yayın kilidini tutarken kullanır.
+//
+// Yazan tek yer sahip.go'dur: göçü ayrı işte uygulanan ürünün sahip rolünün girişini açar ve kapatır. Başka bir şey yazan
+// işlev yoktur ve eklenmez (TestYazmaSiniri).
 package veritabani
 
 import (

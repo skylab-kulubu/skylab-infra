@@ -24,9 +24,9 @@ yapar; ajanın sonucu onlarınkiyle karşılaştırılır. **Canlı kip** kodda 
 | `motor/tofu/denetim`, `arac`, `sabitler` | Yapılandırmanın güvenlik kuralları (CI ve sunucu), OpenTofu ve sağlayıcının özet doğrulamalı kurulumu, gömülü sürüm ve özetler |
 | `icerik` | Onaylı commit'in ayar dizinlerini GitHub arşivinden alıp salt okur açar |
 | `sunucu` | Bir ürün için yayından önceki ve sonraki salt okur denetimler; doğrulama düşerse geri dönüş kararı |
-| `uygula` | Canlı kipte production'a yazan tek yer: ürünü onaylı özete getirir, doğrular, tutmazsa önceki özete döndürür |
+| `uygula` | Canlı kipte yayını yazan yer: ürünü onaylı özete getirir, doğrular, tutmazsa önceki özete döndürür |
 | `dokploy` | Dokploy API'si: okuma ve yalnız iki yazma (imaj alanı, dağıtım) |
-| `veritabani` | Production Postgres'ine bakış: göç kaydı, doğrulama sorguları, göçü bekletecek işler, rollerin denetimi. Yalnız okur. Yayın öncesi şifreli döküm de buradadır |
+| `veritabani` | Production Postgres'ine bakış: göç kaydı, doğrulama sorguları, göçü bekletecek işler, rollerin denetimi, yayın öncesi şifreli döküm. Yazdığı tek şey sahip rolünün girişidir (açar, kapatır) |
 | `veritabani/rol` | Uygulama ve sahip rollerini ayıran, geri alan ve denetleyen SQL; provası ve CI'ı. Ajan yalnız denetimi koşar |
 | `docker`, `ghcr`, `openbao` | Docker (Swarm), GHCR ve OpenBao'yu okuyan istemciler (yalnız GET; OpenBao'ya giriş) |
 | `ajan` | Ana döngü: yoklama, doğrulama, günlüğe alma, adımlar, sürme, sonra denetimleri |
@@ -174,6 +174,22 @@ bölümün hiçbir şeyi koşmaz.
   dosyanın son satırındaki işaret görülmezse (dosya boş ya da yarım) ürün yayınlanmaz.
 - Ayrımı ajan yapmaz. Ayıran ve geri alan SQL `veritabani/rol` dizinindedir; her değişiklikte ürünlerin göç dosyaları ve
   yayınlanmış imajlarıyla iki PostgreSQL sürümünde sınanır (`veritabani-rolleri.yml`).
+
+**Sahip girişi.** Göç işi sahip rolüyle bağlanır; rolün girişi yalnız o iş sürerken açıktır. Sıra sabittir: rol denetimi, aç,
+göç işi (en çok 15 dakika), kapat, rol denetimi. Açmanın bu sıradan başka yolu yoktur. Göç işini koşan parça henüz yok;
+bugün bu yolu çağıran bir yayın adımı da yok.
+
+- Parola 32 rastgele bayttır ve sunucunun saatiyle 20 dakika geçerlidir. Ajanın belleğinden yalnız göç işine geçer;
+  Postgres'e parolanın kendisi değil, SCRAM doğrulayıcısı standart girdiden gider ve o oturumda deyim günlüğü kapalıdır.
+- Kapatma girişi kapatır, parolayı siler, rolün açık oturumlarını sonlandırır. Göç işi hata verse, iptal edilse ya da ajan
+  dursa da koşar; veritabanına ulaşılamazsa 45 saniye boyunca yeniden dener.
+- Rol adı ürünün katalogdaki kaydından gelir. Rol süper kullanıcıysa, rol yönetebiliyorsa ya da uygulamanın rolüyse
+  veritabanı deyimi yazmadan reddeder. Giriş zaten açıksa ajan ona dokunmaz, yayın durur.
+- Ajan girişe açılınca, bir buçuk dakika sonra ve ardından on dakikada bir bakar; açık görürse ya da bakamazsa her turda.
+  Göç işi koşmazken açık kalmış girişi kapatır ve postayla bildirir. Göç kabı yaşıyorsa, ortak kilit başkasındaysa ya da
+  durum okunamıyorsa bekler; 25 dakikayı geçen bekleme ve kapatılamayan giriş postayla bildirilir, altı saatte bir
+  yinelenir. Gölge kipte ve ürünün anahtarı kapalıyken ajan girişe dokunmaz: göç işi koşmuyorsa elle kapatılması gerektiğini
+  yazar.
 
 ## Göçün doğrulama dosyası
 
