@@ -118,6 +118,7 @@ func iyiIcerik(t *testing.T) string {
 func TestPlanlaVeUygula(t *testing.T) {
 	s := &sahteTofu{planKodu: 2, gosterim: gosterimDegisen}
 	m := sahteMotor(t, s)
+	m.Kok.DokployYazma = []string{"application.update"}
 	g := motor.Girdi{Commit: strings.Repeat("a", 40), Dizin: iyiIcerik(t)}
 	p, err := m.Planla(context.Background(), g)
 	if err != nil {
@@ -180,6 +181,7 @@ func TestPlanlaVeUygula(t *testing.T) {
 func TestUygulamadanSonraPlanBosDegilse(t *testing.T) {
 	s := &sahteTofu{planKodu: 2, gosterim: gosterimDegisen, sonrakiPlanKodu: 2}
 	m := sahteMotor(t, s)
+	m.Kok.DokployYazma = []string{"application.update"}
 	g := motor.Girdi{Commit: strings.Repeat("a", 40), Dizin: iyiIcerik(t)}
 	p, err := m.Planla(context.Background(), g)
 	if err != nil {
@@ -187,6 +189,45 @@ func TestUygulamadanSonraPlanBosDegilse(t *testing.T) {
 	}
 	if err := m.Uygula(context.Background(), g, p); err == nil || !strings.Contains(err.Error(), "boş değil") {
 		t.Fatalf("hata bekleniyordu: %v", err)
+	}
+}
+
+// Yazma uçları kapalı kökte yalnız içe aktarma uygulanır; başka bir değişiklik varsa OpenTofu'nun apply'ı hiç koşmaz.
+func TestYazmaKapaliyken(t *testing.T) {
+	const kalip = `{"format_version": "1.2", "terraform_version": "1.13.11", "resource_changes": [
+ {"address": "dokploy_application.a", "type": "dokploy_application", "name": "a", "change": {%s, "before": {"name": "x"}, "after": {"name": "y"}}}]}`
+	for _, d := range []struct {
+		ad, degisim string
+		uygulanir   bool
+	}{
+		{"yalnız içe aktarma", `"actions": ["no-op"], "importing": {"id": "k"}`, true},
+		{"yönetimden çıkarma", `"actions": ["forget"]`, true},
+		{"içe aktarma ve güncelleme", `"actions": ["update"], "importing": {"id": "k"}`, false},
+		{"güncelleme", `"actions": ["update"]`, false},
+		{"oluşturma", `"actions": ["create"]`, false},
+		{"silme", `"actions": ["delete"]`, false},
+		{"silip yeniden kurma", `"actions": ["delete", "create"]`, false},
+		{"tanınmayan eylem", `"actions": ["yeni-eylem"]`, false},
+		{"eylemsiz", `"actions": []`, false},
+	} {
+		t.Run(d.ad, func(t *testing.T) {
+			s := &sahteTofu{planKodu: 2, gosterim: fmt.Sprintf(kalip, d.degisim)}
+			m := sahteMotor(t, s)
+			m.Kok.DokployYazma = nil
+			g := motor.Girdi{Commit: strings.Repeat("a", 40), Dizin: iyiIcerik(t)}
+			p, err := m.Planla(context.Background(), g)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = m.Uygula(context.Background(), g, p)
+			if d.uygulanir != (err == nil) {
+				t.Fatalf("uygulanır = %v bekleniyordu: %v", d.uygulanir, err)
+			}
+			kostu := slices.ContainsFunc(s.cagrilar, func(is Is) bool { return is.Arglar[0] == "apply" })
+			if kostu != d.uygulanir {
+				t.Fatalf("apply koştu = %v", kostu)
+			}
+		})
 	}
 }
 

@@ -1,5 +1,4 @@
-# Dokploy ayarlarının kök modülü. Bugün boş: hiçbir Dokploy kaynağı yönetilmiyor. Sağlayıcının bizim alanlarımızı
-# karşılayıp karşılamadığı ayrıca ölçülüyor; sonuca göre bu kök ya dolar ya da Dokploy için başka bir motor seçilir.
+# Dokploy ayarlarının kök modülü. Bugün tek bir kaynağı var, o da yalnız içe aktarılır (skymail-frontend.tf).
 #
 # Kurallar (agent/motor/tofu/denetim CI'da ve sunucuda denetler):
 # - backend boş "local": state'in yolunu ajan verir (sunucuda yalnız root'un okuyabildiği dizin).

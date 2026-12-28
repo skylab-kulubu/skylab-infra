@@ -120,8 +120,13 @@ resource "terraform_data" "deneme" {
   input = file("${path.module}/README.md")
 }
 
+variable "uygulama_kimligi" {
+  type      = string
+  sensitive = true
+}
+
 data "dokploy_application" "a" {
-  application_id = "x"
+  application_id = var.uygulama_kimligi
 }
 
 import {
@@ -135,7 +140,7 @@ module "ortak" {
 
 check "saglik" {
   data "dokploy_application" "b" {
-    application_id = "y"
+    application_id = nonsensitive(var.uygulama_kimligi)
   }
   assert {
     condition     = true
@@ -383,7 +388,7 @@ func TestDockerImajiYayinin(t *testing.T) {
 			}
 		})
 	}
-	if b := denetle(t, iyiDepo(map[string]string{"tofu/dokploy/x.tf": "data \"dokploy_application\" \"a\" {\n application_id = \"x\"\n}\n"})); len(b) != 0 {
+	if b := denetle(t, iyiDepo(map[string]string{"tofu/dokploy/x.tf": "data \"dokploy_application\" \"a\" {\n name = \"x\"\n}\n"})); len(b) != 0 {
 		t.Fatalf("veri kaynağına uygulandı: %v", b)
 	}
 }
@@ -462,4 +467,42 @@ func kuralVar(b []Bulgu, kural string) bool {
 		}
 	}
 	return false
+}
+
+// Dokploy'un iç kimlikleri herkese açık depoya yazılmaz: değişkenden gelir, değişken gizlidir ve varsayılanı yoktur.
+func TestIcKimlikDepodaDegil(t *testing.T) {
+	turlereIzinVer(t, []string{"dokploy_application"}, nil)
+	const gizli = "variable \"k\" {\n type = string\n sensitive = true\n}\n"
+	al := func(id string) string {
+		return "import {\n to = dokploy_application.a\n id = " + id + "\n}\n"
+	}
+	kaynak := func(alan string) string {
+		return "resource \"dokploy_application\" \"a\" {\n source_type = \"github\"\n " + alan + "\n}\n"
+	}
+	for _, d := range []struct {
+		ad, icerik string
+		temiz      bool
+	}{
+		{"import değişkenden", gizli + al("var.k"), true},
+		{"import nonsensitive", gizli + al("nonsensitive(var.k)"), true},
+		{"import düz", al("\"x\""), false},
+		{"import nonsensitive düz", al("nonsensitive(\"x\")"), false},
+		{"import birleştirme", gizli + al("\"x-${var.k}\""), false},
+		{"değişken gizli değil", "variable \"k\" {\n type = string\n}\n" + al("var.k"), false},
+		{"değişkenin varsayılanı var", "variable \"k\" {\n type = string\n sensitive = true\n default = \"x\"\n}\n" + al("var.k"), false},
+		{"değişken bildirilmemiş", al("var.k"), false},
+		{"local üzerinden", "locals {\n k = \"x\"\n}\n" + al("local.k"), false},
+		{"alan değişkenden", gizli + kaynak("environment_id = var.k"), true},
+		{"alan başka kaynaktan", kaynak("environment_id = dokploy_environment.x.id"), true},
+		{"alan null", kaynak("registry_id = null"), true},
+		{"alan düz", kaynak("environment_id = \"x\""), false},
+		{"alan koşullu düz", gizli + kaynak("environment_id = true ? \"x\" : var.k"), false},
+	} {
+		t.Run(d.ad, func(t *testing.T) {
+			b := denetle(t, iyiDepo(map[string]string{"tofu/dokploy/x.tf": d.icerik}))
+			if d.temiz && len(b) != 0 || !d.temiz && !kuralVar(b, KuralIcKimlik) {
+				t.Fatalf("temiz = %v bekleniyordu: %v", d.temiz, b)
+			}
+		})
+	}
 }

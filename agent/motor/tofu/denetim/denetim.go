@@ -59,6 +59,7 @@ const (
 	KuralTekrar      = "tekrar"      // aynı blok birden çok kez
 	KuralVeri        = "veri"        // veri taşıyan kaynak silinmeye karşı korunmuyor
 	KuralImaj        = "imaj"        // Docker uygulamasının imajı yazılmamış ya da OpenTofu yönetiminde
+	KuralIcKimlik    = "ic-kimlik"   // Dokploy kimliği depoda düz yazılmış ya da değişkeni gizli değil
 )
 
 // izinliUstBloklar bir .tf dosyasının üst düzeyinde olabilecek bloklardır.
@@ -136,7 +137,10 @@ type kokDurumu struct {
 	degiskenler           map[string]bool
 	degiskenSayisi        map[string]int
 	saglayiciDegiskenleri map[string]int
-	kaynakTurleri         []turKullanimi
+	// hassas: değişken adı → sensitive = true ve varsayılansız mı; kimlikDegiskenleri: iç kimlik taşıyanlar.
+	hassas             map[string]bool
+	kimlikDegiskenleri []string
+	kaynakTurleri      []turKullanimi
 }
 
 type turKullanimi struct {
@@ -277,6 +281,9 @@ func (d *denetci) govde(dosya string, g *hclsyntax.Body, k *kokDurumu, modul boo
 					d.ekle(dosya, satirOf(a.SrcRange), KuralKaynak, "import hedefi durağan bir kaynak adresi olmalı")
 				case tur != "terraform_data" && !turIzinli(k, tur, false):
 					d.ekle(dosya, satirOf(a.SrcRange), KuralKaynak, "import hedefi "+tur+": kökün izinli türler listesinde değil")
+				}
+				if id, ok := b.Body.Attributes["id"]; ok && strings.HasPrefix(tur, "dokploy_") {
+					d.icKimlik(dosya, "import", "id", id, k)
 				}
 			}
 		case "check":
@@ -525,10 +532,38 @@ func (d *denetci) kaynakBlogu(dosya string, b *hclsyntax.Block, k *kokDurumu) {
 	if !veri && tur == "dokploy_application" && !imajYayinin(b.Body) {
 		d.ekle(dosya, satirOf(b.TypeRange), KuralImaj, tur+": docker_image ve lifecycle { ignore_changes = [docker_image] } zorunlu (imajı yayın değiştirir); Docker uygulaması değilse source_type sabit yazılır")
 	}
+	if strings.HasPrefix(tur, "dokploy_") {
+		for ad, a := range b.Body.Attributes {
+			if strings.HasSuffix(ad, "_id") {
+				d.icKimlik(dosya, tur, ad, a, k)
+			}
+		}
+	}
 	if a, ok := b.Body.Attributes["provider"]; ok {
 		if t, diags := hcl.AbsTraversalForExpr(a.Expr); diags.HasErrors() || !izinliTur(t.RootName()) {
 			d.ekle(dosya, satirOf(a.SrcRange), KuralSaglayici, "provider meta değişkeni izinli bir sağlayıcıyı göstermeli")
 		}
+	}
+}
+
+// icKimlik, Dokploy'un iç kimliğinin (uygulama, ortam, kayıt …) herkese açık depoda düz yazılmasını yasaklar. Değer
+// kökte var.<ad> ya da nonsensitive(var.<ad>) olur, başka bir kaynağın kimliği (dokploy_….id) da olabilir. Modülde
+// değişkenin gizliliğini kök denetler; burada yalnız düz değer yasaktır.
+func (d *denetci) icKimlik(dosya, blok, ad string, a *hclsyntax.Attribute, k *kokDurumu) {
+	ifade := a.Expr
+	if c, ok := ifade.(*hclsyntax.FunctionCallExpr); ok && c.Name == "nonsensitive" && len(c.Args) == 1 {
+		ifade = c.Args[0]
+	}
+	t, diags := hcl.AbsTraversalForExpr(ifade)
+	if diags.HasErrors() || len(t) < 2 || t.RootName() != "var" && !strings.HasPrefix(t.RootName(), "dokploy_") {
+		// Başka bir uygulamaya bağlanmayan alan null yazılabilir.
+		if s, sabit := sabitMetin(a.Expr); !sabit || s != "" {
+			d.ekle(dosya, satirOf(a.SrcRange), KuralIcKimlik, blok+" "+ad+": kimlik depoya yazılmaz; var.<ad> olur, değeri sunucudaki yerel değişken dosyasındadır")
+		}
+		return
+	}
+	if v, ok := t[1].(hcl.TraverseAttr); ok && t.RootName() == "var" && k != nil {
+		k.kimlikDegiskenleri = append(k.kimlikDegiskenleri, v.Name)
 	}
 }
 
@@ -682,10 +717,12 @@ func (d *denetci) degiskenBlogu(b *hclsyntax.Block, k *kokDurumu) {
 	if k.degiskenler == nil {
 		k.degiskenler = map[string]bool{}
 		k.degiskenSayisi = map[string]int{}
+		k.hassas = map[string]bool{}
 	}
 	k.degiskenSayisi[b.Labels[0]]++
 	_, varsayilan := b.Body.Attributes["default"]
-	k.degiskenler[b.Labels[0]] = dogru("sensitive") && dogru("ephemeral") && !varsayilan
+	k.hassas[b.Labels[0]] = dogru("sensitive") && !varsayilan
+	k.degiskenler[b.Labels[0]] = k.hassas[b.Labels[0]] && dogru("ephemeral")
 }
 
 // ifadeler gövdedeki her ifadede işlev çağrılarını denetler (iç bloklar dahil).
@@ -817,6 +854,12 @@ func (d *denetci) kokleriBitir() {
 		for _, ad := range adlar {
 			if !k.degiskenler[ad] {
 				d.ekle(dz, 0, KuralKimlik, "sağlayıcı ayarındaki var."+ad+" sensitive = true ve ephemeral = true olmalı, varsayılanı olmamalı")
+			}
+		}
+		slices.Sort(k.kimlikDegiskenleri)
+		for _, ad := range slices.Compact(k.kimlikDegiskenleri) {
+			if !k.hassas[ad] {
+				d.ekle(dz, 0, KuralIcKimlik, "kimlik taşıyan var."+ad+" sensitive = true olmalı, varsayılanı olmamalı")
 			}
 		}
 		for _, t := range k.kaynakTurleri {
