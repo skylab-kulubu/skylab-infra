@@ -9,6 +9,7 @@ hiçbir iş akışı sunucuya bağlanmaz ve hiçbir yer bu ayarları uygulamaz.
 | `envanter/` | Tek makine, yerel bağlantı; herkese açık değerler `group_vars/all/` altında |
 | `roller/on_kosul/` | Depo dışı değer dosyasını denetler ve yükler; koşul tutmazsa hiçbir rol koşmaz |
 | `roller/traefik/` | Traefik'in dinamik dosyaları: CORS listeleri ve köken kilidi |
+| `roller/birimler/` | systemd zamanlayıcıları ve servisleri (`envanter/group_vars/all/birimler.yml` listesi) |
 | `deneme/` | CI'ın deneme kabı için örnek değerler; sunucuda okunmaz |
 | `denetim/` | Güvenlik kuralları (Go) |
 | `gereksinimler.txt`, `lint/` | Özetle sabit Python paketleri; `ci/ansible.sh kilitle` üretir |
@@ -47,6 +48,15 @@ gelir.
   Güvenlik denetimi şablonlarda, rol de dizindeki bütün dosyalarda bunu arar; boş kalabilen yerler rolün
   `defaults/main.yml` dosyasındadır. Başka hatalara, örneğin sayı beklenen yerdeki metne, bakmaz. Dizinde alt dizin,
   `.toml`, `.yaml` ya da sembolik bağlantı varsa rol durur; onları denetleyemez.
+
+## systemd birimleri
+
+- Birim dosyaları şablon dizininde olduğu gibi durur. Güvenlik denetimi yönergeleri izin listesiyle sınırlar; birim yalnız
+  sunucudaki bir `skylab-*` betiğini çalıştırabilir.
+- Betikler bu depoda değildir ve rol onları kurmaz. Envanterde betiğin SHA-256 özeti yazar; sunucudaki betik bu sürüm
+  değilse oyun durur.
+- `birimler_sirada` listesindekiler henüz bu rolde değildir.
+- systemd'nin döndürdüğü birim durumu (`status`) saatler ve sayaçlar taşır; plana girmez.
 
 ## Ajan için sözleşme
 

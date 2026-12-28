@@ -1,0 +1,26 @@
+# Ansible yönetir: skylab-infra, ansible/roller/birimler. Elle değiştirilmez.
+[Unit]
+Description=SKY LAB: çalışan imajların açık taraması
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+UMask=0077
+Nice=19
+CPUSchedulingPolicy=batch
+# idle değil: yoğun diskte idle sınıfı birimin yazdığını diske indiremez, kirli sayfalar belleği doldurur.
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+CPUQuota=100%
+MemoryHigh=1536M
+MemoryMax=2G
+# Tek bir imajın taraması belleği aşarsa yalnız o süreç düşer; öteki imajlar taranır.
+OOMPolicy=continue
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+TimeoutStartSec=6h
+SuccessExitStatus=75
+ExecStart=/usr/local/sbin/skylab-imaj-tarama
+ExecStopPost=/usr/local/sbin/skylab-imaj-tarama --bitis

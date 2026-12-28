@@ -70,7 +70,9 @@ func TestIzinliYazim(t *testing.T) {
 		"yolda basename'li değişken": {
 			gorevDosyasi:                        strings.Replace(sablonGorevi, "/etc/dokploy/traefik/dynamic/a.yml", `"/etc/dokploy/traefik/dynamic/{{ item.ad | basename }}.yml"`, 1),
 			"roller/traefik/templates/a.yml.j2": "a: 1\n"},
-		"okuma görevi":                 {gorevDosyasi: okumaGorevi},
+		"okuma görevi": {gorevDosyasi: okumaGorevi},
+		"değişken adlı birim": {"roller/birimler/tasks/main.yml": strings.NewReplacer("a.yml.j2", `"skylab-{{ item.ad | basename }}.timer.j2"`,
+			"/etc/dokploy/traefik/dynamic/a.yml", `"/etc/systemd/system/skylab-{{ item.ad | basename }}.timer"`).Replace(sablonGorevi)},
 		"üyelik sorusu no_log istemez": {gorevDosyasi: "- name: Ad var mı\n  ansible.builtin.assert:\n    that: item in depo_disi\n"},
 		"okunan dosyanın çözülmesi":    {gorevDosyasi: "- name: A\n  ansible.builtin.assert:\n    that: (traefik_x | b64decode | from_yaml) | length > 0\n"},
 		"makro": {gorevDosyasi: sablonGorevi,
@@ -100,6 +102,14 @@ func TestYasaklar(t *testing.T) {
 	cfg, err := os.ReadFile("../ansible.cfg")
 	if err != nil {
 		t.Fatal(err)
+	}
+	birim := func(s string) map[string]string {
+		return map[string]string{"roller/birimler/templates/skylab-x.service.j2": s}
+	}
+	birimGorevi := func(src, dest string) map[string]string {
+		return map[string]string{
+			"roller/birimler/tasks/main.yml":   strings.NewReplacer("a.yml.j2", src, "/etc/dokploy/traefik/dynamic/a.yml", dest).Replace(sablonGorevi),
+			"roller/birimler/templates/" + src: "[Unit]\n"}
 	}
 	vakalar := []struct {
 		ad, kural string
@@ -228,6 +238,25 @@ func TestYasaklar(t *testing.T) {
 		{"liste öğesinde boş eşleme", KuralBolum, sablon("a:\n  - b: {}\n")},
 		{"tek satırda iç içe boş eşleme", KuralBolum, sablon("a: {b: {}}\n")},
 		{"koşulla başlayan makro", KuralBolum, sablon("{% macro makro_m(x) %}\n{% if x %}\n      a: 1\n{% endif %}\n{% endmacro %}\nb:\n{{ makro_m(1) }}\n")},
+
+		{"birimde kabuk komutu", KuralBirim, birim("[Service]\nExecStart=/bin/sh -c id\n")},
+		{"birimde betiğe ek komut", KuralBirim, birim("[Service]\nExecStart=/usr/local/sbin/skylab-x ; /bin/id\n")},
+		{"birimde root yetkisi öneki", KuralBirim, birim("[Service]\nExecStart=+/usr/local/sbin/skylab-x\n")},
+		{"birimde ExecStartPre", KuralBirim, birim("[Service]\nExecStartPre=/usr/local/sbin/skylab-x\n")},
+		{"birimde ortam dosyası", KuralBirim, birim("[Service]\nEnvironmentFile=x\n")},
+		{"birim başka birimi başlatır", KuralBirim, birim("[Unit]\nWants=ssh.service\n")},
+		{"zamanlayıcı başka birimi koşturur", KuralBirim, birim("[Timer]\nUnit=ssh.service\n")},
+		{"yorumda satır devamı", KuralBirim, birim("[Service]\n# a \\\nNice=1\n")},
+		{"başka rol birim yazar", KuralYol, gorev(strings.Replace(sablonGorevi, "/etc/dokploy/traefik/dynamic/a.yml", "/etc/systemd/system/skylab-x.service", 1))},
+		{"birimde satır devamı", KuralBirim, birim("[Service]\nDescription=a \\\nExecStart=x\n")},
+		{"birimde girintili yönerge", KuralBirim, birim("[Service]\n ExecStart=/bin/id\n")},
+		{"birimde şablon ifadesi", KuralBirim, birim("[Service]\nDescription={{ x }}\n")},
+		{"birim yerine başka şablon", KuralBirim, birimGorevi("a.conf.j2", "/etc/systemd/system/skylab-x.service")},
+		{"birim dizinine ek dosya", KuralBirim, birimGorevi("a.conf.j2", "/etc/systemd/system/skylab-x.service.d/a.conf")},
+		{"skylab dışı birim", KuralBirim, gorev("- name: A\n  ansible.builtin.systemd_service:\n    name: ssh.service\n    enabled: true\n    state: started\n")},
+		{"zamanlayıcıyı durdurma", KuralBirim, gorev("- name: A\n  ansible.builtin.systemd_service:\n    name: skylab-x.timer\n    enabled: true\n    state: stopped\n")},
+		{"değişken adlı şablonda gizli değer", KuralGizli, map[string]string{
+			gorevDosyasi: strings.Replace(sablonGorevi, "a.yml.j2", `"{{ item | basename }}.yml.j2"`, 1), "roller/traefik/templates/b.yml.j2": "a: {{ depo_disi.x }}\n"}},
 
 		{"tekrar eden anahtar", KuralYaml, deger("on_kosul: 1\non_kosul: 2\n")},
 		{"YAML bağlantısı", KuralYaml, deger("on_kosul: &x 1\non_kosul_b: *x\n")},
