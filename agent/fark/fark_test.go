@@ -95,23 +95,32 @@ func yeniDunya(t *testing.T) *dunya {
 			return d.sonuc[ad], d.hata[ad]
 		}})
 	}
-	d.Tur(t.Context(), false)
+	d.Tur(t.Context(), false, false)
 	return d
 }
 
 // bak o anda bir tur atar; ölçüm başladıysa bitmesini bekleyip sonucu işletir.
 func (d *dunya) bak() {
 	d.t.Helper()
-	d.Tur(d.t.Context(), false)
-	for son := time.Now().Add(5 * time.Second); d.Toplayici.olcum != nil; time.Sleep(time.Millisecond) {
+	d.Tur(d.t.Context(), false, false)
+	for son := time.Now().Add(5 * time.Second); d.Toplayici.olcum != nil || d.yazim != nil; time.Sleep(time.Millisecond) {
 		if time.Now().After(son) {
 			d.t.Fatal("ölçüm bitmedi")
 		}
-		d.Tur(d.t.Context(), false)
+		d.Tur(d.t.Context(), false, false)
 	}
 }
 
 func (d *dunya) gece(n int) { d.saat = sabah.AddDate(0, 0, n); d.bak() }
+
+// geceSonu o sabahın bütün denemelerini yapar.
+func (d *dunya) geceSonu(n int) {
+	d.gece(n)
+	for d.saat.In(istanbul).Hour() < ogle {
+		d.saat = d.saat.Add(time.Hour)
+		d.bak()
+	}
+}
 
 func farkli(iz string) Sonuc {
 	return Sonuc{Durum: Fark, Iz: iz, Acik: []string{"kuyruk eklenir: " + iz},
@@ -157,28 +166,30 @@ func TestOkunamayanKaynak(t *testing.T) {
 	d.sonuc["a"] = farkli("x")
 	d.gece(0)
 	d.hata["a"], d.hata["b"] = errors.New("10.0.0.5 yanıt vermedi"), errors.New("yok")
-	for i := range 8 {
-		d.gece(1 + i)
+	d.gece(1)
+	if len(d.posta.konular) != 1 || d.olcum != 4 || !d.d.Sonraki.Equal(d.saat.Add(time.Hour)) {
+		t.Fatalf("kısa kesinti postalandı ya da yeniden denenmiyor: %v %s", d.posta.konular, d.d.Sonraki)
 	}
-	if len(d.posta.konular) != 3 || !strings.Contains(d.posta.govde[1], "fark a: BEKLE — okunamadı") || strings.Contains(d.posta.govde[1], "10.0") {
+	for i := range 8 {
+		d.geceSonu(1 + i)
+	}
+	if d.olcum != 2*(1+8*5) {
+		t.Fatalf("sabah başına beş deneme bekleniyordu: %d", d.olcum)
+	}
+	if len(d.posta.konular) != 3 || !strings.Contains(d.posta.govde[1], "fark a: BEKLE — okunamadı") || !strings.Contains(d.posta.govde[1], "fark b: BEKLE — okunamadı") || strings.Contains(d.posta.govde[1], "10.0") {
 		t.Fatalf("ilk gece ve bir hafta sonra posta bekleniyordu: %v %v", d.posta.konular, d.posta.govde)
 	}
 	if len(d.defter.acik) != 1 {
 		t.Fatal("okunamayan kaynağın issue'su kapandı")
 	}
-	d.hata["a"] = nil
+	clear(d.hata)
 	d.gece(9)
 	if len(d.posta.konular) != 3 {
 		t.Fatal("aynı fark yeniden postalandı")
 	}
-	// b'nin okunamadığını kendi denetimi postalar.
-	d.gece(20)
-	if len(d.posta.konular) != 3 {
-		t.Fatal("kendi postası olan kaynak için de posta gitti")
-	}
 	// Doldurulmamış sonuç da okunamadı sayılır.
 	d.sonuc["a"] = Sonuc{}
-	d.gece(21)
+	d.geceSonu(21)
 	if len(d.posta.konular) != 4 {
 		t.Fatal("boş sonuç fark yok sayıldı")
 	}
@@ -193,7 +204,7 @@ func TestKapaliKaynak(t *testing.T) {
 		t.Fatal("baştan kapalı kaynak haber sayıldı")
 	}
 	d.hata["a"] = errors.New("düştü")
-	d.gece(2)
+	d.geceSonu(2)
 	if len(d.posta.konular) != 1 {
 		t.Fatal("açılıp okunamayan kaynak bildirilmeli")
 	}
@@ -260,27 +271,37 @@ func TestMesgulSunucu(t *testing.T) {
 	d := yeniDunya(t)
 	d.sonuc["a"] = farkli("x")
 	d.saat = sabah
-	d.Tur(t.Context(), true)
+	d.Tur(t.Context(), true, false)
+	d.Tur(t.Context(), false, true)
 	d.mesgul = true
-	d.Tur(t.Context(), false)
+	d.Tur(t.Context(), false, false)
 	if d.Toplayici.olcum != nil {
 		t.Fatal("meşgulken ölçüm başladı")
 	}
 	d.mesgul = false
-	d.Tur(t.Context(), false)
+	d.Tur(t.Context(), false, false)
 	if d.Toplayici.olcum == nil {
 		t.Fatal("ölçüm başlamadı")
 	}
-	d.Tur(t.Context(), true)
+	d.Tur(t.Context(), true, false)
 	d.bak()
 	if len(d.posta.konular) != 0 || !d.d.Sonraki.Equal(sabah.Add(time.Hour)) {
 		t.Fatalf("yayın sırasındaki ölçüm kullanıldı: %v %s", d.posta.konular, d.d.Sonraki)
 	}
+	// Öğleden sonra takılı kalmış kayıt ve meşgul sunucu beklenmez; o turda işlenen kayıt yine beklenir.
 	d.mesgul = true
 	d.saat = sabah.Add(5 * time.Hour)
+	d.Tur(t.Context(), true, true)
+	if d.Toplayici.olcum != nil {
+		t.Fatal("öğleden sonra kayıt işlenirken ölçüm başladı")
+	}
+	d.Tur(t.Context(), false, true)
+	if d.Toplayici.olcum == nil {
+		t.Fatal("öğleden sonra da bekliyor")
+	}
 	d.bak()
 	if len(d.posta.konular) != 1 {
-		t.Fatal("öğleden sonra da bekliyor")
+		t.Fatal("öğleden sonraki ölçüm kullanılmadı")
 	}
 }
 
@@ -308,6 +329,67 @@ func TestYazilamayanYenidenDenenir(t *testing.T) {
 	d.bak()
 	if !d.d.Sonraki.Equal(sabah.AddDate(0, 0, 2)) {
 		t.Fatalf("öğleden sonraya deneme kaldı: %s", d.d.Sonraki)
+	}
+}
+
+// Postası düşen haber yeniden denenir; o sabah haberi olmayan kaynağın kapanan farkı unutulmaz.
+func TestDusenPostaOtekiKaynak(t *testing.T) {
+	d := yeniDunya(t)
+	d.Kaynaklar[1].KendiPostasi = false
+	d.sonuc["a"] = farkli("x")
+	d.gece(0)
+	d.sonuc["a"], d.sonuc["b"], d.posta.dus = Sonuc{Durum: FarkYok}, farkli("y"), true
+	d.geceSonu(1)
+	d.sonuc["a"], d.posta.dus = farkli("x"), false
+	d.gece(2)
+	if len(d.posta.konular) != 2 || d.posta.konular[1] != "Gece farkı: a, b" {
+		t.Fatalf("iki kaynak da haber olmalıydı: %v", d.posta.konular)
+	}
+	d.sonuc["a"], d.posta.dus = Sonuc{Durum: Kapali, Neden: "motor yok"}, true
+	d.gece(3)
+	d.posta.dus = false
+	d.saat = d.saat.Add(time.Hour)
+	d.bak()
+	if len(d.posta.konular) != 3 || d.posta.konular[2] != "Gece farkı: a" {
+		t.Fatalf("kapanan kaynağın düşen postası yeniden denenmeli: %v", d.posta.konular)
+	}
+}
+
+// Posta gittikten sonra issue yazılırken ölen ajan açılınca aynı farkı yeniden postalamaz.
+func TestPostadanSonraOlum(t *testing.T) {
+	d := yeniDunya(t)
+	d.sonuc["a"] = farkli("x")
+	d.saat = sabah
+	d.Toplayici.isle(t.Context(), []Sonuc{d.sonuc["a"], d.sonuc["b"]})
+	d.Toplayici.d = nil
+	d.gece(0)
+	if len(d.posta.konular) != 1 {
+		t.Fatalf("aynı fark iki kez postalandı: %v", d.posta.konular)
+	}
+}
+
+// Ölçümde ya da yazımda panik ajanı düşürmez: kaynak okunamadı sayılır, öteki kaynaklar ölçülür, tur yeniden denenir.
+func TestPanik(t *testing.T) {
+	d := yeniDunya(t)
+	bak := d.Kaynaklar[0].Bak
+	d.Kaynaklar[0].Bak = func(context.Context) (Sonuc, error) { panic("kusur") }
+	d.sonuc["b"] = farkli("y")
+	d.geceSonu(0)
+	if len(d.posta.konular) != 1 || !strings.Contains(d.posta.govde[0], "fark a: BEKLE — okunamadı") || len(d.defter.acik) != 1 {
+		t.Fatalf("panik eden kaynak okunamadı sayılmalı: %v %+v", d.posta.govde, d.defter)
+	}
+	d.Kaynaklar[0].Bak = bak
+	d.sonuc["a"] = farkli("x")
+	d.Posta = nil // yazımda panik
+	d.gece(1)
+	if !d.d.Sonraki.Equal(d.saat.Add(time.Hour)) {
+		t.Fatalf("yazılamayan tur yeniden denenmeli: %s", d.d.Sonraki)
+	}
+	d.Posta = d.posta
+	d.saat = d.saat.Add(time.Hour)
+	d.bak()
+	if len(d.posta.konular) != 2 {
+		t.Fatal("panikten sonra fark postalanmadı")
 	}
 }
 

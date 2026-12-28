@@ -190,10 +190,6 @@ func calistir(ctx context.Context, komut string, a ayar, cikti io.Writer) error 
 	if komut == "dokploy-olc" {
 		return dokployOlc(ctx, a, dp, tam, cikti)
 	}
-	g, err := gunluk.Ac(a.gunluk)
-	if err != nil {
-		return err
-	}
 	appKaydi, err := gizli.oku(ctx, a.appYolu)
 	if err != nil {
 		return fmt.Errorf("GitHub App kaydı: %w", err)
@@ -267,7 +263,9 @@ func calistir(ctx context.Context, komut string, a ayar, cikti io.Writer) error 
 		Dosya:     filepath.Join(filepath.Dir(a.gunluk), "gece-farki.json"),
 		Kaynaklar: farkKaynaklari(motorlar, gh.DalBasi, ic),
 		Posta:     rapor.RotatorUyarisi{},
-		Mesgul:    func(ctx context.Context) bool { return kapilar.Denetle(ctx).Bekle },
+		Mesgul: func(ctx context.Context) bool {
+			return kilit.TutuluMu(kilit.OrtakKilit, kilit.ProcLocks) != kilit.Bos || kapilar.Denetle(ctx).Bekle
+		},
 		Yaz: func(l ...rapor.Satir) {
 			for _, s := range l {
 				fmt.Fprintln(cikti, s.Metin())
@@ -286,6 +284,11 @@ func calistir(ctx context.Context, komut string, a ayar, cikti io.Writer) error 
 		return nil
 	}
 
+	// Günlüğü yalnız servis açar: açılış, yarım kalmış kayıtları temizler.
+	g, err := gunluk.Ac(a.gunluk)
+	if err != nil {
+		return err
+	}
 	vt := &veritabani.Istemci{Kap: func(ctx context.Context) (string, error) { return dk.KosanKap(ctx, politika.PostgresKabi) }}
 	gocIsi := &gocisi.Kosucu{Docker: dk, Ayrinti: func(f string, x ...any) { _ = tam.Yaz(f, x...) }}
 	dokum := &veritabani.Dokumcu{Istemci: vt, Dizin: veritabani.VarsayilanDokumDizini, Alici: veritabani.VarsayilanAlici}
