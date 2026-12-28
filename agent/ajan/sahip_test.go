@@ -24,16 +24,29 @@ type sahipDunya struct {
 	durum               veritabani.SahipDurumu
 	durumHata, kapatHat error
 	kap                 bool
+	durumlar            map[string]veritabani.SahipDurumu // öteki ürünler
+	hatalar             map[string]error
+	bakislar            map[string]int
 	kapHata, postaHata  error
 	kapatinca           func()
 	bakis, kapatma      int
 }
 
-func (s *sahipDunya) SahipDurumu(_ context.Context, urun string) (veritabani.SahipDurumu, error) {
+func (s *sahipDunya) SahipDurumu(ctx context.Context, urun string) (veritabani.SahipDurumu, error) {
+	s.bakis++
+	if s.bakislar == nil {
+		s.bakislar = map[string]int{}
+	}
+	s.bakislar[urun]++
+	if d, baska := s.durumlar[urun]; baska {
+		if _, sinirli := ctx.Deadline(); !sinirli {
+			s.t.Errorf("%s: kapalı ürüne süresiz bakılıyor", urun)
+		}
+		return d, s.hatalar[urun]
+	}
 	if urun != ayriAd {
 		s.t.Errorf("%s ürününe bakıldı", urun)
 	}
-	s.bakis++
 	return s.durum, s.durumHata
 }
 
@@ -70,7 +83,7 @@ func yeniSahip(t *testing.T) *sahipDunya {
 	s.a.urunler = func() []politika.Urun { return []politika.Urun{gocsuz, acilista, u} }
 	s.a.Sahip = s
 	s.a.GocKabi = func(_ context.Context, ad string) (bool, error) {
-		if ad != "skylab-goc-"+ayriAd {
+		if _, baska := s.durumlar[strings.TrimPrefix(ad, "skylab-goc-")]; ad != "skylab-goc-"+ayriAd && !baska {
 			t.Errorf("göç kabı %q", ad)
 		}
 		return s.kap, s.kapHata
@@ -373,13 +386,97 @@ func kilitSatiri(t *testing.T, yol string) string {
 	return fmt.Sprintf("1: FLOCK  ADVISORY  WRITE 1234 %02x:%02x:%d 0 EOF\n", ((dev>>8)&0xfff)|((dev>>32)&^0xfff), (dev&0xff)|((dev>>12)&0xffffff00), st.Ino)
 }
 
-// Bugünkü ürün listesinde göçü ayrı işte uygulanan ürün yok: veritabanına bakılmaz, hiçbir şey yazılmaz.
+// Bugünkü ürün listesinde yalnız account-center'ın sahip girişine bakılır; ürün yayına kapalıdır, rolleri ayrılmamıştır.
 func TestSahipBugunkuUrunlerde(t *testing.T) {
 	s := yeniSahip(t)
-	s.durum.Giris, s.a.urunler = true, nil
+	s.a.urunler, s.durumlar = nil, map[string]veritabani.SahipDurumu{"account-center": {RolYok: true}}
 	s.a.Canli.Urunler = []string{"skymail-frontend", ayriAd}
-	s.tur()
-	if s.bakis != 0 || s.cikti.Len() != 0 {
-		t.Fatalf("%d bakış\n%s", s.bakis, s.cikti)
+	for range 3 {
+		s.tur()
+		s.simdi = s.simdi.Add(time.Hour)
 	}
+	if n := strings.Count(s.cikti.String(), "\n"); s.bakis != 3 || n != 1 {
+		t.Errorf("%d bakış, %d satır", s.bakis, n)
+	}
+	s.bek("rolü yok", 0, 0, "BİLGİ — sahip rolü yok; ürün yayına kapalı")
+}
+
+// Kataloğa kapalı giren ürünün rolü, veritabanı ya da bağlantısı yokken bir satır yazılır; uyarı gitmez ve öteki ürünün açık
+// girişi aynı turda kapatılır. Rol kurulunca bakış olağan haline döner.
+func TestSahipRolleriAyrilmamisKapaliUrun(t *testing.T) {
+	hesap, _ := politika.UrunBul("account-center")
+	core, _ := politika.UrunBul("core-backend")
+	core.Veritabani.Duzen = politika.GocAyriIs
+	for _, u := range []politika.Urun{hesap, core} {
+		for ad, d := range map[string]struct {
+			hata  error
+			golge bool
+			metin string
+		}{
+			"rol yok":              {nil, false, "sahip rolü yok"},
+			"rol yok, gölge kip":   {nil, true, "sahip rolü yok"},
+			"veritabanı yok":       {errors.New(`Postgres: FATAL: database "x" does not exist`), false, "sahip rolü okunamıyor"},
+			"bağlantı yok":         {errors.New("docker: kap yok"), false, "sahip rolü okunamıyor"},
+			"bağlantı zaman aşımı": {context.DeadlineExceeded, false, "sahip rolü okunamıyor"},
+		} {
+			t.Run(u.Ad+"/"+ad, func(t *testing.T) {
+				s := yeniSahip(t)
+				acik, _ := politika.UrunBul(ayriAd)
+				acik.Veritabani.Duzen = politika.GocAyriIs
+				s.a.urunler = func() []politika.Urun { return []politika.Urun{u, acik} }
+				s.durumlar, s.hatalar = map[string]veritabani.SahipDurumu{u.Ad: {RolYok: true}}, map[string]error{u.Ad: d.hata}
+				kapatma, posta := 1, 1
+				if d.golge {
+					s.a.Canli, kapatma, posta = nil, 0, 0
+				} else {
+					s.durum.Giris = true
+				}
+				for range 2 * 60 * 14 { // on dört saat
+					s.tur()
+				}
+				s.bek("kapalı ürün", kapatma, posta, "BİLGİ — "+d.metin)
+				c := s.cikti.String()
+				if n := strings.Count(c, "sahip-girisi "+u.Ad+":"); n != 1 || strings.Contains(strings.Join(s.postalar, ""), u.Ad) || strings.Contains(c, "FATAL") {
+					t.Errorf("%d satır\n%s\n%q", n, c, s.postalar)
+				}
+				if s.bakislar[u.Ad] > 85 || s.bakislar[ayriAd] < 80 {
+					t.Errorf("bakışlar %v", s.bakislar)
+				}
+				// Rol kurulur ve girişi açık kalır: artık bildirilir. Sonra okunamaması da olağan uyarıdır.
+				s.durumlar[u.Ad], s.hatalar[u.Ad] = veritabani.SahipDurumu{Giris: true}, nil
+				for range 21 {
+					s.tur()
+				}
+				if !strings.Contains(s.cikti.String(), "sahip-girisi "+u.Ad+": KALDI — sahip girişi açık; ajan bu ürüne yazmıyor") {
+					t.Errorf("açık giriş bildirilmedi\n%s", s.cikti)
+				}
+				s.durumlar[u.Ad] = veritabani.SahipDurumu{}
+				s.tur()
+				s.hatalar[u.Ad] = errors.New("Postgres: bağlanılamadı")
+				for range 2 * 60 {
+					s.tur()
+				}
+				if !strings.Contains(s.cikti.String(), "sahip-girisi "+u.Ad+": KALDI — sahip girişinin durumu okunamıyor") {
+					t.Errorf("rolü olan ürünün okunamaması bildirilmedi\n%s", s.cikti)
+				}
+			})
+		}
+	}
+}
+
+// Yazmaya açık ürünün rolü ayrılmamışsa bakış sessizdir; okunamaması uyarıdır.
+func TestSahipRolleriAyrilmamisAcikUrun(t *testing.T) {
+	s := yeniSahip(t)
+	s.durum.RolYok = true
+	for range 60 {
+		s.tur()
+	}
+	if s.cikti.Len() != 0 {
+		t.Errorf("%s", s.cikti)
+	}
+	s.durumHata = errors.New("Postgres: bağlanılamadı")
+	for range 80 {
+		s.tur()
+	}
+	s.bek("okunamıyor", 0, 1, "KALDI — sahip girişinin durumu okunamıyor")
 }

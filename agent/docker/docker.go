@@ -297,8 +297,8 @@ func (i *Istemci) adliKaplar(ctx context.Context, onek string, durumlar ...strin
 }
 
 // OrtamdaMi çalışan servis tanımında ad'ın değerinin tam olarak beklenen olduğunu söyler. Değerin kendisi hiçbir yere
-// taşınmaz.
-func (i *Istemci) OrtamdaMi(ctx context.Context, servis, ad, beklenen string) (bool, error) {
+// taşınmaz. yokken, ad yazılı değilse ya da boşsa verilecek yanıttır.
+func (i *Istemci) OrtamdaMi(ctx context.Context, servis, ad, beklenen string, yokken bool) (bool, error) {
 	var v struct {
 		Spec struct {
 			TaskTemplate struct {
@@ -314,13 +314,16 @@ func (i *Istemci) OrtamdaMi(ctx context.Context, servis, ad, beklenen string) (b
 	if v.Spec.TaskTemplate.ContainerSpec == nil {
 		return false, errors.New("docker: servis tanımı okunamadı")
 	}
-	deger, var_ := "", false
+	deger := ""
 	for _, x := range v.Spec.TaskTemplate.ContainerSpec.Env {
 		if d, ok := strings.CutPrefix(x, ad+"="); ok {
-			deger, var_ = d, true // aynı ad iki kez varsa süreç sonuncuyu görür
+			deger = d // aynı ad iki kez varsa süreç sonuncuyu görür
 		}
 	}
-	return var_ && deger == beklenen, nil
+	if deger == "" {
+		return yokken, nil
+	}
+	return deger == beklenen, nil
 }
 
 // GorevKabi bir servisin koşan görevinin kabıdır.

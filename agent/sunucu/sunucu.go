@@ -727,7 +727,7 @@ func GeriAlma(u politika.Urun, p plan.Urun, kayit *veritabani.GocKaydi) (otomati
 	satir := func(ileti string, a ...any) {
 		satirlar = append(satirlar, rapor.Yeni("geri-alma", u.Ad, rapor.Bilgi, fmt.Sprintf(ileti, a...)))
 	}
-	semaAyni := !u.Goc || p.Gocler != nil && !p.Gocler.Var() && kayit != nil && kayit.Temiz() && p.Gocler.Tamam(kayit.Surum)
+	semaAyni := !u.Goc || p.Gocler != nil && !p.Gocler.Var() && kayit != nil && kayit.Temiz() && p.Gocler.Tamam(kayit.Surum, kayit.Uygulanan)
 	donus := DonusKarari(p)
 	switch {
 	case donus != DonusVar:
@@ -744,9 +744,16 @@ func GeriAlma(u politika.Urun, p plan.Urun, kayit *veritabani.GocKaydi) (otomati
 		satir("elle: yayın göç taşımıyor ama göç kaydı okunamadı ya da beklenen sürümde ve temiz değil; adımlar sırayla:")
 	}
 	if !semaAyni {
-		satir("göç kaydı (schema_migrations) son okumada: %s", gocOzeti(kayit))
-		satir("önce göç kaydına bakılır; dirty ise hiçbir imaj açılmaz, kayıt ürün deposundaki göç belgesine göre onarılır")
-		satir("onarım aynı gün, gece sır yenilemesinden önce biter: yenileme servisi yeniden başlatır, dirty kayıtla açılmaz")
+		satir("göç kaydı (%s) son okumada: %s", kayitTablosu(u), gocOzeti(kayit))
+		if u.Veritabani.Kayit.SatirBasina() {
+			satir("önce göç kaydına bakılır: düşen göç kayda yazılmaz, onarım istemez; yarım kalan indeks önceki imaja dönülmeden düşürülmez")
+			if u.Veritabani.Duzen != politika.GocAyriIs {
+				satir("adımlar aynı gün, gece sır yenilemesinden önce biter: yenileme servisi yeniden başlatır, düşen göç yeniden denenir")
+			}
+		} else {
+			satir("önce göç kaydına bakılır; dirty ise hiçbir imaj açılmaz, kayıt ürün deposundaki göç belgesine göre onarılır")
+			satir("onarım aynı gün, gece sır yenilemesinden önce biter: yenileme servisi yeniden başlatır, dirty kayıtla açılmaz")
+		}
 	}
 	if donus == DonusVar {
 		satir("sonra Dokploy'da %s imaj alanı yayın öncesi özete (%s) yazılır, kaydedilir ve dağıtılır", u.Ad, rapor.KisaOzet(p.OncekiOzet))
@@ -765,7 +772,7 @@ func GeriAlma(u politika.Urun, p plan.Urun, kayit *veritabani.GocKaydi) (otomati
 // genisledi göçü ayrı işte uygulanan üründe veritabanının önceki imajı da taşıdığını söyler.
 func genisledi(u politika.Urun, p plan.Urun, kayit *veritabani.GocKaydi) bool {
 	return u.Veritabani.Duzen == politika.GocAyriIs && p.Gocler.Var() && p.Gocler.OncekiAcilir &&
-		kayit != nil && kayit.Temiz() && p.Gocler.Tamam(kayit.Surum) &&
+		kayit != nil && kayit.Temiz() && p.Gocler.Tamam(kayit.Surum, kayit.Uygulanan) &&
 		!slices.ContainsFunc(p.Gocler.Liste(), func(x plan.Goc) bool { return x.Agir })
 }
 
@@ -775,10 +782,22 @@ func GocDurdu(u politika.Urun, kayit *veritabani.GocKaydi) (satirlar []rapor.Sat
 		satirlar = append(satirlar, rapor.Yeni("geri-alma", u.Ad, rapor.Bilgi, fmt.Sprintf(ileti, a...)))
 	}
 	satir("elle: %s", DonusGoc)
-	satir("göç kaydı (%s) son okumada: %s", u.Veritabani.GocTablosu, gocOzeti(kayit))
-	satir("dirty ise kayıt ürün deposundaki göç belgesine göre onarılır; onarım aynı gün, gece sır yenilemesinden önce biter")
+	satir("göç kaydı (%s) son okumada: %s", kayitTablosu(u), gocOzeti(kayit))
+	if u.Veritabani.Kayit.SatirBasina() {
+		satir("düşen göç kayda yazılmaz, onarım istemez; yarım kalan indeks varsa nedeni anlaşılmadan düşürülmez")
+	} else {
+		satir("dirty ise kayıt ürün deposundaki göç belgesine göre onarılır; onarım aynı gün, gece sır yenilemesinden önce biter")
+	}
 	satir("Dokploy imaj alanı yayın öncesi özette kalır, dağıtım istenmez; göçler geri alınmaz, down koşulmaz")
 	return satirlar
+}
+
+// kayitTablosu göç kayıt tablosunun rapora girebilen adıdır: uzun ad, rapora yazılmayan bir değerle karışabilir.
+func kayitTablosu(u politika.Urun) string {
+	if ad := u.Veritabani.GocTablosu; rapor.Temiz(ad) == nil {
+		return ad
+	}
+	return "ürünün kendi tablosu"
 }
 
 // ArayaGirdi göç işi sürerken araya başka bir yayının girdiği (ya da ajanın ürünü okuyamadığı) yayının raporundaki

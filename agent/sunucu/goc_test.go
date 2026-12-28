@@ -31,6 +31,8 @@ type sahteGoc struct {
 	eksik           int
 	indeks          veritabani.Indeksler
 	servis, dokploy bool
+	yazisiz         bool   // göç kipi ortamda hiç yazılı değil
+	ad              string // veritabanı; boşsa skynotify
 	kip             string // koşan göç kipi; boşsa apply
 	pay             time.Duration
 	bos, dokumBos   int64
@@ -47,8 +49,8 @@ func iyiGoc() *sahteGoc {
 		servis: true, dokploy: true, pay: 90 * time.Second, bos: 40 * gb, dokumBos: 40 * gb, hata: map[string]error{}, sorgu: func() {}}
 }
 
-func (s *sahteGoc) GocKaydi(_ context.Context, vt, kilit string) (veritabani.GocKaydi, error) {
-	if vt != "skynotify" || kilit != "skynotify-backend migrations" {
+func (s *sahteGoc) GocKaydi(_ context.Context, v politika.Veritabani) (veritabani.GocKaydi, error) {
+	if v.Ad != cmp.Or(s.ad, "skynotify") || v.KayitHatasi() != nil {
 		return veritabani.GocKaydi{}, errors.New("yanlış veritabanı")
 	}
 	s.okuma++
@@ -91,13 +93,19 @@ func (s *sahteGoc) Uygun(context.Context, politika.Urun) error { return s.hata["
 
 type sahteGocDokploy struct{ *sahteGoc }
 
-func (s sahteGocDokploy) OrtamdaMi(_ context.Context, _, ad, deger string) (bool, error) {
+func (s sahteGocDokploy) OrtamdaMi(_ context.Context, _, ad, deger string, yokken bool) (bool, error) {
+	if s.yazisiz {
+		return yokken, s.hata["dokploy"]
+	}
 	return s.dokploy && ad == "DATABASE_MIGRATIONS_MODE" && deger == cmp.Or(s.kip, "apply"), s.hata["dokploy"]
 }
 
 type sahteGocDocker struct{ *sahteGoc }
 
-func (s sahteGocDocker) OrtamdaMi(_ context.Context, _, ad, deger string) (bool, error) {
+func (s sahteGocDocker) OrtamdaMi(_ context.Context, _, ad, deger string, yokken bool) (bool, error) {
+	if s.yazisiz {
+		return yokken, s.hata["docker"]
+	}
 	return s.servis && ad == "DATABASE_MIGRATIONS_MODE" && deger == cmp.Or(s.kip, "apply"), s.hata["docker"]
 }
 
@@ -372,7 +380,8 @@ func TestGocKapilariBagli(t *testing.T) {
 	if g.okuma != 0 {
 		t.Fatal("göçsüz üründe veritabanına bakıldı")
 	}
-	u.Goc, u.Veritabani = true, politika.Veritabani{Ad: "skynotify", Duzen: politika.GocAcilista, AracKilidi: "skynotify-backend migrations"}
+	u.Goc, u.Veritabani = true, politika.Veritabani{Ad: "skynotify", Duzen: politika.GocAcilista, Kayit: politika.KayitGolangMigrate,
+		AracKilidi: "skynotify-backend migrations", GocTablosu: "schema_migrations"}
 	bek(true, hazirlik, "göç kaydı "+son0+" ve temiz")
 	bek(false, dogrulama, "beklenen "+goc2)
 	g.kayitlar[0].Surum, g.var_[goc1], g.var_[goc2] = goc2, true, true
@@ -390,7 +399,7 @@ func TestBosAlan(t *testing.T) {
 	}
 }
 
-// ayriIs skynotify-backend'in göçü ayrı işe alınmış hâlidir; katalogda henüz böyle bir ürün yok.
+// ayriIs skynotify-backend'in göçü ayrı işe alınmış hâlidir.
 func ayriIs() politika.Urun {
 	u, _ := politika.UrunBul("skynotify-backend")
 	u.Veritabani.Duzen = politika.GocAyriIs

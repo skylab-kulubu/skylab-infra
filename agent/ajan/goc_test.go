@@ -37,7 +37,7 @@ type gocluDunya struct {
 	alirken func()
 }
 
-func (g *gocluDunya) GocKaydi(context.Context, string, string) (veritabani.GocKaydi, error) {
+func (g *gocluDunya) GocKaydi(context.Context, politika.Veritabani) (veritabani.GocKaydi, error) {
 	return g.goc, g.vtHata
 }
 func (g *gocluDunya) Dogrula(_ context.Context, _, sorgu string) (bool, error) {
@@ -60,7 +60,7 @@ func (g *gocluDunya) RolDenetimi(context.Context, politika.Veritabani) error {
 	g.t.Error("göçünü açılışta uygulayan üründe rol denetimi koştu")
 	return nil
 }
-func (g *gocluDunya) OrtamdaMi(context.Context, string, string, string) (bool, error) {
+func (g *gocluDunya) OrtamdaMi(context.Context, string, string, string, bool) (bool, error) {
 	return true, nil
 }
 func (g *gocluDunya) SaglikPayi(context.Context, string) (time.Duration, error) {

@@ -1,8 +1,10 @@
 package sunucu
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"slices"
 	"syscall"
@@ -17,7 +19,7 @@ import (
 
 // Veritabani ürünün Postgres'inden okunanlardır.
 type Veritabani interface {
-	GocKaydi(ctx context.Context, veritabani, aracKilidi string) (veritabani.GocKaydi, error)
+	GocKaydi(ctx context.Context, v politika.Veritabani) (veritabani.GocKaydi, error)
 	Dogrula(ctx context.Context, veritabani, sorgu string) (bool, error)
 	Mesgul(ctx context.Context, veritabani string, tablolar []string) (veritabani.Mesguliyet, error)
 	TabloBoylari(ctx context.Context, veritabani string, tablolar []string) (veritabani.Boylar, error)
@@ -29,10 +31,10 @@ type Veritabani interface {
 type GocKaynaklari struct {
 	Veritabani Veritabani
 	Dokploy    interface {
-		OrtamdaMi(ctx context.Context, id, ad, beklenen string) (bool, error)
+		OrtamdaMi(ctx context.Context, id, ad, beklenen string, yokken bool) (bool, error)
 	}
 	Docker interface {
-		OrtamdaMi(ctx context.Context, servis, ad, beklenen string) (bool, error)
+		OrtamdaMi(ctx context.Context, servis, ad, beklenen string, yokken bool) (bool, error)
 		SaglikPayi(ctx context.Context, servis string) (time.Duration, error)
 		KokDizin(ctx context.Context) (string, error)
 	}
@@ -64,7 +66,7 @@ const (
 // GocOncesi göçlü ürünün yayından önceki kapılarıdır: göçler uygulanabilir mi ve veritabanı planın beklediği yerde mi.
 // Göç kaydı planın bildiği sürümlerden birinde olabilir: production dalının gerisinde (dal ilerlemiş, sunucuya yazılmamış)
 // ya da ilerisinde (önceki bir deneme göçleri uygulayıp düşmüş, dal geri alınmış; göçler geri alınmaz). Kaynaktaki
-// göçlerden o sürüme kadar olanların nesneleri yerinde, sonrakilerinki yok olmalıdır.
+// göçlerden kayda göre uygulanmış olanların nesneleri yerinde, ötekilerinki yok olmalıdır.
 //
 // Koşan göç, uzun açık işlem ve tablolardaki eski kilitler geçicidir: çağıran bekleyip yeniden dener. Okuma, ortak kilidin
 // tutulduğu yerde koşar; gölge kipte kilit doluysa ya da arada alınırsa veritabanına bakılmaz.
@@ -92,7 +94,7 @@ func (d *Denetci) gocOncesi(ctx context.Context, u politika.Urun, p plan.Urun, a
 	if !ok {
 		return t.s
 	}
-	kalan, err := p.Gocler.Kalan(kayit.Surum)
+	kalan, err := p.Gocler.Kalan(kayit.Surum, kayit.Uygulanan)
 	if err != nil {
 		t.kotu("göç kaydı %s, production dalındaki son göç %s: %v", kayit.Surum, p.Gocler.ProductionSon, err)
 		return t.s
@@ -101,12 +103,15 @@ func (d *Denetci) gocOncesi(ctx context.Context, u politika.Urun, p plan.Urun, a
 	if kayit.Surum != p.Gocler.ProductionSon {
 		t.bilgi("göç kaydı production dalındaki son göçten (%s) farklı; plan bu sürümü biliyor", p.Gocler.ProductionSon)
 	}
+	if n := slices.IndexFunc(kalan, func(x plan.Goc) bool { return x.Surum < kayit.Surum }); n >= 0 {
+		t.bilgi("göç %s kayıtta atlanmış; araç onu da uygular", kalan[n].Surum)
+	}
 	d.roller(ctx, t, vt)
-	if vt.Duzen == politika.GocAyriIs {
+	if vt.Duzen == politika.GocAyriIs && !vt.KipAyariYok {
 		// Uygulama göç yapamayan bir rolle koşar: bekleyen göç olmasa da kipi kapalı olmalı.
 		d.gocKipi(ctx, t, u, gocKipiKapali)
 	}
-	d.gocDogrula(ctx, t, vt, p.Gocler, kayit.Surum)
+	d.gocDogrula(ctx, t, vt, p.Gocler, kayit)
 	if len(kalan) == 0 {
 		t.iyi("uygulanacak göç yok")
 		return t.s
@@ -132,7 +137,7 @@ func (d *Denetci) gocOncesi(ctx context.Context, u politika.Urun, p plan.Urun, a
 	kilitler := tablolar
 	if len(kilitler) > 0 {
 		// Göç aracı kaydını her göçte yazar.
-		kilitler = append(slices.Clone(kilitler), "schema_migrations")
+		kilitler = append(slices.Clone(kilitler), vt.GocTablosu)
 	}
 	if m, err := g.Veritabani.Mesgul(ctx, vt.Ad, kilitler); err != nil {
 		t.okunamadi("açık işlemler okunamadı (%s)", hataSinifi(err))
@@ -195,13 +200,21 @@ func (d *Denetci) gocSonrasi(ctx context.Context, u politika.Urun, p plan.Urun, 
 	if !ok {
 		return t.s
 	}
-	if !p.Gocler.Tamam(kayit.Surum) {
+	switch kalan, err := p.Gocler.Kalan(kayit.Surum, kayit.Uygulanan); {
+	case err == nil && len(kalan) == 0:
+	case kayit.Uygulanan == nil:
 		t.kotu("göç kaydı %s, beklenen %s", kayit.Surum, p.Gocler.Son())
+		return t.s
+	case err != nil:
+		t.kotu("göç kaydı plana uymuyor: %v", err)
+		return t.s
+	default:
+		t.kotu("göç %s kayıtta yok; yayının %d göçü uygulanmamış", kalan[0].Surum, len(kalan))
 		return t.s
 	}
 	t.iyi("göç kaydı %s ve temiz", kayit.Surum)
 	d.roller(ctx, t, u.Veritabani)
-	d.gocDogrula(ctx, t, u.Veritabani, p.Gocler, kayit.Surum)
+	d.gocDogrula(ctx, t, u.Veritabani, p.Gocler, kayit)
 	if x, err := d.Goc.Veritabani.Indeksler(ctx, u.Veritabani.Ad); err != nil {
 		t.okunamadi("indeksler okunamadı (%s)", hataSinifi(err))
 	} else if p.Gocler.Var() && len(x.Gecersiz) > 0 {
@@ -215,11 +228,21 @@ func (d *Denetci) GocKaydi(ctx context.Context, u politika.Urun) (*veritabani.Go
 	if !u.Goc || d.Goc == nil {
 		return nil, nil
 	}
-	k, err := d.Goc.Veritabani.GocKaydi(ctx, u.Veritabani.Ad, u.Veritabani.AracKilidi)
+	k, err := d.Goc.Veritabani.GocKaydi(ctx, u.Veritabani)
 	if err != nil {
 		return nil, err
 	}
 	return &k, nil
+}
+
+// YarimIndeks düşen göçün, onu kaydına yazmayan araçta bırakabileceği tek izdir: tamamlanmamış ve o an kurulmayan bir indeks.
+// Yayından önce böyle bir indeks olmadığına GocOncesi baktı.
+func (d *Denetci) YarimIndeks(ctx context.Context, u politika.Urun) (bool, error) {
+	if !u.Veritabani.Kayit.SatirBasina() || d.Goc == nil {
+		return false, nil
+	}
+	x, err := d.Goc.Veritabani.Indeksler(ctx, u.Veritabani.Ad)
+	return err == nil && x.Kurulan == 0 && len(x.Gecersiz) > 0, err
 }
 
 func (d *Denetci) gocOkunur(t *toplayici, p plan.Urun) bool {
@@ -263,8 +286,8 @@ func bosken[T any](k *kilitBakan, sor func() (T, error)) (T, error) {
 	return sor()
 }
 
-func (k *kilitBakan) GocKaydi(ctx context.Context, ad, aracKilidi string) (veritabani.GocKaydi, error) {
-	return bosken(k, func() (veritabani.GocKaydi, error) { return k.v.GocKaydi(ctx, ad, aracKilidi) })
+func (k *kilitBakan) GocKaydi(ctx context.Context, v politika.Veritabani) (veritabani.GocKaydi, error) {
+	return bosken(k, func() (veritabani.GocKaydi, error) { return k.v.GocKaydi(ctx, v) })
 }
 
 func (k *kilitBakan) Dogrula(ctx context.Context, ad, sorgu string) (bool, error) {
@@ -289,11 +312,12 @@ func (k *kilitBakan) RolDenetimi(ctx context.Context, v politika.Veritabani) err
 }
 
 // gocKaydi kaydı okur ve temiz olduğunu denetler. "dirty" işareti koşan göçte de vardır; araç kilidi boşken art arda iki
-// okumada aynı sürümde duruyorsa göç yarıda kalmıştır.
+// okumada aynı sürümde duruyorsa göç yarıda kalmıştır. Göç başına satır tutan araçta bu işaret yoktur: düşen göç orada
+// kaydı olmayan göçtür, onu çağıran plandan anlar.
 func (d *Denetci) gocKaydi(ctx context.Context, t *toplayici, vt politika.Veritabani) (veritabani.GocKaydi, bool) {
 	var once veritabani.GocKaydi
 	for n := 0; ; n++ {
-		k, err := d.Goc.Veritabani.GocKaydi(ctx, vt.Ad, vt.AracKilidi)
+		k, err := d.Goc.Veritabani.GocKaydi(ctx, vt)
 		switch {
 		case err != nil:
 			t.okunamadi("göç kaydı okunamadı (%s)", hataSinifi(err))
@@ -301,7 +325,7 @@ func (d *Denetci) gocKaydi(ctx context.Context, t *toplayici, vt politika.Verita
 			t.gecici("göç sürüyor (kayıt %s)", k.Surum)
 		case !k.Kirli:
 			return k, true
-		case n > 0 && k == once:
+		case n > 0 && k.AyniKayit(once):
 			t.kotu("göç %s yarıda kalmış (dirty); kayıt onarılmadan hiçbir imaj açılmaz", k.Surum)
 		case n < 5:
 			once = k
@@ -317,9 +341,9 @@ func (d *Denetci) gocKaydi(ctx context.Context, t *toplayici, vt politika.Verita
 	}
 }
 
-// gocDogrula kaynaktaki göçlerden surum'e kadar olanların nesnelerinin yerinde, sonrakilerin ve yasak göçlerin
-// nesnelerinin yok olduğunu doğrular. Göç aracı yalnız son sürümü tutar: atladığı bir göç burada görünür.
-func (d *Denetci) gocDogrula(ctx context.Context, t *toplayici, vt politika.Veritabani, g *plan.Gocler, surum string) {
+// gocDogrula kaynaktaki göçlerden kayda göre uygulanmış olanların nesnelerinin yerinde, ötekilerin ve yasak göçlerin
+// nesnelerinin yok olduğunu doğrular. Yalnız son sürümü tutan aracın atladığı bir göç burada görünür.
+func (d *Denetci) gocDogrula(ctx context.Context, t *toplayici, vt politika.Veritabani, g *plan.Gocler, kayit veritabani.GocKaydi) {
 	denetle := func(goc, sorgu string, beklenen bool, kotu string) bool {
 		var_, err := d.Goc.Veritabani.Dogrula(ctx, vt.Ad, sorgu)
 		if errors.Is(err, veritabani.ErrSorgu) {
@@ -336,7 +360,7 @@ func (d *Denetci) gocDogrula(ctx context.Context, t *toplayici, vt politika.Veri
 		if x.KaynaktaYok {
 			continue
 		}
-		if x.Surum <= surum {
+		if kayit.Uygulandi(x.Surum) {
 			if denetle(x.Surum, x.Dogrulama, true, "göç %s kayıtta uygulanmış ama nesneleri yerinde değil") {
 				uygulanan++
 			}
@@ -346,7 +370,7 @@ func (d *Denetci) gocDogrula(ctx context.Context, t *toplayici, vt politika.Veri
 	}
 	yasak := 0
 	for _, x := range g.Yasak {
-		if x.Surum == surum {
+		if kayit.Yazili(x.Surum) {
 			t.kotu("yasak göç %s kayıtta", x.Surum)
 		} else if denetle(x.Surum, x.Dogrulama, false, "yasak göç %s veritabanında") {
 			yasak++
@@ -377,12 +401,13 @@ func (d *Denetci) roller(ctx context.Context, t *toplayici, vt politika.Veritaba
 // gocKipi yeni imajın göç kipini doğrular (açılırken uygular ya da hiç dokunmaz): hem koşan serviste hem Dokploy'un
 // dağıtacağı kayıtta.
 func (d *Denetci) gocKipi(ctx context.Context, t *toplayici, u politika.Urun, kip string) {
-	servis, err := d.Goc.Docker.OrtamdaMi(ctx, u.Uygulama, gocKipi, kip)
+	yokken := u.Veritabani.KipYokken == kip
+	servis, err := d.Goc.Docker.OrtamdaMi(ctx, u.Uygulama, gocKipi, kip, yokken)
 	var a dokploy.Uygulama
 	kayitta := false
 	if err == nil {
 		if a, err = d.Dokploy.UygulamaBul(ctx, u.Uygulama); err == nil {
-			kayitta, err = d.Goc.Dokploy.OrtamdaMi(ctx, a.ID, gocKipi, kip)
+			kayitta, err = d.Goc.Dokploy.OrtamdaMi(ctx, a.ID, gocKipi, kip, yokken)
 		}
 	}
 	switch {
@@ -501,6 +526,8 @@ func gocOzeti(k *veritabani.GocKaydi) string {
 		return "okunmadı"
 	case k.KilitTutan > 0:
 		return k.Surum + ", göç sürüyor"
+	case k.Uygulanan != nil:
+		return fmt.Sprintf("son göç %s, %d göç kayıtlı", cmp.Or(k.Surum, "yok"), len(k.Uygulanan))
 	case k.Kirli:
 		return k.Surum + ", dirty"
 	}

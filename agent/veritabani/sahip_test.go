@@ -202,7 +202,7 @@ func TestSahipYazmadanDurur(t *testing.T) {
 		}
 		s.bek(false, "")
 	}
-	s := &sahteSahip{t: t, denetim: []yanit{{hata: dur + "DUR_DENETIM: sahip-niteligi=1"}}, durum: "1|1|0"}
+	s := &sahteSahip{t: t, denetim: []yanit{{hata: dur + "DUR_DENETIM: sahip-niteligi=1"}}, durum: "1|1|1|0"}
 	var x *RolSapmasi
 	if err := s.istemci().SahipGirisiyle(t.Context(), "skynotify-backend", kosmaz); !errors.As(err, &x) {
 		t.Error(err)
@@ -211,7 +211,7 @@ func TestSahipYazmadanDurur(t *testing.T) {
 		t.Error(err)
 	}
 	s.bek(false, "denetim durum")
-	// Gerçek ürün listesinde bugün bu düzende ürün yok: hiçbir ürünün girişi açılamaz.
+	// Gerçek ürün listesinde göçü açılışta uygulanan ya da göçü olmayan ürünün girişi açılamaz.
 	urunBul = politika.UrunBul
 	for _, ad := range []string{"skynotify-backend", "skymail-frontend"} {
 		if err := s.istemci().SahipGirisiyle(t.Context(), ad, kosmaz); err == nil {
@@ -356,14 +356,14 @@ func TestSahipBaglamdanBagimsiz(t *testing.T) {
 
 func TestSahipDurumu(t *testing.T) {
 	urunler(t, ayriUrun())
-	for durum, bek := range map[string]SahipDurumu{"0|0|0": {}, "1|0|2": {Giris: true, Oturum: 2}, "0|0|1": {Oturum: 1}, "1|1|0": {Giris: true, Uygunsuz: true}} {
+	for durum, bek := range map[string]SahipDurumu{"1|0|0|0": {}, "0|0|0|0": {RolYok: true}, "1|1|0|2": {Giris: true, Oturum: 2}, "1|0|0|1": {Oturum: 1}, "1|1|1|0": {Giris: true, Uygunsuz: true}} {
 		d, err := (&sahteSahip{t: t, durum: durum}).istemci().SahipDurumu(t.Context(), "skynotify-backend")
-		if err != nil || d != bek || d.Acik() != (durum != "0|0|0") {
+		if err != nil || d != bek || d.Acik() != (d.Giris || d.Oturum > 0) {
 			t.Errorf("%s: %+v %v", durum, d, err)
 		}
 	}
 	// Tanınmayan yanıt "kapalı" sayılmaz.
-	for _, durum := range []string{"", "0|0", "2|0|0", "f|f|0", "0|0|0\n0|0|0"} {
+	for _, durum := range []string{"", "0|0|0", "1|2|0|0", "2|0|0|0", "t|f|f|0", "1|0|0|0\n1|0|0|0"} {
 		if d, err := (&sahteSahip{t: t, durum: durum}).istemci().SahipDurumu(t.Context(), "skynotify-backend"); err == nil {
 			t.Errorf("%q kabul edildi: %+v", durum, d)
 		}

@@ -208,7 +208,7 @@ func TestTumlesikGocUrunImaji(t *testing.T) {
 		t.Fatalf("%v\n%s", err, g.gunluk.String())
 	}
 	g.kapali(u)
-	if k, err := g.vt.GocKaydi(t.Context(), u.Veritabani.Ad, u.Veritabani.AracKilidi); err != nil || !k.Temiz() || k.Surum != "20261226040000" {
+	if k, err := g.vt.GocKaydi(t.Context(), u.Veritabani); err != nil || !k.Temiz() || k.Surum != "20261226040000" {
 		t.Errorf("göç kaydı %+v %v", k, err)
 	}
 	if n := g.sql("SELECT count(*) > 5 AND bool_and(pg_get_userbyid(relowner) = 'skynotify_owner') FROM pg_class WHERE relkind = 'r' AND relnamespace = 'public'::regnamespace"); n != "t" {

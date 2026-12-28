@@ -183,7 +183,7 @@ type is struct {
 	bitis  time.Time // içinde olunan yönün süresinin sonu
 	// okunmayan: ilk yazımdan sonra okunamadığı bir kez yazılmış dış kaynaklar.
 	okunmayan map[string]bool
-	// isGocu göç işinin uygulayacağı göçlerin sayısı, isOncesi kaydın işten önceki sürümüdür (yalnız GocAyriIs).
+	// isGocu göç işinin uygulayacağı göçlerin sayısı, isOncesi kaydın işten önceki izidir (yalnız GocAyriIs).
 	isGocu   int
 	isOncesi string
 }
@@ -519,7 +519,7 @@ func (i *is) gocHazirla(ctx context.Context) error {
 	if k == nil {
 		return okunmadi("göç kaydı okunamadı")
 	}
-	kalan, err := i.p.Gocler.Kalan(k.Surum)
+	kalan, err := i.p.Gocler.Kalan(k.Surum, k.Uygulanan)
 	if err != nil || len(kalan) == 0 {
 		return nil
 	}
@@ -533,7 +533,7 @@ func (i *is) gocHazirla(ctx context.Context) error {
 		}
 		return okunmadi("göç işi hazırlanamadı: " + err.Error())
 	}
-	i.isGocu, i.isOncesi = len(kalan), k.Surum
+	i.isGocu, i.isOncesi = len(kalan), k.Iz()
 	return nil
 }
 
@@ -651,12 +651,17 @@ func (i *is) gocTopla(ctx context.Context) error {
 // kapılar kayda, nesnelere ve rollere yeniden bakar). İş göç uygulayıp hata verdiyse durulur.
 func (i *is) gocBitmedi(ctx context.Context, neden error) error {
 	var k *veritabani.GocKaydi
-	err := i.okuyana(ctx, func() error {
+	var yarimIndeks bool
+	err := i.okuyana(ctx, func() (err error) {
 		if k = i.gocKaydi(ctx); k == nil {
 			return okunmadi("göç kaydı okunamadı")
 		}
 		if k.KilitTutan > 0 { // girişi kapatılan oturum kilidini birazdan bırakır
 			return okunmadi("göç sürüyor")
+		}
+		if yarimIndeks, err = i.Denetci.YarimIndeks(ctx, i.u); err != nil {
+			i.ayrinti("indeksler: %v", err)
+			return okunmadi("indeksler okunamadı")
 		}
 		return nil
 	})
@@ -666,12 +671,14 @@ func (i *is) gocBitmedi(ctx context.Context, neden error) error {
 	if err != nil {
 		return &gocDustu{neden.Error() + "; göç kaydı okunamadı ya da göç hâlâ sürüyor"}
 	}
-	_, taninmayan := i.p.Gocler.Kalan(k.Surum)
+	_, taninmayan := i.p.Gocler.Kalan(k.Surum, k.Uygulanan)
 	var h *gocisi.Hata
 	switch belirsiz := errors.As(neden, &h) && h.Belirsiz; {
 	case k.Kirli:
 		return &gocDustu{fmt.Sprintf("%s; göç %s yarıda kaldı (dirty)", neden, k.Surum)}
-	case taninmayan == nil && (belirsiz || k.Surum == i.isOncesi):
+	case yarimIndeks:
+		return &gocDustu{neden.Error() + "; tamamlanmamış indeks kaldı"}
+	case taninmayan == nil && (belirsiz || k.Iz() == i.isOncesi):
 		return &baslamadi{neden.Error()}
 	}
 	return &gocDustu{fmt.Sprintf("%s; göç kaydı %s", neden, k.Surum)}
@@ -1018,17 +1025,23 @@ func (i *is) sil(ctx context.Context, id string) bool {
 // yerlesme Swarm güncellemesinin bitmesini, bütün görevlerin özete geçmesini ve sağlıklı olmasını bekler.
 func (i *is) yerlesme(ctx context.Context, yon, ozet string) error {
 	var yarim *veritabani.GocKaydi
+	var iz acilisGocu
 	return i.bekle(ctx, i.Sureler.Yerlesme, "görevler süresinde "+rapor.KisaOzet(ozet)+" özetine geçip sağlıklı olmadı", func() (bool, error) {
 		// Göçü yarıda kalan imaj hiç açılmaz; sürenin dolması beklenmez. İşaret koşan göçte de vardır: araç kilidi boşken
 		// art arda iki okumada aynı kalmalı.
 		k := i.gocKaydi(ctx)
 		if k != nil && k.Kirli && k.KilitTutan == 0 {
-			if yarim != nil && *yarim == *k {
+			if yarim != nil && yarim.AyniKayit(*k) {
 				return false, dur("göç %s yarıda kaldı (dirty)", k.Surum)
 			}
 			yarim = k
 		} else {
 			yarim = nil
+		}
+		if yon == gunluk.YonIleri && !i.ayri() && i.u.Veritabani.Kayit.SatirBasina() && k != nil {
+			if err := i.acilisDustu(ctx, &iz, *k); err != nil {
+				return false, err
+			}
 		}
 		s, err := i.Denetci.Docker.Servis(ctx, i.u.Uygulama)
 		if err != nil {
@@ -1051,6 +1064,52 @@ func (i *is) yerlesme(ctx context.Context, yon, ozet string) error {
 		}
 		return saglikli(g) && docker.HepsiOzette(g, ozet), nil
 	})
+}
+
+// durgunOkuma: açılıştaki göçün düştüğüne bu kadar art arda okumada hiçbir şey ilerlemeyince karar verilir. Docker düşen görevi
+// birkaç saniyede yeniden açar ve geçici bir hata ikinci denemede geçebilir; o denemenin kilidi bir okumada görülürse sayım
+// baştan başlar. Kilidi iki okuma arasında alıp bırakan deneme görülmez: karar o zaman erken verilir ama yalnız durdurur.
+const durgunOkuma = 3
+
+// acilisGocu yeni imajın açılırken uyguladığı göçlerin okumalar arasındaki izidir.
+type acilisGocu struct {
+	once    *veritabani.GocKaydi
+	basladi bool
+	durgun  int
+}
+
+// acilisDustu düşen göçü kaydına yazmayan araçta açılıştaki göçün düştüğünü, sürenin dolmasını beklemeden anlar: göçler
+// başlamış, araç kilidi boş, hâlâ uygulanmamış göç var ve kayıt ilerlemiyor. Araç kilidi ilk göçten önce alıp son göçten sonra
+// bıraktığından, göçler başladıktan sonra boş kilit ve eksik göç birlikte ancak düşmüş bir koşuda görülür. Başladığını tutulan
+// kilit, ilerleyen kayıt ya da yarım kalan indeks gösterir; üçü de görülmediyse imaj daha açılmamış olabilir, karar
+// Swarm'a ve süreye kalır.
+func (i *is) acilisDustu(ctx context.Context, z *acilisGocu, k veritabani.GocKaydi) error {
+	kalan, err := i.p.Gocler.Kalan(k.Surum, k.Uygulanan)
+	once := z.once
+	z.once = &k
+	if err != nil || len(kalan) == 0 || k.KilitTutan > 0 { // plana uymayan kaydı son doğrulama söyler
+		z.basladi, z.durgun = z.basladi || k.KilitTutan > 0, 0
+		return nil
+	}
+	yarimIndeks, err := i.Denetci.YarimIndeks(ctx, i.u)
+	if err != nil {
+		i.ayrinti("indeksler: %v", err)
+		return nil
+	}
+	if once != nil && !once.AyniKayit(k) {
+		z.basladi, z.durgun = true, 0
+	}
+	if z.basladi = z.basladi || yarimIndeks; !z.basladi {
+		return nil
+	}
+	if z.durgun++; z.durgun < durgunOkuma {
+		return nil
+	}
+	neden := fmt.Sprintf("göç %s uygulanamadı: araç kilidi boş ve kayıt ilerlemiyor", kalan[0].Surum)
+	if yarimIndeks {
+		neden += ", tamamlanmamış indeks kaldı"
+	}
+	return dur("%s", neden)
 }
 
 // dogrula son denetimleri koşar; geçici sonuç Dogrulama süresince yinelenir. Görevler yerinde ve sağlıklıyken yalnız siteye
