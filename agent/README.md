@@ -22,6 +22,7 @@ yapar; ajanın sonucu onlarınkiyle karşılaştırılır. **Canlı kip** kodda 
 | `motor` | Ayar motorlarının ortak arayüzü (plan, uygula, drift) |
 | `motor/tofu` | OpenTofu motoru: her kök modül (`tofu/<kök>`) bir motor; şifreli state, yerel vekiller, yalıtımlı birim |
 | `motor/tofu/denetim`, `arac`, `sabitler` | Yapılandırmanın güvenlik kuralları (CI ve sunucu), OpenTofu ve sağlayıcının özet doğrulamalı kurulumu, gömülü sürüm ve özetler |
+| `motor/rabbitmq` | RabbitMQ motoru: `rabbitmq/` dizinindeki topoloji ve servis izinleri; kapalı ([anlatımı](../rabbitmq/README.md)) |
 | `icerik` | Onaylı commit'in ayar dizinlerini GitHub arşivinden alıp salt okur açar |
 | `sunucu` | Bir ürün için yayından önceki ve sonraki salt okur denetimler; doğrulama düşerse geri dönüş kararı |
 | `uygula` | Canlı kipte production'a yazan tek yer: ürünü onaylı özete getirir, doğrular, tutmazsa önceki özete döndürür |
