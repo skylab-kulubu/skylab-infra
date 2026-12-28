@@ -31,7 +31,7 @@ type fark struct {
 
 	silmeler []string // silmelerin public anlatımı; özette en başta, hepsi yazılır
 	satirlar []string // öteki değişikliklerin public anlatımı
-	bekleyen []string // broker'da henüz açılmamış servis girişleri
+	bekleyen []string // broker'da henüz açılmamış servis girişleri, servis başına bir satır
 	nedenler []neden  // boş değilse motor durur
 }
 
@@ -41,13 +41,18 @@ func (f *fark) satir(bicim string, a ...any) {
 	f.satirlar = append(f.satirlar, fmt.Sprintf(bicim, a...))
 }
 
-func (f *fark) silme(bicim string, a ...any) {
-	f.silmeler = append(f.silmeler, fmt.Sprintf(bicim, a...))
+// Silmenin public satırı. Rapor süzgeci onu gizleyecekse tanım reddedilir (denetim): silme hep görünür.
+func bagSilme(b bag) string {
+	return fmt.Sprintf("bağ SİLİNİR: %s → %s [%s]", bol(b.Kaynak), bol(b.Hedef), bol(b.Anahtar))
 }
+
+func kuyrukSilme(ad string) string { return "kuyruk SİLİNİR: " + bol(ad) }
 
 func (f *fark) dur(acik, ayrinti string) { f.nedenler = append(f.nedenler, neden{acik, ayrinti}) }
 
+// fazla adları sıralar: planın özeti broker'ın listeleme sırasına bağlı olmasın.
 func (f *fark) fazla(ne string, adlar []string) {
+	slices.Sort(adlar)
 	if len(adlar) > 0 {
 		f.dur(fmt.Sprintf("tanımda olmayan %s: %d", ne, len(adlar)), strings.Join(adlar, ", "))
 	}
@@ -225,9 +230,8 @@ func (f *fark) topolojiFarki(t tanim, c topoloji) {
 	}
 	slices.SortFunc(f.Silinecek.Baglar, func(a, b bag) int { return strings.Compare(anahtar(a), anahtar(b)) })
 	for _, b := range f.Silinecek.Baglar {
-		f.silme("bağ SİLİNİR: %s → %s [%s]", bol(b.Kaynak), bol(b.Hedef), bol(b.Anahtar))
+		f.silmeler = append(f.silmeler, bagSilme(b))
 	}
-	slices.Sort(fazlaBag)
 	f.fazla("bağ", fazlaBag)
 
 	// Kuyruğun silinmesi bağlarını da siler. Bağlar ayrıca yazılmadıysa yukarıda fazla sayılır ve motor durur.
@@ -235,7 +239,7 @@ func (f *fark) topolojiFarki(t tanim, c topoloji) {
 		sil := slices.Contains(t.Silinecek.Kuyruklar, ad)
 		if sil {
 			f.Silinecek.Kuyruklar = append(f.Silinecek.Kuyruklar, ad)
-			f.silme("kuyruk SİLİNİR: %s", bol(ad))
+			f.silmeler = append(f.silmeler, kuyrukSilme(ad))
 		}
 		return sil
 	})
@@ -294,8 +298,9 @@ func (f *fark) policyFarki(t, c topoloji) {
 	f.fazla("policy", slices.Sorted(maps.Keys(canlida)))
 
 	// Yeni ya da genişleyen bir policy, var olan bir kuyruğun davranışını değiştirmesin.
-	for _, n := range c.nesneler() {
-		if !slices.Contains(nesneler, n) {
+	canlidaki := c.nesneler()
+	for _, n := range nesneler {
+		if !slices.Contains(canlidaki, n) {
 			continue
 		}
 		once, err1 := etkin(c.Policyler, n)
@@ -332,12 +337,13 @@ func (f *fark) izinFarki(t tanim, c canli, yonetim []string) {
 		return bolHepsi(l)
 	}
 	for _, s := range t.Servisler {
+		var bekleyen []string
 		for n, giris := range s.girisler() {
 			ad := fmt.Sprintf("%s (%c)", s.Ad, 'a'+n)
 			taninan[giris] = true
 			k, var_ := kullanicilar[giris]
 			if !var_ {
-				f.bekleyen = append(f.bekleyen, ad)
+				bekleyen = append(bekleyen, ad)
 				continue
 			}
 			if len(k.Etiketler) > 0 {
@@ -390,6 +396,9 @@ func (f *fark) izinFarki(t tanim, c canli, yonetim []string) {
 				}
 			}
 		}
+		if len(bekleyen) > 0 {
+			f.bekleyen = append(f.bekleyen, "broker'da henüz açılmamış girişin izinleri bekliyor: "+strings.Join(bekleyen, ", "))
+		}
 	}
 	var yabanci, fazlaIzin []string
 	for ad := range kullanicilar {
@@ -407,8 +416,6 @@ func (f *fark) izinFarki(t tanim, c canli, yonetim []string) {
 			fazlaIzin = append(fazlaIzin, ad)
 		}
 	}
-	slices.Sort(yabanci)
-	slices.Sort(fazlaIzin)
 	f.fazla("kullanıcı", yabanci)
 	f.fazla("izin", fazlaIzin)
 }

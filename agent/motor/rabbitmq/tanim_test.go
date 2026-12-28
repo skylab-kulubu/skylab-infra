@@ -161,6 +161,10 @@ func TestOkuReddeder(t *testing.T) {
 			ekle(t, "policies", m{"vhost": "skylab", "name": "iki", "pattern": "core$", "apply-to": "queues", "priority": 0, "definition": m{"max-length": 1}})
 		}, "aynı öncelikte iki policy"},
 		"hem tanımlı hem silinecek kuyruk": {func(t, _ m) { t["silinecek"].(m)["queues"] = l{"unrouted"} }, "hem tanımlı hem silinecek"},
+		"özette görünmeyecek silme": {func(t, _ m) {
+			t["silinecek"].(m)["bindings"] = l{yeniBag("core.events", "skymail.core", strings.Repeat("uzun.", 40))}
+		}, "public plana sığmıyor"},
+		"özette görünmeyecek kuyruk silme": {func(t, _ m) { t["silinecek"].(m)["queues"] = l{strings.Repeat("uzun-", 38) + "ad"} }, "public plana sığmıyor"},
 		"hem tanımlı hem silinecek bağ": {func(t, _ m) {
 			t["silinecek"].(m)["bindings"] = l{yeniBag("core.events", "skymail.core", "KK.{keycloak_realm}.*")}
 		}, "hem tanımlı hem silinecek"},

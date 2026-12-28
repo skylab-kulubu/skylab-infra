@@ -14,6 +14,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/skylab-kulubu/skylab-infra/agent/rapor"
 )
 
 // Dizin tanımların depodaki yeridir.
@@ -328,10 +330,12 @@ func (d *denetci) silinecek(t tanim) {
 		d.kosul(reNesne.MatchString(b.Kaynak) && reNesne.MatchString(b.Hedef), "silinecek bağın kaynağı ya da hedefi geçersiz")
 		d.kosul(!slices.ContainsFunc(t.Topoloji.Baglar, func(x bag) bool { return anahtar(x) == anahtar(b) }),
 			"bağ hem tanımlı hem silinecek: %s → %s [%s]", b.Kaynak, b.Hedef, b.Anahtar)
+		d.kosul(rapor.Temiz(bagSilme(b)) == nil, "silinecek bağ public plana sığmıyor, elle silinir: %s → %s [%s]", b.Kaynak, b.Hedef, b.Anahtar)
 	}
 	for _, ad := range t.Silinecek.Kuyruklar {
 		d.kosul(reNesne.MatchString(ad), "silinecek kuyruğun adı geçersiz: %q", ad)
 		d.kosul(!slices.ContainsFunc(t.Topoloji.Kuyruklar, func(q kuyruk) bool { return q.Ad == ad }), "kuyruk hem tanımlı hem silinecek: %s", ad)
+		d.kosul(rapor.Temiz(kuyrukSilme(ad)) == nil, "silinecek kuyruk public plana sığmıyor, elle silinir: %s", ad)
 	}
 }
 

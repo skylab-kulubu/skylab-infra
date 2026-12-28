@@ -28,7 +28,7 @@ func kos(ctx context.Context, argv []string, girdi io.Reader, cikti, hata io.Wri
 const (
 	komutSuresi = time.Minute
 	// ctlSuresi rabbitmqctl'in kendi süresidir (saniye), komutSuresi'nden kısa: docker istemcisi kesilince kabın içindeki
-	// rabbitmqctl arkada sürmesin.
+	// rabbitmqctl arkada sürmesin. Süre yanıtı beklemeyi keser: broker'ın başladığı iş yine de tamamlanabilir.
 	ctlSuresi  = "45"
 	enCokCikti = 16 << 20
 )

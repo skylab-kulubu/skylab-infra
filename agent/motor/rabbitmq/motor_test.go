@@ -212,7 +212,7 @@ func (d *duzen) planla(t *testing.T) motor.Plan {
 func (d *duzen) durdu(t *testing.T, beklenen string) motor.Plan {
 	t.Helper()
 	p := d.planla(t)
-	if !p.Durdu || p.Bos || !strings.Contains(iletiler(p), "KALDI ") || !strings.Contains(iletiler(p), beklenen) {
+	if !p.Durdu || p.Bos || !strings.HasPrefix(iletiler(p), "KALDI motor durdu; aşağıdakilerin hiçbiri uygulanmaz\n") || !strings.Contains(iletiler(p), beklenen) {
 		t.Fatalf("plan %q diyerek durmalı: durdu %v, boş %v\n%s", beklenen, p.Durdu, p.Bos, iletiler(p))
 	}
 	return p
@@ -280,13 +280,35 @@ func TestVhostKuyrukTuruUstAlanda(t *testing.T) {
 
 func TestPlanAyniBaytlar(t *testing.T) {
 	d := kur(t, Production, depo(t), t.TempDir())
-	p := d.planla(t)
-	for _, liste := range []string{"users", "permissions", "vhosts"} {
-		slices.Reverse(d.s.durum[liste].(l))
+	ayni := func() {
+		t.Helper()
+		p := d.planla(t)
+		for ad, liste := range d.s.durum {
+			if x, var_ := liste.(l); var_ && len(x) > 1 {
+				slices.Reverse(x)
+			} else if var_ && p.Durdu && ad != "global_parameters" && ad != "topic_permissions" {
+				t.Errorf("%s: sırası değişecek kadar nesne yok", ad)
+			}
+		}
+		if q := d.planla(t); p.Ozet() != q.Ozet() {
+			t.Errorf("aynı durum aynı planı vermeli (durdu %v)", p.Durdu)
+		}
 	}
-	if q := d.planla(t); p.Ozet() != q.Ozet() {
-		t.Error("aynı durum aynı planı vermeli")
+	ayni()
+	// Durmuş planda nedenler de özete girer.
+	d = uygulanmis(t)
+	for _, ad := range []string{"bir", "iki"} {
+		ekle(d.s.durum, "vhosts", m{"name": ad})
+		ekle(d.s.durum, "queues", yeniKuyruk(ad))
+		ekle(d.s.durum, "exchanges", yeniExchange(ad))
+		ekle(d.s.durum, "bindings", yeniBag("core.events", ad, ad))
+		ekle(d.s.durum, "parameters", m{"vhost": "skylab", "component": "shovel", "name": ad, "value": m{}})
 	}
+	ekle(d.s.durum, "policies", m{"vhost": "skylab", "name": "bir", "pattern": ".*", "apply-to": "all", "priority": 99, "definition": m{"max-length": 1}})
+	if n := strings.Count(iletiler(d.durdu(t, "tanımda olmayan policy: 1")), "geçerli policy değişir"); n < 2 {
+		t.Errorf("birden çok nesnenin policy'si değişmeli: %d", n)
+	}
+	ayni()
 }
 
 // Yalnız ekler ve genişletir: var olan nesnenin farkı ya da fazla nesne hiçbir şey yazdırmaz.
@@ -409,7 +431,7 @@ BİLGİ konu izni eklenir: core (b) forms.events
 func TestAcilmamisKullaniciBekler(t *testing.T) {
 	d := kur(t, Production, depo(t), t.TempDir())
 	d.s.sil("users", func(k m) bool { return k["name"] == "skymail_b" })
-	if s := iletiler(d.planla(t)); !strings.HasPrefix(s, "BEKLE broker'da henüz açılmamış girişlerin izinleri bekliyor: skymail (b)\n") || strings.Contains(s, "izin eklenir: skymail (b)") {
+	if s := iletiler(d.planla(t)); !strings.HasPrefix(s, "BEKLE broker'da henüz açılmamış girişin izinleri bekliyor: skymail (b)\n") || strings.Contains(s, "izin eklenir: skymail (b)") {
 		t.Errorf("satırlar:\n%s", s)
 	}
 }
@@ -533,6 +555,15 @@ func TestProductionSandboxuBekler(t *testing.T) {
 	if !p.planla(t).Bos {
 		t.Error("uygulamadan sonra plan boş olmalı")
 	}
+	// Kural "bu commit sandbox'ta başarıyla uygulandı"dır: sandbox sonradan saparsa kendisi durur, kaydı geçerli kalır.
+	ekle(s.s.durum, "queues", yeniKuyruk("elle.acilan"))
+	if err := s.uygula(t, commit1); !errors.Is(err, motor.ErrDurdu) {
+		t.Fatalf("sandbox durmalı: %v", err)
+	}
+	if err := p.uygula(t, commit1); err != nil {
+		t.Fatal(err)
+	}
+	s.s.sil("queues", func(q m) bool { return q["name"] == "elle.acilan" })
 	// Değişikliği olmayan commit de sandbox'ta kayda geçer.
 	if err := s.uygula(t, commit2); err != nil {
 		t.Fatal(err)
@@ -674,6 +705,20 @@ func TestDepodakiTanimlarinSatirlari(t *testing.T) {
 			if err := rapor.Temiz(s); err != nil {
 				t.Errorf("%s: %v", s, err)
 			}
+		}
+	}
+}
+
+// Depodaki servislerin hiçbirinin girişi açılmamışken de her biri özette yazar.
+func TestBekleyenGirislerGorunur(t *testing.T) {
+	d := depodan(t, Production)
+	p, err := Yeni(Production).plan(karsilastir(d, canli{Vhostlar: []canliVhost{{Ad: d.Vhost, KuyrukTuru: kuyrukTuru}}, topoloji: d.Topoloji}, nil))
+	if err != nil || p.Durdu || len(d.Servisler) < 5 {
+		t.Fatalf("%+v %v", p, err)
+	}
+	for _, x := range d.Servisler {
+		if !strings.Contains(iletiler(p), "BEKLE broker'da henüz açılmamış girişin izinleri bekliyor: "+x.Ad+" (a), "+x.Ad+" (b)\n") {
+			t.Errorf("%s görünmüyor:\n%s", x.Ad, iletiler(p))
 		}
 	}
 }

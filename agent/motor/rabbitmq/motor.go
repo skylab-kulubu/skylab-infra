@@ -305,12 +305,15 @@ func (m *Motor) plan(f *fark) (motor.Plan, error) {
 	for _, n := range f.nedenler {
 		nedenler = append(nedenler, m.satir(rapor.Kaldi, n.Acik))
 	}
-	p.Satirlar = m.kirp(nedenler)
+	if p.Durdu {
+		p.Satirlar = append(p.Satirlar, m.satir(rapor.Kaldi, "motor durdu; aşağıdakilerin hiçbiri uygulanmaz"))
+	}
+	p.Satirlar = append(p.Satirlar, m.kirp(nedenler)...)
 	for _, s := range f.silmeler {
 		p.Satirlar = append(p.Satirlar, m.satir(rapor.Bilgi, s))
 	}
-	if len(f.bekleyen) > 0 {
-		p.Satirlar = append(p.Satirlar, m.satir(rapor.Bekle, "broker'da henüz açılmamış girişlerin izinleri bekliyor: "+strings.Join(f.bekleyen, ", ")))
+	for _, s := range f.bekleyen {
+		p.Satirlar = append(p.Satirlar, m.satir(rapor.Bekle, s))
 	}
 	for _, s := range f.satirlar {
 		digerleri = append(digerleri, m.satir(rapor.Bilgi, s))
