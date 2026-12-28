@@ -190,6 +190,8 @@ urun() {
   bozuk fazla-uyelik "GRANT pg_write_all_data TO $R;"
   bozuk uygulama-sahibe-gecer "GRANT $O TO ${R}_b;"
   bozuk eksik-uyelik "REVOKE $R FROM ${R}_b;"
+  bozuk eksik-uyelik "GRANT $R TO ${R}_a WITH SET FALSE;"
+  bozuk uye-yonetir "GRANT $R TO ${R}_b WITH ADMIN TRUE;"
   bozuk gruba-yabanci-uye "CREATE ROLE ucuncu LOGIN IN ROLE $R;"
   bozuk giris-dogrudan-hak "GRANT TRUNCATE ON $TB TO ${R}_a;"
   bozuk uygulama-create "GRANT CREATE ON SCHEMA public TO ${R}_a;"
