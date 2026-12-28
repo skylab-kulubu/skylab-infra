@@ -113,6 +113,17 @@ func TestGirdi(t *testing.T) {
 	if _, err := girdi("plan"); err == nil {
 		t.Fatal("bozuk yasak listesi kabul edildi")
 	}
+	// Hane sayısı ürünün kendisindendir: başka bir ürünün sürümü geçmez.
+	for _, d := range []struct {
+		urun, goc string
+		olur      bool
+	}{{"core-backend", "20261228100000", true}, {"core-backend", "0011", false}, {"account-center", "0011", true}, {"account-center", "20261228100000", false}} {
+		t.Setenv("URUNLER", d.urun)
+		t.Setenv("YASAK_GOC", d.goc)
+		if _, err := girdi("plan"); (err == nil) != d.olur {
+			t.Errorf("%s, yasak göç %s: %v", d.urun, d.goc, err)
+		}
+	}
 	if _, err := girdi("yayinla"); err == nil {
 		t.Fatal("bilinmeyen kip kabul edildi")
 	}

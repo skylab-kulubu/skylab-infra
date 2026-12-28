@@ -2,7 +2,7 @@
 
 [Toplu yayın iş akışı](../.github/workflows/toplu-yayin.yml) seçilen tek bir
 ürün için bir plan hazırlar. Bugün `skymail-frontend` ve
-[göç taşıyan](#göçlü-ürün) `skynotify-backend` seçilebilir. İnsan onayından sonra aynı kaynağı yeniden denetler. Yazma açıksa ardından [yayımlar](#gerçek-yayın), kapalıysa
+[göç taşıyan](#göçlü-ürün) `skynotify-backend`, `core-backend` ve `account-center` seçilebilir. İnsan onayından sonra aynı kaynağı yeniden denetler. Yazma açıksa ardından [yayımlar](#gerçek-yayın), kapalıysa
 (gölge) dağıtım kaydının taslağını bellekte kurup durur.
 
 ## Anahtarlar
@@ -36,7 +36,7 @@ kişi GitHub arayüzünden verir.
 |---|---|
 | `urunler` | [Ürün tablosundan](urun/urun.go) tek bir ad. |
 | `kaynak_sha` | İsteğe bağlı, 40 küçük onaltılık karakter. Boşsa main'in ilk ebeveyn zincirindeki uygun son kaynak aranır. Açık hedef verilmişse başka bir commit seçilmez. |
-| `yasak_goc` | Göçlü üründe, main'e girmiş ama bu yayında gitmemesi gereken göçlerin 14 haneli sürümleri, boşlukla ayrılmış. Seçilen kaynakta ya da production'da olan bir göç yasaklanamaz, plan durur. Göçsüz üründe boş bırakılır. |
+| `yasak_goc` | Göçlü üründe, main'e girmiş ama bu yayında gitmemesi gereken göçlerin sürümleri, boşlukla ayrılmış: `account-center`da 4, öbürlerinde 14 hane. Başka uzunluktaki sürüm reddedilir. Seçilen kaynakta ya da production'da olan bir göç yasaklanamaz, plan durur. Göçsüz üründe boş bırakılır. |
 | `geri_al` | Varsayılan kapalıdır. Açıkken daha eski bir kaynak için tam SHA zorunludur. O kaynağın ağacı ve imajı yeniden yayımlanır, sürüm etiketi açılmaz. Sandbox'ın şu anki hali yalnız bilgi olarak onay metnine yazılır, geri almayı durdurmaz. |
 | `duzeltme` | Varsayılan kapalıdır. Site şu an sağlıksızsa ve yayın onu düzeltiyorsa açılır. Plana ve onay metnine yazılır. Ajan yayından önce sağlığı ölçer: görevler ve site sağlıklıysa durur, değilse yayını yapar ama tutmazsa önceki imaja kendiliğinden dönmez. |
 
@@ -57,7 +57,7 @@ Dış bağımlılık, ayar gereksinimi veya zorunlu Keycloak rolü varsa iş dur
 1. `plan` işi kapsamı, etiketleri, göç ve bağımlılık denetimlerini, testleri,
    imaj kanıtını ve sandbox'ı değerlendirir. Sandbox sağlıklı olmalı ve kaynağı
    ya da main'de ondan sonraki bir commit'i çalıştırmalıdır (sayfasındaki
-   `dpl=<commit>` işareti). İşaretli sayfası olmayan üründe yalnız sağlık okunur ve onay metni bunu söyler. Koşunun özetinde kaynak, kapsam dışında kalan PR'lar,
+   `dpl=<commit>` işareti). İşaretli sayfası olmayan üründe yalnız sağlık okunur. Sandbox'ı olmayan üründe (`account-center`) hiçbir şeye bakılmaz, kanıt testler ve imajdır. Onay metni ikisini de söyler. Koşunun özetinde kaynak, kapsam dışında kalan PR'lar,
    açılacak sürüm ve notunun tam metni, geçerlilik süresi ve iki SHA-256 değeri
    görünür.
 2. Özet ve yapıt incelendikten sonra `production` ortamının onayı GitHub'da
@@ -111,10 +111,19 @@ Her bekleme sınırlıdır ve toplamı işin altı saatlik sınırının altınd
 
 ### Göçlü ürün
 
-Göçleri imaj açılırken kendisi uygular. Plan, ajanın veritabanında ne bekleyeceğini yazar:
+| Ürün | Göç dosyaları | Kayıt | Göçü kim uygular |
+|---|---|---|---|
+| `skynotify-backend` | `db/migrations/<14 hane>_<ad>.up.sql` | son sürüm | açılan imaj |
+| `core-backend` | aynı | sürüm başına satır | açılan imaj |
+| `account-center` | `migrations/<4 hane>_<ad>.sql`, geri göç yok | dosya adı başına satır | dağıtımdan önce ajanın ayrı işi |
+
+Plan, ajanın veritabanında ne bekleyeceğini yazar:
 
 - **Yeni göçler** production dalının ağacı ile kaynağın ağacının farkıdır, PR listesinden çıkarılmaz. Production'daki
-  bir göç dosyası kaynakta silinmiş ya da değişmişse plan durur.
+  bir göç dosyası kaynakta silinmiş ya da değişmişse plan durur. Göç dizininde ürünün adlarına uymayan bir `.sql` de durdurur.
+- **Göç başına satır tutan üründe** araç kayıtta olmayan her göçü uygular, eski numaralı olsa da. Plan bu yüzden
+  production'daki bütün göçleri de listeler (`onceki`): biri kayıtta yoksa ya da kayıtta planın bilmediği bir göç varsa
+  ajan durur. Yeni göçler numara sırasıyla yayınlanır: production'daki son göçten küçük numaralı yeni göç planı durdurur.
 - **Son doğrulanmış yayından beri dala giren göçler** ayrıca listelenir. Önceki yayın yarıda kaldıysa veritabanı onları
   almış da almamış da olabilir. Hangi yayının sunucuda doğrulandığı dağıtım kayıtlarından okunur (en çok 20 yayın
   geriye). Aynı koşu yeniden denendiyse son denemesine bakılır. Geçmişte bir geri alma varsa ondan önceki yayının göçleri de
@@ -126,7 +135,7 @@ Göçleri imaj açılırken kendisi uygular. Plan, ajanın veritabanında ne bek
   yoksa plan durur ve ileti hangi `Migrations` koşusunun yeniden çalıştırılacağını söyler. GitHub bir koşuyu ilk koşudan sonra
   [30 gün içinde](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs) yeniden
   çalıştırır, rapor 90 gün saklanır. Süreler geçtiyse main'in daha yeni bir commit'i seçilir.
-- **Doğrulama sorgusu.** Her göçün yanında `<sürüm>.verify.sql` bulunur
+- **Doğrulama sorgusu.** Her göçün yanında `<sürüm>.verify.sql` bulunur, `account-center`da `migrations/verify/` içinde
   ([sözleşmesi](../agent/README.md)). Metin plana ancak raporda aynı SHA-256 ile "geçti" yazıyorsa girer.
 - **Önceki imajın yeni şemayla açılması.** Ürünün kendi belgesi (tablodaki `Belge` ve `Cumle`) bunu production'daki
   sürümünde söylemiyorsa göç taşıyan plan durur. Kaynağın tanımadığı göçler veritabanında olabilecekse (geri alma)
@@ -138,11 +147,18 @@ almada etiket ve kaynağın raporu aranmaz, çünkü geri alma göç uygulamaz v
 geri alınıyorsa o yayının göçleri için onun raporu yine okunur.
 
 Onay metni göçleri, dokundukları tabloları, kilit kurallarından muafiyetleri ve gerekçelerini gösterir. Göç taşıyan yayın
-tutmazsa ajan önceki imaja kendiliğinden dönmez, adımları yazıp durur. Göçü ayrı işte uygulanan üründe (bugün yok) iş
+tutmazsa ajan önceki imaja kendiliğinden dönmez, adımları yazıp durur. Göçü ayrı işte uygulanan üründe (`account-center`) iş
 tutmazsa yeni imaj hiç dağıtılmaz; göçler bittikten sonra yeni imaj tutmazsa ajan önceki imaja kendiliğinden döner.
 
 Göç bilgisi taşıyan planı yalnız onu tanıyan ajan sürümü kabul eder. Bugünkü `v0.6.0` böyle bir planı reddeder ve hiçbir
 şey değişmeden yayın durur. Göçlü ürünü açmadan önce ajanın yeni sürümü kurulur ve `akis.AjanSurumu` ona çekilir.
+
+`CD_YAZ`'a yazılmadan önce `core-backend` ve `account-center` için ayrıca şunlar gerekir:
+
+- Tablodaki `Cumle` ürünün `Belge` dosyasına girmiş ve göç taşımayan bir yayınla production'a çıkmış olmalı.
+- `account-center`da veritabanı rolleri ayrılmış, ürünün `ci.yml` akışındaki `deploy` işi kaldırılmış olmalı: o iş production
+  dalı ilerler ilerlemez, göçler uygulanmadan dağıtım ister.
+- Kurtarma aracı iki ürünü de tanımalı; kataloğu satır satır okur.
 
 ### Yarıda kalan yayın
 
@@ -172,13 +188,15 @@ gerekirse ürün `CD_YAZ` değişkeninden çıkarılır ve hattın dışında ya
 
 ## Ürün tablosu
 
-Ürünün GitHub ve sandbox tarafı [`toplu/urun`](urun/urun.go) tablosundadır: dal
-korumasının istediği iş, sandbox'ın sağlık adresi ve varsa derleme işaretli sayfası, göçlü üründe göç dizini ve denetimi.
+Ürünün GitHub ve sandbox tarafı [`toplu/urun`](urun/urun.go) tablosundadır: test ve imaj akışlarının adları, dal
+korumasının istediği iş, sandbox'ın sağlık adresi ve varsa derleme işaretli sayfası, göçlü üründe göç dizini, dosya adları
+ve denetimi. Çoğu ürün `checks.yml` ve `ghcr.yml` ile ortak imaj akışını kullanır; `account-center` testini ve imajını kendi
+`ci.yml` akışında yapar, imaj kanıtında imzalayan da o akıştır. `core-backend` aynı yayında iki imaj daha terfi ettirir
+(`YanImajlar`); ajan onları sunucuya koymaz, onay metni adlarını yazar.
 Production'daki yerini [ajanın kataloğu](../agent/politika/politika.go) söyler. Ad
 iki tabloda ve iş akışının `urunler` seçeneklerinde aynıdır.
 
-`skymail-frontend` planının, kanıt özetinin ve onay metninin tamamı
-`toplu/kaynak/testdata` altında sabittir. Yeni bir ürün eklemek onları
+Dört ürünün planı, kanıt özeti ve onay metni bütünüyle `toplu/kaynak/testdata` altında sabittir. Yeni bir ürün eklemek onları
 değiştirmemeli. Ajan sürümü ya da onay metni bilerek değiştiyse dosyalar
 `go test ./toplu/kaynak -run Altin -altin-yaz` ile yeniden yazılır.
 
