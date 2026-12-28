@@ -6,6 +6,17 @@ import (
 	"testing"
 )
 
+func TestAcikNeden(t *testing.T) {
+	gizli := errors.New("gizli")
+	err := Goc.Hata(fmt.Errorf("dış: %w", Acik("Dosya yok. Eklenir.", gizli)))
+	if AcikNeden(err) != "Dosya yok. Eklenir." || Adi(err) != "göç" || !errors.Is(err, gizli) {
+		t.Errorf("açık neden %q", AcikNeden(err))
+	}
+	if AcikNeden(Goc.Hata(gizli)) != "" || AcikNeden(nil) != "" {
+		t.Error("gizli hatanın metni dışarı çıktı")
+	}
+}
+
 func TestAdi(t *testing.T) {
 	neden := errors.New("gizli")
 	for k, ad := range map[Kapi]string{

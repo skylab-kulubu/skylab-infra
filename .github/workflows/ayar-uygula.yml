@@ -1,6 +1,6 @@
 name: Ayar planı ve uygulama
 
-# Platform ayarlarının (tofu/) onaylı akışı. Bir ayar değişikliği main'e birleşince:
+# Platform ayarlarının (tofu/, rabbitmq/) onaylı akışı. Bir ayar değişikliği main'e birleşince:
 #   1. plan işi onaysız bir "plan" dağıtım kaydı açar. Sunucudaki yayın ajanı bu kaydı görünce main'deki bu commit'in
 #      planını (ne değişecek) hesaplar, şifreli saklar ve özetini kayda yazar. İş özeti bekler ve onay ekranına koyar.
 #   2. uygula işi production-config onayını bekler (onay yalnız GitHub arayüzünde verilir; API ile onay yasak). Onaydan
@@ -16,6 +16,7 @@ on:
     branches: [main]
     paths:
       - "tofu/**"
+      - "rabbitmq/**"
 
 permissions: {}
 

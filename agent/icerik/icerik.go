@@ -68,7 +68,9 @@ func (k *Kaynak) Hazirla(ctx context.Context, sha string) (string, error) {
 		return "", err
 	}
 	hedef := filepath.Join(k.Kok, sha)
-	if b, err := os.ReadFile(filepath.Join(hedef, tamamIsareti)); err == nil && strings.TrimSpace(string(b)) == sha {
+	// İşaret açılan dizinleri de yazar: yeni sürümde eklenen dizin, eskiden açılmış içerikte eksik kalmasın.
+	isaret := sha + " " + strings.Join(k.Dizinler, " ")
+	if b, err := os.ReadFile(filepath.Join(hedef, tamamIsareti)); err == nil && strings.TrimSpace(string(b)) == isaret {
 		return hedef, nil
 	}
 	_ = os.RemoveAll(hedef)
@@ -84,7 +86,7 @@ func (k *Kaynak) Hazirla(ctx context.Context, sha string) (string, error) {
 	if err := Ac(arsiv, sha, gecici, k.Dizinler); err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(filepath.Join(gecici, tamamIsareti), []byte(sha+"\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(gecici, tamamIsareti), []byte(isaret+"\n"), 0o644); err != nil {
 		return "", err
 	}
 	if err := os.Chmod(gecici, 0o755); err != nil {
