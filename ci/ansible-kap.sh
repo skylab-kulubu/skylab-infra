@@ -66,6 +66,7 @@ kap install -d -m 0700 /etc/skylab-infra/ansible
 kap install -m 0600 /depo/ansible/deneme/depo-disi.yml /etc/skylab-infra/ansible/depo-disi.yml
 
 # Betikler depoda değildir; kapta yerlerine boş birer betik konur. Envanterdeki özet tutmadığı için oyun önce durmalı.
+# shellcheck disable=SC2016 # değişkeni kabın kabuğu açar
 kap sh -c 'for a in erisim-kaydi imaj-tarama traefik-bekci erasure-alarm retention-alarm skynotify-mask-alarm; do
   printf "#!/bin/sh\nexit 0\n" >/usr/local/sbin/skylab-$a && chmod 0755 /usr/local/sbin/skylab-$a; done'
 ! oyna betik --check || dur 'betik envanterdeki sürüm değilken oyun durmadı'
@@ -106,6 +107,7 @@ basarili denetim4 --check
 tamam 'zamanlayıcılar açık, servisler koşuyor, elle değişiklik bulunup düzeltiliyor'
 
 # İçe aktarılmayı bekleyenler dahil bütün şablonlar (şablon ifadesi taşımazlar, dosya olduğu gibi birimdir).
+# shellcheck disable=SC2016 # değişkeni kabın kabuğu açar
 kap sh -c 'mkdir /tmp/birim && for f in /depo/ansible/roller/birimler/templates/*.j2; do cp "$f" "/tmp/birim/$(basename "$f" .j2)"; done
   systemd-analyze verify --man=no /tmp/birim/*' >&2 || dur 'birim dosyası systemd denetiminden geçmedi'
 tamam 'bütün birim dosyaları systemd denetiminden geçer'
