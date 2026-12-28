@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"strings"
+
+	"github.com/skylab-kulubu/skylab-infra/toplu/urun"
 )
 
 type tasiyiciIslev func(*http.Request) (*http.Response, error)
@@ -31,6 +33,8 @@ var (
 )
 
 const ornekDepo = "skylab-kulubu/skymail-frontend"
+
+var urunu, _ = urun.Bul("skymail-frontend")
 
 // İki PR production'dan ileride. İmaj ve CI kanıtı yalnız verilen hedef için var.
 func sahteGitHub(hedef string) map[string]any {

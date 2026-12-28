@@ -18,17 +18,23 @@ import (
 	"github.com/skylab-kulubu/skylab-infra/agent/uygula"
 )
 
-// Canli, canlı kipin yazan parçalarıdır. Ajan'da nil ise ajan gölge kiptedir ve hiçbir şey yazmaz. İki anahtar vardır ve
-// ikisi de varsayılan kapalıdır: genel anahtar (Canli'nin kurulması, -kip canli) ve ürün anahtarı (Urunler).
+// Canli, canlı kipin yazan parçalarıdır. Ajan'da nil ise ajan gölge kiptedir ve hiçbir şey yazmaz. Üç anahtar vardır ve
+// hepsi varsayılan kapalıdır: genel anahtar (Canli'nin kurulması, -kip canli), ürün anahtarı (Urunler) ve ayar anahtarı.
 type Canli struct {
 	// Urunler production'a yazılmasına izin verilen ürünlerdir. Planında başka bir ürün olan yayın bütünüyle gölgede
 	// izlenir.
 	Urunler []string
+	// Ayar: ajan ayar planını GitHub'a yazar ve onaylanan planı uygular.
+	Ayar    bool
 	GitHub  Bildirim
 	Dokploy uygula.Dokploy
 	// Sureler ürünün yazım süreleridir (uygula.UrunSureleri).
 	Sureler func(politika.Urun) uygula.Sureler
 	Uyari   rapor.Uyari
+	// Dokum göç taşıyan yayının dökümünü alır. Yalnız canlı kipte vardır: gölge kipte döküm alınmaz.
+	Dokum Dokumcu
+	// GocIsi göçü ayrı işte uygulanan ürünlerin göç kabını koşar.
+	GocIsi GocKosucu
 	// SahipDosyasi ve Bekleme ortak yayın kilidinin sahip satırı ve bekleme sınırlarıdır.
 	SahipDosyasi string
 	Bekleme      kilit.Bekleme
@@ -41,6 +47,7 @@ type Bildirim interface {
 	DagitimDurumlari(ctx context.Context, id int64) ([]github.DagitimDurumu, error)
 	HazirlikTamamYaz(ctx context.Context, id int64) error
 	DurumYaz(ctx context.Context, id int64, durum string, s rapor.Satir) error
+	PlanOzetiYaz(ctx context.Context, id int64, ozet string) error
 	KontrolYaz(ctx context.Context, sha, ad string, basarili bool, baslik rapor.Satir, satirlar []rapor.Satir) error
 }
 
@@ -64,6 +71,8 @@ const (
 	adimUrunSonuc = "sonuc-"
 	adimKosan     = "kosan-" // hazırlıkta koşan özet: geri dönülecek yer
 	adimIptal     = "iptal-" // Dokploy'un başlatmadığı dağıtım
+	adimDokum     = "dokum-"
+	adimGeriAlma  = "geri-alma-"
 	adimSonuc     = "sonuc"
 )
 
@@ -93,13 +102,7 @@ func (a *Ajan) surCanli(ctx context.Context, k *gunluk.Kayit, b gunluk.Bilgi) {
 	if a.Canli == nil || err == nil && !a.Canli.acik(p) {
 		// Anahtar yayın sürerken kapatıldı: ajan bu kayda dokunmaz. Kayıt "sürüyor" kalır; kurtarma sihirbazı onu görür,
 		// anahtar yeniden açılırsa ajan aynı yerden sürer.
-		if !a.susturulan[k.ID] {
-			if a.susturulan == nil {
-				a.susturulan = map[int64]bool{}
-			}
-			a.susturulan[k.ID] = true
-			a.yaz(k.ID, rapor.Yeni("sur", "", rapor.Bekle, "canlı kayıt; canlı kip kapalı olduğu için dokunulmadı"))
-		}
+		a.dokunma(k.ID)
 		return
 	}
 	_, bitti, serr := k.SonAdim(adimSonuc)
@@ -143,6 +146,18 @@ func (a *Ajan) surCanli(ctx context.Context, k *gunluk.Kayit, b gunluk.Bilgi) {
 		}
 	}
 	a.kapat(ctx, k, b)
+}
+
+// dokunma anahtarı kapatılmış canlı kaydı bir kez raporlar.
+func (a *Ajan) dokunma(id int64) {
+	if a.susturulan[id] {
+		return
+	}
+	if a.susturulan == nil {
+		a.susturulan = map[int64]bool{}
+	}
+	a.susturulan[id] = true
+	a.yaz(id, rapor.Yeni("sur", "", rapor.Bekle, "canlı kayıt; canlı kip kapalı olduğu için dokunulmadı"))
 }
 
 func elleMetni(sonuc string) string { return "elle kurtarıldı (" + sonuc + ")" }
@@ -367,7 +382,7 @@ func (a *Ajan) canliHazirlik(ctx context.Context, k *gunluk.Kayit, b gunluk.Bilg
 		u, _ := politika.UrunBul(pu.Ad)
 		s := a.Denetci.Hazirlik(ctx, u, pu, false)
 		if s.Gecici {
-			return okunamadi("hazırlık denetimi okunamadı")
+			return okunamadi("hazırlık denetimi tamamlanamadı: " + s.Bekleten())
 		}
 		a.yaz(k.ID, s.Satirlar...)
 		if !s.Gecti {
@@ -376,6 +391,14 @@ func (a *Ajan) canliHazirlik(ctx context.Context, k *gunluk.Kayit, b gunluk.Bilg
 		if err := k.AdimYaz(adimKosan+u.Ad, gunluk.SonucGecti, s.Kosan); err != nil {
 			a.tam("[%d] koşan özet günlüğe yazılamadı: %v", k.ID, err)
 			return &durma{"günlük yazılamadı"}
+		}
+	}
+	// Döküm en sonda: başlamayacak bir yayın için alınmaz.
+	for _, pu := range p.Urunler {
+		if u, _ := politika.UrunBul(pu.Ad); pu.Gocler.Var() {
+			if err := a.dokumHazirla(ctx, k, u); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -437,6 +460,9 @@ func (i kayitIsareti) YarimSil() error {
 			sonuc, kanit = gunluk.SonucKaldi, urunGeriAlindi
 		case gunluk.YonIptal: // ürünün sonucu değil; yalnız denemeler sayılır
 			ad, sonuc, kanit = adimIptal, gunluk.SonucAtlandi, "Dokploy dağıtımı başlatmadı; koşan görevler değişmedi"
+			if y.Goc == gunluk.GocBasladi {
+				kanit = "göç işi tamamlanmadı; dağıtım istenmedi, koşan görevler değişmedi"
+			}
 		}
 		if err := i.AdimYaz(ad+i.urun, sonuc, kanit); err != nil {
 			return err
@@ -464,15 +490,35 @@ func (a *Ajan) urunuUygula(ctx context.Context, k *gunluk.Kayit, b gunluk.Bilgi,
 		if onceden = urunSonucu(k, u.Ad); onceden != "" {
 			return isaret.Kayit.YarimSil()
 		}
-		// Süre yalnız ilk yazım için sorulur; başlamış bir yazım süresi dolsa da sonuna götürülür.
-		if _, basladi, err := k.YarimOku(); err == nil && !basladi && !a.simdi().Before(a.sonAn(k, p)) {
-			return &durma{"hazırlığın ya da planın süresi doldu"}
+		// Döküm ve süre yalnız ilk yazım için sorulur; başlamış bir yazım süresi dolsa da sonuna götürülür.
+		if _, basladi, err := k.YarimOku(); err == nil && !basladi {
+			if pu.Gocler.Var() {
+				if err := a.dokumHazirla(ctx, k, u); err != nil {
+					return err
+				}
+			}
+			if !a.simdi().Before(a.sonAn(k, p)) {
+				return &durma{"hazırlığın ya da planın süresi doldu"}
+			}
 		}
+		var geriAlma []rapor.Satir
 		y := &uygula.Uygulayici{Dokploy: a.Canli.Dokploy, Denetci: a.Denetci, Sureler: a.Canli.Sureler(u), Uyu: a.Canli.Uyu, Saat: a.simdi,
-			Yaz:     func(x ...rapor.Satir) { a.yaz(k.ID, x...) },
+			Yaz: func(x ...rapor.Satir) {
+				a.yaz(k.ID, x...)
+				for _, s := range x {
+					if s.Adim == "geri-alma" {
+						geriAlma = append(geriAlma, s)
+					}
+				}
+			},
 			Ayrinti: func(f string, x ...any) { a.tam("[%d] %s: %s", k.ID, u.Ad, fmt.Sprintf(f, x...)) }}
+		if a.Canli.GocIsi != nil {
+			y.GocIsi = gocIsi{a, a.Canli.GocIsi}
+		}
 		var err error
-		s, err = y.Kos(ctx, isaret, u, pu, p.Kosu)
+		if s, err = y.Kos(ctx, isaret, u, pu, p.Kosu); err == nil && s.Tur == uygula.Yarim {
+			a.geriAlmaYaz(ctx, k, u, pu, s, geriAlma)
+		}
 		return err
 	})
 	if err != nil || onceden != "" {
@@ -487,6 +533,9 @@ func (a *Ajan) urunuUygula(ctx context.Context, k *gunluk.Kayit, b gunluk.Bilgi,
 		return s.Neden, nil
 	case uygula.Baslamadi:
 		if n, err := denemeler(k, adimIptal+u.Ad); err != nil || n >= baslamaDenemesi {
+			if u.Veritabani.Duzen == politika.GocAyriIs {
+				return "", &durma{fmt.Sprintf("yayın %d denemede başlamadı: %s", n, s.Neden)}
+			}
 			return "", &durma{fmt.Sprintf("Dokploy istenen dağıtımı %d denemede başlatmadı", n)}
 		}
 		return "", &adim.Bekle{Neden: s.Neden + "; yeniden denenecek"}
@@ -552,7 +601,8 @@ func (a *Ajan) kapat(ctx context.Context, k *gunluk.Kayit, b gunluk.Bilgi) {
 		// Kurtarma sihirbazı işi bitirdi: tek bir durum yazılır, başka bildirim yok.
 		durum, basarili, neden = gunluk.DurumElleKurtarildi, elle == gunluk.KurtarmaTamamlandi, elleMetni(elle)
 	}
-	satir := rapor.Yeni("yayin", "", rapor.Kaldi, neden)
+	metin := turMetni(b.Tur)
+	satir := rapor.Yeni(metin.adim, "", rapor.Kaldi, neden)
 	ghDurum := "failure"
 	if basarili {
 		satir.Sonuc, ghDurum = rapor.Gecti, "success"
@@ -562,18 +612,24 @@ func (a *Ajan) kapat(ctx context.Context, k *gunluk.Kayit, b gunluk.Bilgi) {
 		if err != nil || github.TeslimOku(l).Kapandi {
 			return err
 		}
+		if b.Tur == politika.Plan && basarili && !elleMi {
+			return a.planOzetiYaz(ctx, k.ID, b)
+		}
 		return a.Canli.GitHub.DurumYaz(ctx, k.ID, ghDurum, satir)
 	})
 	if tamam && !elleMi {
 		ozet := gunlukOzeti(k)
-		tamam = a.birKez(ctx, k, "bildirim-kontrol", s.Zaman.Add(bildirimDenemes), func() error {
-			return a.Canli.GitHub.KontrolYaz(ctx, b.SHA, "skylab-deployer", basarili, satir, ozet)
+		if b.Tur == politika.Ayar {
+			ozet = a.motorOzeti(k, b)
+		}
+		tamam = a.birKez(ctx, k, adimKontrol, s.Zaman.Add(bildirimDenemes), func() error {
+			return a.Canli.GitHub.KontrolYaz(ctx, b.SHA, metin.kontrol, basarili, satir, ozet)
 		})
 		if !basarili && a.Canli.Uyari != nil {
 			posta := a.birKez(ctx, k, "bildirim-posta", s.Zaman.Add(bildirimDenemes), func() error {
 				c, iptal := context.WithTimeout(ctx, 2*time.Minute)
 				defer iptal()
-				return a.Canli.Uyari.Gonder(c, fmt.Sprintf("Production yayını durdu, kayıt %d", k.ID), append([]rapor.Satir{satir}, ozet...))
+				return a.Canli.Uyari.Gonder(c, fmt.Sprintf("%s, kayıt %d", metin.posta, k.ID), append([]rapor.Satir{satir}, ozet...))
 			})
 			tamam = tamam && posta
 		}
@@ -643,7 +699,15 @@ func gunlukOzeti(k *gunluk.Kayit) []rapor.Satir {
 		if !var_ {
 			r = rapor.Bilgi
 		}
-		satirlar = append(satirlar, rapor.Yeni(ad, "", r, son[ad].Kanit))
+		kanit := son[ad].Kanit
+		if urun, geri := strings.CutPrefix(ad, adimGeriAlma); geri {
+			satirlar = append(satirlar, geriAlmaSatirlari(urun, kanit)...)
+			continue
+		}
+		if strings.HasPrefix(ad, adimDokum) { // dökümün yeri yalnız sunucuda kalır
+			kanit = ""
+		}
+		satirlar = append(satirlar, rapor.Yeni(ad, "", r, kanit))
 	}
 	return satirlar
 }

@@ -68,6 +68,9 @@ type Motor struct {
 	mu         sync.Mutex
 	araclar    *arac.Araclar
 	temizlendi bool
+	// yedekBakildi YedekTazele'nin state'e son baktığı andır.
+	yedekBakildi time.Time
+	yedekDustu   int // art arda
 }
 
 var _ motor.Motor = (*Motor)(nil)
@@ -236,6 +239,8 @@ func (m *Motor) Uygula(ctx context.Context, g motor.Girdi, p motor.Plan) error {
 	}
 	defer k.bitir()
 	s, err := k.kos(ctx, "apply", "-input=false", "-no-color", "-lock-timeout=120s", filepath.Join(k.calisma, "onaylanan.tfplan"))
+	// Düşen uygulama da bir kısmını yazmış ve state'i değiştirmiş olabilir.
+	m.yedekTazele(ctx)
 	if err != nil {
 		return err
 	}
@@ -245,7 +250,6 @@ func (m *Motor) Uygula(ctx context.Context, g motor.Girdi, p motor.Plan) error {
 		m.gunluk("apply çıkış %d: %s", s.Kod, kisalt(s.Hata))
 		return fmt.Errorf("tofu apply çıkış kodu %d", s.Kod)
 	}
-	m.yedekle(ctx)
 	k.bitir()
 	// Geri okuma: uygulamadan sonra plan boş olmalı (yalnız okuma).
 	k2, err := m.hazirla(ctx, g, true, nil)
@@ -544,51 +548,89 @@ func yazAtomik(hedef string, b []byte) error {
 }
 
 // yedekle şifreli state'in kopyasını yedek kovasına koyar. Düşmesi uygulamayı başarısız yapmaz (state sunucuda
-// durur), ama tam günlüğe yazılır ve bir sonraki planda yeniden denenir.
-func (m *Motor) yedekle(ctx context.Context) {
+// durur), ama tam günlüğe yazılır ve yeniden denenir (YedekTazele).
+// Yedeği olan ya da yedek istemeyen motor için true döner.
+func (m *Motor) yedekle(ctx context.Context) bool {
 	if m.Yedek == nil {
-		return
+		return true
 	}
 	b, err := guvenliOku(m.statePath())
 	if err != nil {
 		m.gunluk("yedek: state okunamadı: %v", err)
-		return
+		return false
 	}
 	if !SifreliMi(b) {
 		m.gunluk("yedek: state şifreli görünmüyor; kopyalanmadı")
-		return
+		return false
 	}
 	// Yüklenen, denetlenen baytların ajan dizinindeki kopyasıdır (yalıtımlı dizindeki dosya arada değişemez).
-	s := sha256.Sum256(b)
-	ad := fmt.Sprintf("%s/%s/%s-%s.tfstate", m.Kok.Ad, m.simdi().UTC().Format("2006-01-02"),
-		m.simdi().UTC().Format("150405Z"), hex.EncodeToString(s[:])[:12])
+	ad := fmt.Sprintf("%s/%s/%s%s", m.Kok.Ad, m.simdi().UTC().Format("2006-01-02"), m.simdi().UTC().Format("150405Z"), yedekSonu(b))
 	gecici := filepath.Join(m.State, "yedek-gecici.tfstate")
 	if err := yazAtomik(gecici, b); err != nil {
 		m.gunluk("yedek: geçici kopya yazılamadı: %v", err)
-		return
+		return false
 	}
 	defer os.Remove(gecici)
+	ctx, birak := context.WithTimeout(ctx, yedekSuresi)
+	defer birak()
 	if err := m.Yedek.Yukle(ctx, gecici, ad); err != nil {
 		m.gunluk("yedek: yüklenemedi: %v", err)
-		return
+		return false
 	}
 	_ = yazAtomik(filepath.Join(m.State, "son-yedek"), []byte(m.simdi().UTC().Format(time.RFC3339)+" "+ad+"\n"))
+	return true
 }
 
-// yedekTazeleme: yedek kovası eski kopyaları siler; state değişmese de en az bu sıklıkta yeni kopya konur.
-const yedekTazeleme = 7 * 24 * time.Hour
+// yedekSonu nesne adının state'in özetini taşıyan sonudur; son-yedek dosyasındaki ad bununla karşılaştırılır.
+func yedekSonu(b []byte) string {
+	s := sha256.Sum256(b)
+	return "-" + hex.EncodeToString(s[:])[:12] + ".tfstate"
+}
 
-func (m *Motor) yedekTazele(ctx context.Context) {
+const (
+	// yedekTazeleme: yedek kovası eski kopyaları siler; state değişmese de en az bu sıklıkta yeni kopya konur.
+	yedekTazeleme = 7 * 24 * time.Hour
+	// yedekAraligi: ajan her turda sorar; state'e bu sıklıkta bakılır. Her düşüş aralığı ikiye katlar, en çok bir saate dek.
+	yedekAraligi = 10 * time.Minute
+	// yedekSuresi: state onlarca kilobayttır; daha uzun süren yükleme asılı kalmıştır.
+	yedekSuresi = time.Minute
+)
+
+// YedekTazele uzak yedeği günceller; art arda kaçıncı kez düştüğünü, düşmediyse ya da sırası gelmediyse 0 döner. Motor o an
+// planlıyor ya da uyguluyorsa beklemez.
+func (m *Motor) YedekTazele(ctx context.Context) int {
+	if !m.mu.TryLock() {
+		return 0
+	}
+	defer m.mu.Unlock()
+	if m.simdi().Sub(m.yedekBakildi) < min(yedekAraligi<<min(m.yedekDustu, 3), time.Hour) {
+		return 0
+	}
+	m.yedekBakildi = m.simdi()
+	m.yedekDustu++
+	if m.yedekTazele(ctx) {
+		m.yedekDustu = 0
+	}
+	return m.yedekDustu
+}
+
+// yedekTazele state'i son yedekten farklıysa hemen, aynıysa yedekTazeleme dolunca kopyalar. Yedek güncel değilse false döner.
+func (m *Motor) yedekTazele(ctx context.Context) bool {
 	if m.Yedek == nil {
-		return
+		return true
 	}
 	if _, err := os.Lstat(m.statePath()); err != nil {
-		return
+		return true
 	}
-	if fi, err := os.Lstat(filepath.Join(m.State, "son-yedek")); err == nil && m.simdi().Sub(fi.ModTime()) < yedekTazeleme {
-		return
+	son := filepath.Join(m.State, "son-yedek")
+	if fi, err := os.Lstat(son); err == nil && m.simdi().Sub(fi.ModTime()) < yedekTazeleme {
+		kayit, err := guvenliOku(son)
+		state, err2 := guvenliOku(m.statePath())
+		if err == nil && err2 == nil && strings.HasSuffix(string(kayit), yedekSonu(state)+"\n") {
+			return true
+		}
 	}
-	m.yedekle(ctx)
+	return m.yedekle(ctx)
 }
 
 // SifreliMi bir state ya da plan dosyasının OpenTofu şifreli biçiminde olduğunu söyler (açık metin state değil).
