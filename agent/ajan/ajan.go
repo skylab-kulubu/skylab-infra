@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/skylab-kulubu/skylab-infra/agent/adim"
+	"github.com/skylab-kulubu/skylab-infra/agent/fark"
 	"github.com/skylab-kulubu/skylab-infra/agent/github"
 	"github.com/skylab-kulubu/skylab-infra/agent/gunluk"
 	"github.com/skylab-kulubu/skylab-infra/agent/icerik"
@@ -66,7 +67,9 @@ type Ajan struct {
 	Motorlar []motor.Motor
 	// Icerik ayar motorlarına onaylı commit'in içeriğini verir.
 	Icerik Icerik
-	Tam    *rapor.TamGunluk
+	// Fark gece farkı toplayıcısıdır; nil ise kapalıdır.
+	Fark *fark.Toplayici
+	Tam  *rapor.TamGunluk
 	// Cikti özet satırlarının yazıldığı yer (servis olarak systemd günlüğü).
 	Cikti io.Writer
 	Saat  func() time.Time
@@ -553,6 +556,7 @@ func (a *Ajan) Calis(ctx context.Context, aralik time.Duration) error {
 		a.SonraKos(ctx)
 		a.dokumTemizle()
 		a.yedekleriTazele(ctx)
+		a.farkTopla(ctx, islenen)
 		select {
 		case <-ctx.Done():
 			return ctx.Err()

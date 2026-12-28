@@ -84,6 +84,8 @@ func TestKipAnahtarlari(t *testing.T) {
 		{"calis", "", "", "golge ya da canli", nil},
 		{"calis", "CANLI", "skymail-frontend", "golge ya da canli", nil},
 		{"dokploy-olc", "canli", "skymail-frontend", "ölçüm", nil},
+		{"gece-farki", "canli", "skymail-frontend", "ölçüm", nil},
+		{"gece-farki", "golge", "", "", nil},
 	} {
 		acik, err := kipDenetle(o.komut, ayar{kip: o.kip, canliUrunler: o.urunler})
 		if !slices.Equal(acik, o.acik) || (err == nil) != (o.hata == "") || err != nil && !strings.Contains(err.Error(), o.hata) {

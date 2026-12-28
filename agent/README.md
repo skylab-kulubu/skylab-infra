@@ -23,6 +23,7 @@ yapar; ajanın sonucu onlarınkiyle karşılaştırılır. **Canlı kip** kodda 
 | `motor/tofu` | OpenTofu motoru: her kök modül (`tofu/<kök>`) bir motor; şifreli state, yerel vekiller, yalıtımlı birim |
 | `motor/tofu/denetim`, `arac`, `sabitler` | Yapılandırmanın güvenlik kuralları (CI ve sunucu), OpenTofu ve sağlayıcının özet doğrulamalı kurulumu, gömülü sürüm ve özetler |
 | `motor/rabbitmq` | RabbitMQ motoru: `rabbitmq/` dizinindeki topoloji ve servis izinleri; kapalı ([anlatımı](../rabbitmq/README.md)) |
+| `fark` | Her sabah canlı ayarların depodan ayrılıp ayrılmadığını toplar; yalnız okur, farkı bir kez postalar |
 | `icerik` | Onaylı commit'in ayar dizinlerini GitHub arşivinden alıp salt okur açar |
 | `sunucu` | Bir ürün için yayından önceki ve sonraki salt okur denetimler; doğrulama düşerse geri dönüş kararı |
 | `uygula` | Canlı kipte yayını yazan yer: ürünü onaylı özete getirir, doğrular, tutmazsa önceki özete döndürür |
@@ -535,8 +536,9 @@ Ayar planı ve ayar kayıtlarında ajan şunları yapar (`motor/tofu`, `icerik`)
    state değiştiyse reddeder). Uygulamadan önce planın kopyası (yenilenmiş canlı değerleri şifreli taşır) saklanır;
    uygulama düşerse OpenTofu'nun bütün hata çıktısı (kurtarma için basılan şifreli state dahil) ajan dizinine yazılır.
    Uygulamadan sonra plan boş olmalı. Yedekleyici verilen motor, değişen şifreli state'i
-   uygulamadan hemen sonra kopyalar; uygulama düşse de. Yükleme düşerse ajan önce on dakika, sonra bir saate dek
-   uzayan aralıklarla yeniden dener; üçüncü düşüşte, sonra günde bir posta gönderir. Ürün yayınları yüklemeyi beklemez.
+   uygulamadan hemen sonra kopyalar; uygulama düşse de. Yükleme düşerse ajan önce yirmi dakika, sonra bir saate dek
+   uzayan aralıklarla yeniden dener; üçüncü düşüşte, sonra günde bir posta gönderir. Ürün yayınları bu denemeleri
+   beklemez; yalnız ayar kaydı işlenirken yapılan yükleme en çok bir dakika bekletir.
    State değişmese de kopya yedi günde bir yenilenir.
 
 **Ayar anahtarı kapalıyken uzak yedekleme de kapalıdır.** Ajan motora yedekleyici vermez ve `-tofu-yedek-ayari` dosyasını
@@ -584,6 +586,31 @@ Nasıl koşulur: sunucuda root olarak, servisle aynı OpenBao kimliğiyle (`Load
 `systemd-run --wait --pipe --collect -p LoadCredential=role_id:<role_id dosyası> -p LoadCredential=secret_id:<secret_id dosyası> /usr/local/sbin/skylab-deployer dokploy-olc -bao-adresi <OpenBao geçidi>`.
 OpenTofu ve sağlayıcı yalıtımlı birimde (`skylab-tofu` kullanıcısı) koşar.
 
+
+## Gece farkı
+
+`-gece-farki` ile ajan her sabah 07.00'de (İstanbul) canlı ayarların `main`'deki istenen hâlden ayrılıp ayrılmadığına
+bakar (`fark`). Varsayılan kapalıdır. Yalnız okur: motorların salt okur `Drift` yarısını kullanır, hiçbir farkı düzeltmez.
+
+| Kaynak | Nereden |
+|---|---|
+| `tofu-<kök>`, `rabbitmq-<ortam>` | ajanda açık olan motorun planı, `main`'in başına göre |
+| `openbao-politika`, `keycloak-eslemeler` | sunucudaki gece denetimlerinin son sonucu; bunlar kendi postalarını gönderir |
+| `tofu-cloudflare`, `ansible`, `github-ayarlari` | henüz yok; "kapalı" görünür |
+
+- **Dört durum var:** fark yok, fark, okunamadı, kapalı. Okunamayan kaynak "fark yok" sayılmaz. Başka bir denetimin 24
+  saatten eski sonucu okunamadı sayılır. Kurulmamış denetim ve açılmamış motor kapalıdır, hata değildir.
+- **Posta:** o sabah yeni ya da değişmiş bütün farklar tek postadır ve yalnız işletme alıcısına gider. Süren fark yeniden
+  postalanmaz. Okunamayan kaynak ilk sabah, sonra haftada bir yazılır; açık bir kaynağın kapanması bir kez yazılır.
+- **Birleşmiş ama uygulanmamış değişiklik de farktır:** ajan iki durumu birbirinden ayıramaz.
+- **Zaman:** gece işleri (yedek, parola değişimi, politika ve Keycloak denetimleri) 07.00'ye kadar biter. O sırada bir
+  kayıt işleniyor ya da sunucuda başka bir iş koşuyorsa ölçüm bekler; sürerken başlarsa sonucu atılır. Posta gitmezse ya da
+  ölçüm atılırsa saat başı yeniden denenir. Öğleden sonra beklenmez: takılı kalmış bir kayıt denetimi sessizce kapatmasın.
+- Ölçüm ayrı iş parçasında koşar, ürün yayınları onu beklemez. Aynı motorun ayar kaydı ölçümün bitmesini bekler.
+- Durum `/var/lib/skylab-deployer/gece-farki.json` dosyasındadır; silinirse süren farklar bir kez daha postalanır.
+
+`skylab-deployer gece-farki` aynı kaynaklara bir kez bakar ve sonucu yazar; posta göndermez, durum dosyasına dokunmaz. Bir
+kaynak okunamazsa 1 ile çıkar. Servis koşarken de kullanılabilir. Kimliği `dokploy-olc` gibi `systemd-run` ile alır.
 
 ## Kurulum için sözleşme (bilet 07)
 
