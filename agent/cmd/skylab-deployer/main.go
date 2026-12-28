@@ -42,6 +42,7 @@ import (
 	"github.com/skylab-kulubu/skylab-infra/agent/kayit"
 	"github.com/skylab-kulubu/skylab-infra/agent/kilit"
 	"github.com/skylab-kulubu/skylab-infra/agent/motor"
+	"github.com/skylab-kulubu/skylab-infra/agent/motor/ansible"
 	"github.com/skylab-kulubu/skylab-infra/agent/motor/rabbitmq"
 	"github.com/skylab-kulubu/skylab-infra/agent/motor/tofu"
 	"github.com/skylab-kulubu/skylab-infra/agent/motor/tofu/arac"
@@ -59,7 +60,7 @@ import (
 var surum = "dev"
 
 type ayar struct {
-	canliAyar, canliGorev, geceFarki, geceFarkiIssue                                                             bool
+	canliAyar, canliGorev, geceFarki, geceFarkiIssue, geceFarkiAnsible                                           bool
 	kip, canliUrunler, gunluk, tamGunluk, baoAdresi, baoMount, appYolu, dokployYolu, dokployAlani, dokployAdresi string
 	aralik                                                                                                       time.Duration
 	yenidenDenetle                                                                                               bool
@@ -112,6 +113,7 @@ func komutSatiri(calistir func(context.Context, string, ayar, io.Writer) error) 
 	fs.BoolVar(&a.canliGorev, "canli-gorev", false, "canlı kipte ajan onaylanan tek seferlik görevleri koşar")
 	fs.BoolVar(&a.geceFarki, "gece-farki", false, "her sabah canlı ayarların depodan farkını topla, yeni farkı postala (salt okur)")
 	fs.BoolVar(&a.geceFarkiIssue, "gece-farki-issue", false, "gece farkını platform deposunda issue olarak da tut (App'te issues: write ister)")
+	fs.BoolVar(&a.geceFarkiAnsible, "gece-farki-ansible", false, "gece farkında sunucu ayarlarına da bak: Ansible'ı denetim kipinde koş (salt okur)")
 	fs.StringVar(&a.gunluk, "gunluk", gunluk.VarsayilanKok, "günlük kökü")
 	fs.StringVar(&a.tamGunluk, "tam-gunluk", rapor.VarsayilanTamGunluk, "0600 tam günlük dizini")
 	fs.StringVar(&a.baoAdresi, "bao-adresi", "", "OpenBao adresi (iç ağ)")
@@ -216,7 +218,7 @@ func calistir(ctx context.Context, komut string, a ayar, cikti io.Writer) error 
 	durumDizini := filepath.Dir(a.gunluk)
 	var ic ajan.Icerik
 	if a.tofu {
-		ic = &icerik.Kaynak{GitHub: gh, Kok: a.icerikDizini, Dizinler: []string{sabitler.AyarDizini, rabbitmq.Dizin, fark.GitHubDizini}}
+		ic = &icerik.Kaynak{GitHub: gh, Kok: a.icerikDizini, Dizinler: []string{sabitler.AyarDizini, rabbitmq.Dizin, fark.GitHubDizini, ansible.Dizin}}
 		kurucu := &arac.Kurucu{Dizin: filepath.Join(a.tofuDizini, "araclar")}
 		var calistirici tofu.Calistirici = tofu.Dogrudan{}
 		if a.tofuYalitim {
@@ -261,9 +263,18 @@ func calistir(ctx context.Context, komut string, a ayar, cikti io.Writer) error 
 		}
 	}
 
+	var sunucuAyarlari fark.Olcer
+	if a.geceFarkiAnsible {
+		sunucuAyarlari = &ansible.Motor{
+			Kurulum:  ansible.VarsayilanKurulum,
+			DepoDisi: ansible.DepoDisi,
+			MainBasi: func(ctx context.Context) (string, error) { return gh.DalBasi(ctx, politika.AnaDal) },
+			Gunluk:   func(f string, x ...any) { _ = tam.Yaz(f, x...) },
+		}
+	}
 	toplayici := &fark.Toplayici{
 		Dosya:     filepath.Join(filepath.Dir(a.gunluk), "gece-farki.json"),
-		Kaynaklar: farkKaynaklari(motorlar, gh, ic),
+		Kaynaklar: farkKaynaklari(motorlar, sunucuAyarlari, gh, ic),
 		Posta:     rapor.RotatorUyarisi{},
 		Mesgul: func(ctx context.Context) bool {
 			return kilit.TutuluMu(kilit.OrtakKilit, kilit.ProcLocks) != kilit.Bos || kapilar.Denetle(ctx).Bekle
@@ -394,6 +405,8 @@ func kipDenetle(komut string, a ayar) ([]string, error) {
 		return nil, errors.New("-kip canli için -canli-urunler, -canli-ayar ya da -canli-gorev gerekli; hiçbiri yoksa gölge kip kullanılır")
 	case a.geceFarkiIssue && (a.kip != "canli" || !a.geceFarki):
 		return nil, errors.New("-gece-farki-issue yalnız -kip canli ve -gece-farki ile verilir; gölge kipte ajan hiçbir şeye yazmaz")
+	case a.geceFarkiAnsible && komut != "gece-farki" && !a.geceFarki:
+		return nil, errors.New("-gece-farki-ansible yalnız -gece-farki ile verilir")
 	case a.canliAyar && !a.tofu:
 		return nil, errors.New("-canli-ayar, -tofu kapalıyken çalışmaz")
 	case a.canliAyar && !tofu.HedefGecerli(a.tofuYedekHedefi):

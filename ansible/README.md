@@ -60,21 +60,29 @@ gelir.
 
 ## Ajan için sözleşme
 
-Ansible'ı sunucuda çalıştıran motor henüz yok. Yazılırken şunlara uyar:
+Ajanın motoru (`agent/motor/ansible`) yalnız denetim kipinde koşar: gece farkını ölçer, uygulayan bir yolu yoktur. Ölçüm ve
+ileride yazılacak uygulama şunlara uyar:
 
+- **Yalnız main.** Motor, koşacağı commit'in `main`'de olduğunu GitHub'dan kendisi doğrular; çağıranın verdiği commit'e
+  güvenmez. Oyun root olarak koşar.
+- **Ansible yükseltmesi.** `gereksinimler.txt` ya da `koleksiyonlar.liste` değişen PR, `kap` işi yeşil olmadan birleşmez: çıktının
+  biçimini ve iki planın aynı kaldığını yalnız o iş sınar. İş zorunlu denetim değildir, birleştiren bakar.
 - **Kurulum yeri.** `ci/ansible.sh kur /var/lib/skylab-deployer/ansible`: Python ortamı `venv/`, koleksiyonlar
   `koleksiyonlar/` altında. Araçlar denetlenen commit'ten değil, ajanın kendi sürümündeki kilit dosyalarından kurulur:
   commit root olarak koşacak bir paket getiremez. Kurulum PyPI'ye (`pypi.org`, `files.pythonhosted.org`) ve koleksiyon için
   `github.com` adresine çıkar. Ajanın çıkış izinleri bunları kapsamalı ya da paketler sunucuya başka yolla konmalıdır.
+  Kurulan kilit dosyalarının özeti `surum` dosyasında durur; motor kendi özetinden başkasıyla koşmaz.
 - **Komut.** Commit'in `ansible/` dizininde, temizlenmiş ortamla:
 
   ```sh
-  env -i PATH=/usr/bin:/bin LC_ALL=C.UTF-8 ANSIBLE_HOME=/var/lib/skylab-deployer/ansible/ev \
+  env -i PATH=/usr/bin:/bin LC_ALL=C.UTF-8 HOME=/var/lib/skylab-deployer/ansible/ev \
+    ANSIBLE_HOME=/var/lib/skylab-deployer/ansible/ev \
     ANSIBLE_COLLECTIONS_PATH=/var/lib/skylab-deployer/ansible/koleksiyonlar \
     /var/lib/skylab-deployer/ansible/venv/bin/ansible-playbook --check --diff sunucu.yml
   ```
 
-  Uygularken `--check` kalkar. Başka bağımsız değişken ya da ortam değişkeni verilmez.
+  `HOME` gerekir: Ansible geçici dosyalarını orada açar ve ajanın biriminde root'un ev dizini kapalıdır. Uygularken
+  `--check` kalkar. Başka bağımsız değişken ya da ortam değişkeni verilmez.
 - **Denetim önce.** Güvenlik denetimi ajana gömülü sürümden koşar, denetlenen commit'inkinden değil: commit kendi
   kurallarını gevşetemez. İzin listesi genişleyince yeni liste ancak ajanın yeni sürümüyle geçerli olur.
 - **Düşen görev plan hatasıdır.** Çıkış kodu 0 değilse ya da bir görev düştüyse plan yoktur; o ana kadarki farklar plan

@@ -671,7 +671,8 @@ bakar (`fark`). Varsayılan kapalıdır. Yalnız okur: motorların salt okur `Dr
 | `tofu-<kök>`, `rabbitmq-<ortam>` | ajanda açık olan motorun planı, `main`'in başına göre |
 | `openbao-politika`, `keycloak-eslemeler` | sunucudaki gece denetimlerinin son sonucu; bunlar kendi postalarını gönderir |
 | `github-ayarlari` | deponun dal kuralları ve ortamları, [`github/ayarlar.json`](../github/README.md) ile karşılaştırılır |
-| `tofu-cloudflare`, `ansible` | henüz yok; "kapalı" görünür |
+| `ansible` | ayrı anahtar, `-gece-farki-ansible` (varsayılan kapalı): sunucu ayarları, [Ansible'ın denetim kipiyle](../ansible/README.md); önce `ci/ansible.sh kur` |
+| `tofu-cloudflare` | henüz yok; "kapalı" görünür |
 
 - **Dört durum var:** fark yok, fark, okunamadı, kapalı. Okunamayan kaynak "fark yok" sayılmaz. Başka bir denetimin 24
   saatten eski sonucu okunamadı sayılır. Kurulmamış denetim ve açılmamış motor kapalıdır, hata değildir. Canlıda olmayan bir

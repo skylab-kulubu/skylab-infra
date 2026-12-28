@@ -17,9 +17,15 @@ import (
 	"github.com/skylab-kulubu/skylab-infra/agent/rapor"
 )
 
+// Olcer ayar motorunun salt okur yarısıdır.
+type Olcer interface {
+	Ad() string
+	Drift(ctx context.Context, g motor.Girdi) (motor.Plan, error)
+}
+
 // Motor ayar motorunun salt okur yarısını kaynağa çevirir. girdi main'in başındaki içeriktir; acik plan satırının
 // herkese açık issue'ya yazılabilecek kısmını verir, boşsa satır yazılmaz.
-func Motor(m motor.Motor, girdi func(context.Context) (motor.Girdi, error), acik func(ileti string) string) Kaynak {
+func Motor(m Olcer, girdi func(context.Context) (motor.Girdi, error), acik func(ileti string) string) Kaynak {
 	return Kaynak{Ad: m.Ad(), Bak: func(ctx context.Context) (Sonuc, error) {
 		g, err := girdi(ctx)
 		if err != nil {

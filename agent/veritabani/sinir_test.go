@@ -40,7 +40,7 @@ var surecBaslatan = []string{
 	"gocisi/gocisi.go",
 	"gorev/birim.go",
 	"kilit/cakisma.go",
-	"motor/rabbitmq/broker.go", "motor/tofu/calistir.go", "motor/tofu/systemd.go", "motor/tofu/yedek.go",
+	"motor/ansible/motor.go", "motor/rabbitmq/broker.go", "motor/tofu/calistir.go", "motor/tofu/systemd.go", "motor/tofu/yedek.go",
 	"rapor/tam.go",
 	"veritabani/dokum.go", "veritabani/veritabani.go",
 }
