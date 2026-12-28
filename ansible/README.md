@@ -39,8 +39,9 @@ anahtar, dosya ve yazma yeri reddedilir. Komut çalıştıran modüller, dosya y
 
 ## Ajan için sözleşme
 
-- Çıktı `ansible.posix.json` biçimindedir. `duration`, `id`, `after_header` ve `before_header` alanları her koşuda
-  değişir; plan karşılaştırılmadan önce çıkarılır. Geri kalanı aynı durumda aynıdır (`ci/ansible-kap.sh` sınar).
+- Çıktı `ansible.posix.json` biçimindedir. Plan yalnız `changed` görünen görevlerin adı ve sonucudur; sonuçtan
+  `after_header` ve `before_header` (geçici dosya yolu) çıkarılır. Okuma görevlerinin çıktısı plana girmez: dosya
+  zamanları ve dizin listesi kendiliğinden değişir. `ci/ansible-kap.sh` aynı durumda iki planın aynı olduğunu sınar.
 - `no_log` yüzünden depo dışı bir değerin değişmesi çıktıda görünmez. Bu yüzden plan, `depo-disi.yml` dosyasının SHA-256
   özetini de içermelidir; yoksa onaydan sonra değişen değer fark edilmez.
 - Bir commit Ansible'a verilmeden önce `denetim` paketi sunucuda yeniden koşar.

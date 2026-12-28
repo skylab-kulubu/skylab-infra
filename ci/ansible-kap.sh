@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ansible/ rollerini boş bir Ubuntu kabında dener (yalnız CI; gerçek sunucuya dokunmaz):
 #   1. Depo dışı değer dosyası yokken oyun durur.
-#   2. Denetim kipi fark gösterir ama hiçbir şey yazmaz; iki koşunun sadeleştirilmiş çıktısı aynıdır.
+#   2. Denetim kipi fark gösterir ama hiçbir şey yazmaz; iki koşunun planı aynıdır.
 #   3. Uygulama, ardından denetim kipi: 0 değişiklik.
 #   4. Depo dışı değerler hiçbir çıktıda görünmez.
 #   5. Çıkan dosyaları gerçek Traefik yükler; ön-istek cevapları ortamına uyar.
@@ -34,8 +34,11 @@ oyna() {
 }
 basarili() { local ad=$1; oyna "$@" || { jq -r '.. | .msg? // empty' "$d/$ad.json" >&2 || true; cat "$d/$ad.json.hata" >&2; dur "$ad: oyun başarısız"; }; }
 degisen() { jq -e '.stats.sunucu.changed' "$d/$1.json"; }
-# Her koşuda değişen alanlar atılır (ansible/README.md, "Ajan için sözleşme").
-sade() { jq -S 'walk(if type == "object" then del(.duration, .id, .after_header, .before_header) else . end)' "$d/$1.json"; }
+# Plan yalnız değişiklik gösteren görevlerdir (ansible/README.md, "Ajan için sözleşme").
+sade() {
+  jq -S '[.plays[].tasks[] | select(.hosts.sunucu.changed)
+    | {gorev: .task.name, sonuc: (.hosts.sunucu | walk(if type == "object" then del(.after_header, .before_header) else . end))}]' "$d/$1.json"
+}
 
 docker run -d --name "$SUNUCU" -v "$PWD:/depo:ro" "$UBUNTU" sleep infinity >/dev/null
 kap sh -c 'export DEBIAN_FRONTEND=noninteractive; apt-get -qq update && apt-get -qq install -y --no-install-recommends python3 python3-venv git ca-certificates' >/dev/null 2>&1 \
@@ -77,9 +80,10 @@ izin() {
   curl -sS -o /dev/null -D - -X OPTIONS -H "Host: $1.example" -H "Origin: $2" -H 'Access-Control-Request-Method: GET' \
     "http://$(docker port "$VEKIL" 8080/tcp | head -1)/" 2>/dev/null | tr -d '\r' | sed -n 's/^[Aa]ccess-[Cc]ontrol-[Aa]llow-[Oo]rigin: //p' || true
 }
-bekle() { local i; for i in $(seq 30); do [[ -z $(izin production https://app.yildizskylab.com) ]] || return 0; sleep 1; done; return 1; }
+bekle() { local _; for _ in {1..30}; do [[ -z $(izin production https://app.yildizskylab.com) ]] || return 0; sleep 1; done; return 1; }
 bekle || { docker logs "$VEKIL" >&2; dur 'Traefik dosyaları yüklemedi'; }
-[[ -z $(docker logs "$VEKIL" 2>&1 | grep ERR) ]] || { docker logs "$VEKIL" >&2; dur 'Traefik dosyalarda hata buldu'; }
+docker logs "$VEKIL" >"$d/traefik.log" 2>&1
+! grep -q ERR "$d/traefik.log" || { docker logs "$VEKIL" >&2; dur 'Traefik dosyalarda hata buldu'; }
 
 beklenen() { # ORTAM KÖKEN evet|hayir
   local a; a=$(izin "$1" "$2")
