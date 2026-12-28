@@ -101,20 +101,32 @@ func TestKipAnahtarlari(t *testing.T) {
 // döndürür. Metin değişmez, yeni bilgi yalnız sona eklenir.
 func TestBaslangicMetni(t *testing.T) {
 	for _, d := range []struct {
-		canli   bool
-		urunler []string
-		ayar    bool
-		bek     string
+		canli       bool
+		urunler     []string
+		ayar, gorev bool
+		bek         string
 	}{
-		{false, nil, false, "gölge kipte başladı (yazım yok)"},
-		{true, []string{"skymail-frontend"}, false, "canlı kipte başladı (yazılabilen ürünler: skymail-frontend)"},
-		{true, []string{"a", "b"}, false, "canlı kipte başladı (yazılabilen ürünler: a, b)"},
-		{true, []string{"skymail-frontend"}, true, "canlı kipte başladı (yazılabilen ürünler: skymail-frontend); ayar planını uygular"},
-		{true, nil, true, "canlı kipte başladı (yazılabilen ürünler: yok); ayar planını uygular"},
+		{false, nil, false, false, "gölge kipte başladı (yazım yok)"},
+		{true, []string{"skymail-frontend"}, false, false, "canlı kipte başladı (yazılabilen ürünler: skymail-frontend)"},
+		{true, []string{"a", "b"}, false, false, "canlı kipte başladı (yazılabilen ürünler: a, b)"},
+		{true, []string{"skymail-frontend"}, true, false, "canlı kipte başladı (yazılabilen ürünler: skymail-frontend); ayar planını uygular"},
+		{true, nil, true, false, "canlı kipte başladı (yazılabilen ürünler: yok); ayar planını uygular"},
+		{true, nil, false, true, "canlı kipte başladı (yazılabilen ürünler: yok); onaylı görevleri koşar"},
+		{true, []string{"skymail-frontend"}, true, true, "canlı kipte başladı (yazılabilen ürünler: skymail-frontend); ayar planını uygular; onaylı görevleri koşar"},
 	} {
-		if m := baslangicMetni(d.canli, d.urunler, d.ayar); m != d.bek {
+		if m := baslangicMetni(d.canli, d.urunler, d.ayar, d.gorev); m != d.bek {
 			t.Errorf("%q, beklenen %q", m, d.bek)
 		}
+	}
+}
+
+// Görev anahtarı ayrıdır: tek başına canlı kipi açar, ürün ya da ayar açmaz; gölge kipte verilemez.
+func TestGorevAnahtari(t *testing.T) {
+	if l, err := kipDenetle("calis", ayar{kip: "canli", canliGorev: true}); err != nil || len(l) != 0 {
+		t.Errorf("tek başına açılmalı: %v, %v", l, err)
+	}
+	if _, err := kipDenetle("calis", ayar{kip: "golge", canliGorev: true}); err == nil || !strings.Contains(err.Error(), "gölge") {
+		t.Errorf("gölgede kabul edildi: %v", err)
 	}
 }
 

@@ -18,14 +18,17 @@ import (
 	"github.com/skylab-kulubu/skylab-infra/agent/uygula"
 )
 
-// Canli, canlı kipin yazan parçalarıdır. Ajan'da nil ise ajan gölge kiptedir ve hiçbir şey yazmaz. Üç anahtar vardır ve
-// hepsi varsayılan kapalıdır: genel anahtar (Canli'nin kurulması, -kip canli), ürün anahtarı (Urunler) ve ayar anahtarı.
+// Canli, canlı kipin yazan parçalarıdır. Ajan'da nil ise ajan gölge kiptedir ve hiçbir şey yazmaz. Dört anahtar vardır ve
+// hepsi varsayılan kapalıdır: genel anahtar (Canli'nin kurulması, -kip canli), ürün anahtarı (Urunler), ayar anahtarı ve
+// görev anahtarı.
 type Canli struct {
 	// Urunler production'a yazılmasına izin verilen ürünlerdir. Planında başka bir ürün olan yayın bütünüyle gölgede
 	// izlenir.
 	Urunler []string
 	// Ayar: ajan ayar planını GitHub'a yazar ve onaylanan planı uygular.
-	Ayar    bool
+	Ayar bool
+	// Gorev: ajan onaylı tek seferlik görevleri koşar.
+	Gorev   *Gorev
 	GitHub  Bildirim
 	Dokploy uygula.Dokploy
 	// Sureler ürünün yazım süreleridir (uygula.UrunSureleri).
@@ -684,7 +687,7 @@ func gunlukOzeti(k *gunluk.Kayit) []rapor.Satir {
 	sira := []string{}
 	son := map[string]gunluk.AdimKaydi{}
 	for _, s := range l {
-		if s.Adim == adimSonuc || strings.HasPrefix(s.Adim, adimUrunSonuc) || strings.HasPrefix(s.Adim, adimKosan) || strings.HasPrefix(s.Adim, "bildirim-") {
+		if s.Adim == adimSonuc || slices.ContainsFunc([]string{adimUrunSonuc, adimKosan, adimYazim, "bildirim-"}, func(o string) bool { return strings.HasPrefix(s.Adim, o) }) {
 			continue
 		}
 		if _, var_ := son[s.Adim]; !var_ {
@@ -702,6 +705,10 @@ func gunlukOzeti(k *gunluk.Kayit) []rapor.Satir {
 		kanit := son[ad].Kanit
 		if urun, geri := strings.CutPrefix(ad, adimGeriAlma); geri {
 			satirlar = append(satirlar, geriAlmaSatirlari(urun, kanit)...)
+			continue
+		}
+		if cikti, var_ := strings.CutPrefix(ad, adimCikti); var_ {
+			satirlar = append(satirlar, rapor.Yeni("cikti", cikti, rapor.Bilgi, kanit))
 			continue
 		}
 		if strings.HasPrefix(ad, adimDokum) { // dökümün yeri yalnız sunucuda kalır

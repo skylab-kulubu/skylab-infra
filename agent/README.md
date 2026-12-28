@@ -23,7 +23,8 @@ yapar; ajanın sonucu onlarınkiyle karşılaştırılır. **Canlı kip** kodda 
 | `motor/tofu` | OpenTofu motoru: her kök modül (`tofu/<kök>`) bir motor; şifreli state, yerel vekiller, yalıtımlı birim |
 | `motor/tofu/denetim`, `arac`, `sabitler` | Yapılandırmanın güvenlik kuralları (CI ve sunucu), OpenTofu ve sağlayıcının özet doğrulamalı kurulumu, gömülü sürüm ve özetler |
 | `motor/rabbitmq` | RabbitMQ motoru: `rabbitmq/` dizinindeki topoloji ve servis izinleri; kapalı ([anlatımı](../rabbitmq/README.md)) |
-| `icerik` | Onaylı commit'in ayar dizinlerini GitHub arşivinden alıp salt okur açar |
+| `gorev` | Onaylı tek seferlik görev: tanımını okur ve denetler, betiğini yalıtımlı birimde koşar ([anlatımı](../gorevler/README.md)) |
+| `icerik` | Onaylı commit'in ayar ya da görev dizinlerini GitHub arşivinden alıp salt okur açar |
 | `sunucu` | Bir ürün için yayından önceki ve sonraki salt okur denetimler; doğrulama düşerse geri dönüş kararı |
 | `uygula` | Canlı kipte yayını yazan yer: ürünü onaylı özete getirir, doğrular, tutmazsa önceki özete döndürür |
 | `dokploy` | Dokploy API'si: okuma ve yalnız iki yazma (imaj alanı, dağıtım) |
@@ -134,7 +135,9 @@ yazılır: ağ hatası metni sunucunun yerel adresini taşıyabilir.
 - Ürünün Dokploy uygulaması, imajı, sağlık adresi ve veritabanı plandan değil, ajanın gömülü kataloğundan gelir.
   Katalogda canlı kipe açılabilen tek ürün `skymail-frontend`; ilk göçlü ürün `skynotify-backend` kapalıdır. Öbürleri
   hatta girdikçe eklenir.
-- Görev planı (`"tur": "gorev"`) yalnız bir `gorev` nesnesi taşır; biçimi bilet 25'te.
+- Görev planı (`"tur": "gorev"`) yalnız bir `gorev` nesnesi taşır: `{"ad": "<görev>", "ozet": "<64 onaltılık>"}`. `ad`,
+  `kaynak_commit`'teki `gorevler/<ad>/` dizini; `ozet`, oradaki iki dosyanın sha256'larının (`gorev.json`, sonra koşacak
+  dosya; ham 32 bayt) art arda sha256'sıdır. Ne koşacağı planda yazmaz: ajan dosyaları kendisi alır, özet tutmazsa koşmaz.
 
 ## Göçlü ürünün kapıları
 
@@ -343,17 +346,19 @@ Hata postası yalnız platform sorumlusuna, bugünkü uyarı yolundan (`openbao-
 
 ## Canlı kip
 
-Genel anahtar ve öbür ikisinden en az biri açılmadıkça ajan hiçbir şey yazmaz; üçü de varsayılan kapalıdır:
+Genel anahtar ve öbür üçünden en az biri açılmadıkça ajan hiçbir şey yazmaz; dördü de varsayılan kapalıdır:
 
 - **Genel anahtar:** `-kip canli` (varsayılan `golge`).
 - **Ürün anahtarı:** `-canli-urunler <ad,ad>` (varsayılan boş). Yalnız katalogda `CanliOlabilir` olan ürün kabul edilir;
   bugün bir tane var: `skymail-frontend`.
 - **Ayar anahtarı:** `-canli-ayar` (varsayılan kapalı). Ajan ayar planını GitHub'a yazar ve onaylanan planı uygular
   (aşağıda "Ayar değişikliği"). OpenTofu state'inin yedek hedefi (`-tofu-yedek-hedefi`) olmadan açılmaz.
+- **Görev anahtarı:** `-canli-gorev` (varsayılan kapalı). Ajan onaylı tek seferlik görevi koşar (aşağıda "Tek seferlik
+  görev").
 
 Eksik ya da çelişen ayarda ajan gölgeye düşmez, başlamaz. Planında anahtarı kapalı tek bir ürün bile olan yayın bütünüyle
 gölgede izlenir. Bir kaydın kipi alındığı anda günlüğe yazılır ve değişmez. Anahtar yayın sürerken kapatılırsa ajan o
-kayda dokunmaz; kayıt "sürüyor" kalır. Görev kayıtları canlı kipte de yalnız doğrulanır.
+kayda dokunmaz; kayıt "sürüyor" kalır. Görev anahtarı kapalıyken görev kaydı canlı kipte de yalnız doğrulanır.
 
 Toplu yayın kaydı için adımlar:
 
@@ -458,6 +463,27 @@ Onaydan sonra açılan ayar kaydında, her adım ortak kilit altında:
   onaylanan plan değildir. İş akışı yeniden koşturulur, yeni plan yeniden onaylanır. İki motorun arasında ya da kilit
   beklerken ölen ajan ise kaldığı yerden sürer.
 
+### Tek seferlik görev
+
+Görev tek adımdır, ortak kilit altında bir kez koşar. Ajan `gorevler/<ad>/` dizinini onaylı commit'ten alır ve özetini
+onaylananla karşılaştırır. Yarım kalmış bir ürün yayını varsa en çok bir saat bekler, planın süresi dolduysa koşmaz.
+
+- **Teşhis** (`sorgu.sql`): tek deyim, salt okur işlemde, süper kullanıcıyla değil yalnız okuma yetkisi olan
+  `pg_read_all_data` rolüyle koşar; süresi 60 saniye. Sunucu dosyası okuyamaz, oturum kapatamaz.
+- **Betik** (`betik.sh`): systemd'nin o koşu için açtığı, root olmayan bir kullanıcıyla geçici bir birimde koşar
+  (`skylab-deployer-gorev-<kayıt>.service`). Dosya sistemi salt okurdur; ajanın durum dizini, sunucunun sır dizinleri ve
+  Docker görünmez. İnternete çıkar, sunucunun kendi adreslerine ve özel ağlara bağlanamaz.
+- **Sırlar** `kv/ops` → `gorev/<ad>` kaydının `value` alanından okunur; görev ajanın öbür kayıtlarını isteyemez. Değer
+  komut satırına, ortama, birim özelliğine ya da diske yazılmaz: systemd `LoadCredential` ile ajanın bir soketinden okur,
+  betik `$CREDENTIALS_DIRECTORY/<ad>` dosyasında bulur.
+- **Çıktı** yalnız `gorev.json`'da sayılan adlar ve değerlerdir (en çok dokuz haneli sayı ya da önceden yazılmış bir ad).
+  Başka bir satır basılırsa iş KALDI ile biter ve o satır hiçbir yere, tam günlüğe de yazılmaz. Betiğin hata metni sırları
+  silinerek yalnız sunucudaki tam günlüğe yazılır.
+- **Yarıda kesilme:** ajan betik koşarken ölürse yeni ajan ilk iş olarak kalan birimi durdurur ve kaydı KALDI ile kapatır;
+  betik yeniden koşmaz. Teşhis bir şey yazmadığı için yeniden koşar.
+
+Sonuç `skylab-deployer-gorev` check run'ındadır; görev durduysa posta gider.
+
 ## Gölge kipte ne yapar
 
 Yayını sihirbaz yapar, ajan aynı yayını yanında izler ve sonucu sunucuda basar; çıktı sihirbazınkiyle karşılaştırılır.
@@ -492,7 +518,8 @@ denetim olarak son Dokploy dağıtımının bitmiş olması ve sayfadaki derleme
 yapılır (görev → kap → imaj → kayıt defteri özeti; sağlık adresinde yönlendirme izlenmez).
 
 Ayar planı kaydında ajan onaylı commit'in içeriğini alır, bütün motorların planını hesaplayıp özetini günlüğe yazar;
-ayar kaydında planı yeniden hesaplayıp onaylananla karşılaştırır (uygulamaz); görev kaydını yalnız doğrular.
+ayar kaydında planı yeniden hesaplayıp onaylananla karşılaştırır (uygulamaz). Görev kaydında tanımı onaylı commit'ten
+alıp özetini onaylananla karşılaştırır (koşmaz).
 
 ## OpenTofu motoru
 
@@ -615,6 +642,10 @@ OpenTofu ve sağlayıcı yalıtımlı birimde (`skylab-tofu` kullanıcısı) ko�
   hizmete ulaşmalıdır. Kurulumun yerel OpenBao geçidi bu koşulu sağlar.
 - Ajan yoklama aralığı varsayılan 30 saniye (`-aralik`).
 
+- Görev anahtarı açılacaksa AppRole politikasına `kv/ops` altında yalnız okuma için `gorev/*` eklenir; soket dizini
+  `/run/skylab-deployer-gorev`'i ajan kendisi açar. Sıra: ajanda `-canli-gorev`, sonra depo değişkeni `GOREV_ACIK`. Tersi
+  olursa iş akışı sonucu gelmeyecek bir kaydı bekler.
+
 ## Kimlik
 
 Ajanın GitHub App'i `skylab-deployer`'dır; anahtarı OpenBao'da `kv/ops` → `deployer/github-app` kaydındadır. Ajan bu
@@ -641,3 +672,7 @@ yazar. GitHub'ın verdiği token'ın izinleri ya da depoları istenenden farklı
   Önceki imajı çalışır bırakmak göçün yazarının ve incelemesinin işidir.
 - Göç kaydını bugün yalnız golang-migrate'in tek satırlık `schema_migrations` tablosundan okur.
 - Yoklama ile çalışır (webhook yok): sunucuya gelen bağlantı açılmaz.
+- Görev betiğinin adları çözebilmesi için sunucuda systemd-resolved'ın yerel çözücüsü (127.0.0.53) kullanılmalı; başka bir
+  yerel çözücüye bağlanamaz, betik düşer.
+- Teşhis sorgusunun rolünü sorgu metnindeki bir işlev çağrısı değiştirebilirdi. Bilinen yolları (`set_config` ve metin olarak
+  verilen ikinci bir sorguyu koşan işlevler) tanımın denetimi reddeder; yine de asıl güvence sorguyu onaylayanın okumasıdır.

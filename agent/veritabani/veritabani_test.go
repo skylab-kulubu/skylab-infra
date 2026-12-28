@@ -86,6 +86,22 @@ func TestDogrulaYanitlari(t *testing.T) {
 	}
 }
 
+func TestTeshis(t *testing.T) {
+	s := &sahte{cikti: "silinen 3\ndurum temiz\n"}
+	l, err := s.istemci().Teshis(t.Context(), "skynotify", "SELECT 'silinen', 3")
+	if err != nil || !slices.Equal(l, []string{"silinen 3", "durum temiz"}) {
+		t.Fatalf("%q %v", l, err)
+	}
+	// Sorgu SQL olarak değil, dize değeri olarak girer; yetkisiz role geçiş ondan sonra ve imleçten öncedir.
+	sorgu, rol, imlec := strings.Index(s.girdi, "SET LOCAL ajan.sorgu = 'SELECT ''silinen'', 3';\n"), strings.Index(s.girdi, "SET LOCAL ROLE pg_read_all_data;\n"), strings.Index(s.girdi, "FOR EXECUTE")
+	if !strings.HasPrefix(s.girdi, "BEGIN TRANSACTION READ ONLY;\n") || sorgu < 0 || rol < sorgu || imlec < rol {
+		t.Fatalf("sorgu %q", s.girdi)
+	}
+	if _, err := s.istemci().Teshis(t.Context(), "d", "s\x00"); err == nil {
+		t.Error("boş karakter kabul edildi")
+	}
+}
+
 func TestMesgulVeBoylar(t *testing.T) {
 	s := &sahte{cikti: "2|1\n"}
 	if m, err := s.istemci().Mesgul(t.Context(), "skynotify", []string{"mail_queue", "arsiv.eski"}); err != nil || m != (Mesguliyet{2, 1}) {

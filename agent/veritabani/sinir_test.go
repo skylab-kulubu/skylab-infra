@@ -38,6 +38,7 @@ func kaynak(t *testing.T) map[string]string {
 // Süreç başlatabilen dosyalar. Yeni bir dosya, ne koştuğu gözden geçirilerek eklenir.
 var surecBaslatan = []string{
 	"gocisi/gocisi.go",
+	"gorev/birim.go",
 	"kilit/cakisma.go",
 	"motor/rabbitmq/broker.go", "motor/tofu/calistir.go", "motor/tofu/systemd.go", "motor/tofu/yedek.go",
 	"rapor/tam.go",
@@ -77,7 +78,7 @@ var icKullanan = map[string][]string{
 	"psql":                {"oku", "sahipYaz"},
 	"pgDump":              {"akit"},
 	// Okuma.
-	".oku":        {"Dogrula", "GocKaydi", "Indeksler", "Mesgul", "RolDenetimi", "SahipDurumu", "TabloBoylari"},
+	".oku":        {"Dogrula", "GocKaydi", "Indeksler", "Mesgul", "RolDenetimi", "SahipDurumu", "TabloBoylari", "Teshis"},
 	".akit":       {"Al"},
 	"oturum":      {"oku"},
 	"rolDenetimi": {"RolDenetimi"},
@@ -98,6 +99,7 @@ var sunucuIslevi = map[string][]string{
 	"Dogrula":        {"set_config"},
 	"Mesgul":         {"pg_backend_pid"},
 	"TabloBoylari":   {"pg_total_relation_size"},
+	"Teshis":         {"set_config"},
 	"sahipKosulu":    {"pg_advisory_xact_lock"},
 	"sahipKilidiSQL": {"pg_advisory_lock"},
 	"sahipKapatSQL":  {"pg_sleep", "pg_stat_clear_snapshot", "pg_terminate_backend"},
