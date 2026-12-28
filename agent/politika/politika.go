@@ -224,7 +224,8 @@ const (
 	GocAyriIs GocDuzeni = "ayri-is"
 )
 
-// Veritabani bir ürünün veritabanıdır. Ajan onu yalnız okur ve yayından önce dökümünü alır.
+// Veritabani bir ürünün veritabanıdır. Ajan onu okur ve yayından önce dökümünü alır. Yazdığı tek şey sahip rolünün girişidir:
+// göç işinden önce açar, sonra kapatır (yalnız GocAyriIs). Göçü ürünün kendi imajı uygular.
 type Veritabani struct {
 	// Ad production Postgres'indeki adıdır.
 	Ad    string
@@ -298,6 +299,13 @@ var katalog = []Urun{
 		Saglik: "https://api.yildizskylab.com/api/skynotify/ready", SaglikKod: 204,
 	},
 }
+
+// Urunler katalogdaki ürünlerin kopyasıdır, katalogdaki sırayla.
+func Urunler() []Urun { return slices.Clone(katalog) }
+
+// GocKabi ürünün göç işinin koştuğu tek seferlik kabın adıdır (GocAyriIs). Yaşayan bir göç kabı varken sahip girişi
+// kapatılmaz.
+func GocKabi(urun string) string { return "skylab-goc-" + urun }
 
 // UrunBul katalogdan ürünü bulur.
 func UrunBul(ad string) (Urun, bool) {

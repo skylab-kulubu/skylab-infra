@@ -55,6 +55,10 @@ type Ajan struct {
 	ProcLocks  string
 	Dokploy    Ulasim
 	Denetci    *sunucu.Denetci
+	// Sahip ve GocKabi göçü ayrı işte uygulanan ürünler içindir: veritabanı sahibinin girişi ve adı verilen göç kabının
+	// yaşayıp yaşamadığı.
+	Sahip   SahipGirisi
+	GocKabi func(ctx context.Context, ad string) (bool, error)
 	// Canli nil ise ajan gölge kiptedir.
 	Canli    *Canli
 	Motorlar []motor.Motor
@@ -70,6 +74,9 @@ type Ajan struct {
 	bizimDegil, susturulan map[int64]bool
 	// sagliksiz: ilk yazımı bekletirken sitenin ilk sağlıksız yanıtının zamanı ("kayıt/ürün").
 	sagliksiz map[string]time.Time
+	// sahipIzleri ürün → sahip girişinin izi. urunler testte değişir; nil ise gömülü ürün listesi.
+	sahipIzleri map[string]*sahipIzi
+	urunler     func() []politika.Urun
 }
 
 func (a *Ajan) simdi() time.Time {
@@ -504,9 +511,11 @@ func (a *Ajan) SonraKos(ctx context.Context) {
 	}
 }
 
-// Calis ajanın servis döngüsüdür: her aralıkta yoklar, süren işleri sürer, sonra denetimlerini koşar.
+// Calis ajanın servis döngüsüdür: her aralıkta açık kalmış sahip girişlerine bakar, yoklar, süren işleri sürer, sonra
+// denetimlerini koşar.
 func (a *Ajan) Calis(ctx context.Context, aralik time.Duration) error {
 	for {
+		a.SahipDenetle(ctx)
 		islenen := a.Yokla(ctx)
 		a.SurenleriSur(ctx, islenen)
 		a.SonraKos(ctx)

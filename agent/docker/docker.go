@@ -220,13 +220,31 @@ func HepsiOzette(g []Gorev, ozet string) bool {
 // KosanKap adı onek ile başlayan tek koşan kabın kimliğini verir. Hiç yoksa ya da birden çoksa hatadır: yanlış kaba
 // bakmaktansa durulur.
 func (i *Istemci) KosanKap(ctx context.Context, onek string) (string, error) {
-	suzgec, _ := json.Marshal(map[string][]string{"name": {onek}, "status": {"running"}})
+	l, err := i.adliKaplar(ctx, onek, "running")
+	if err != nil {
+		return "", err
+	}
+	if len(l) != 1 || l[0] == "" {
+		return "", fmt.Errorf("docker: beklenen kap bulunamadı (%d eşleşme)", len(l))
+	}
+	return l[0], nil
+}
+
+// YasayanKap adı onek ile başlayan, işi bitmemiş bir kap olduğunu söyler.
+func (i *Istemci) YasayanKap(ctx context.Context, onek string) (bool, error) {
+	l, err := i.adliKaplar(ctx, onek, "running", "paused", "restarting")
+	return len(l) > 0, err
+}
+
+// adliKaplar adı onek ile başlayan, bu durumlardan birindeki kapların kimlikleridir.
+func (i *Istemci) adliKaplar(ctx context.Context, onek string, durumlar ...string) ([]string, error) {
+	suzgec, _ := json.Marshal(map[string][]string{"name": {onek}, "status": durumlar})
 	var l []struct {
 		ID    string   `json:"Id"`
 		Adlar []string `json:"Names"`
 	}
 	if err := i.al(ctx, "/containers/json?filters="+url.QueryEscape(string(suzgec)), &l); err != nil {
-		return "", err
+		return nil, err
 	}
 	var bulunan []string
 	for _, k := range l {
@@ -235,10 +253,7 @@ func (i *Istemci) KosanKap(ctx context.Context, onek string) (string, error) {
 			bulunan = append(bulunan, k.ID)
 		}
 	}
-	if len(bulunan) != 1 || bulunan[0] == "" {
-		return "", fmt.Errorf("docker: beklenen kap bulunamadı (%d eşleşme)", len(bulunan))
-	}
-	return bulunan[0], nil
+	return bulunan, nil
 }
 
 // OrtamdaMi çalışan servis tanımında ad'ın değerinin tam olarak beklenen olduğunu söyler. Değerin kendisi hiçbir yere

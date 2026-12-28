@@ -227,6 +227,8 @@ func calistir(ctx context.Context, komut string, a ayar, cikti io.Writer) error 
 				DokumDizini: filepath.Dir(dokum.Dizin), // dizini ilk döküm açar
 				KilitBos:    func() bool { return kilit.TutuluMu(kilit.OrtakKilit, kilit.ProcLocks) == kilit.Bos },
 			}},
+		Sahip:          vt,
+		GocKabi:        dk.YasayanKap,
 		Motorlar:       motorlar,
 		Icerik:         ic,
 		Tam:            tam,
@@ -242,6 +244,7 @@ func calistir(ctx context.Context, komut string, a ayar, cikti io.Writer) error 
 	fmt.Fprintf(cikti, "skylab-deployer %s %s\n", surum, basladi)
 	_ = tam.Yaz("sürüm %s %s", surum, basladi)
 	if komut == "bir-kez" {
+		ag.SahipDenetle(ctx)
 		ag.SurenleriSur(ctx, ag.Yokla(ctx))
 		ag.SonraKos(ctx)
 		return nil
