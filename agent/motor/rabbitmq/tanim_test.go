@@ -154,6 +154,8 @@ func TestOkuReddeder(t *testing.T) {
 		"kaynağı olmayan bağ":           {func(t, _ m) { ekle(t, "bindings", yeniBag("yok", "unrouted", "")) }, "tanımlı değil"},
 		"hedefi olmayan bağ":            {func(t, _ m) { ekle(t, "bindings", yeniBag("dlx", "yok", "")) }, "tanımlı değil"},
 		"bilinmeyen yer tutucu":         {func(t, _ m) { ekle(t, "bindings", yeniBag("dlx", "unrouted", "{baska}")) }, "yönlendirme anahtarı"},
+		"desende sayılı yineleme":       {func(t, _ m) { sec(t, "policies", "events")["pattern"] = `^[a-z]{2,}\.events$` }, "deseni boş ya da geçersiz"},
+		"desende özel grup":             {func(_, k m) { sec(k, "kullanicilar", "core")["izin"].(m)["write"] = `^(?:core)\.events$` }, "deseni boş ya da geçersiz"},
 		"bozuk policy deseni":           {func(t, _ m) { sec(t, "policies", "events")["pattern"] = "(" }, "deseni boş ya da geçersiz"},
 		"eşit öncelikte iki policy": {func(t, _ m) {
 			ekle(t, "policies", m{"vhost": "skylab", "name": "iki", "pattern": "core$", "apply-to": "queues", "priority": 0, "definition": m{"max-length": 1}})

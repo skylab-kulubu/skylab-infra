@@ -76,10 +76,23 @@ func (d durum) anahtar() string {
 	return b.String()
 }
 
-func yeniMakine(desen string) (*makine, error) {
+// desenOku deseni broker'ın okuduğu gibi okur. Broker PCRE kullanır, bu paket Go'nun desenini: sayılı yineleme ("{") ve
+// "(?" ile başlayan gruplar ikisinde farklı anlaşılabildiği için hiç kabul edilmez.
+func desenOku(desen string) (*syntax.Regexp, error) {
+	if strings.Contains(desen, "{") || strings.Contains(desen, "(?") {
+		return nil, errors.New("desende { ya da (? kullanılamaz")
+	}
 	re, err := syntax.Parse(desen, syntax.Perl)
 	if err != nil {
 		return nil, errors.New("desen okunamadı")
+	}
+	return re, nil
+}
+
+func yeniMakine(desen string) (*makine, error) {
+	re, err := desenOku(desen)
+	if err != nil {
+		return nil, err
 	}
 	p, err := syntax.Compile(re.Simplify())
 	if err != nil {

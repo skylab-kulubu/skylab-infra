@@ -20,7 +20,7 @@ import (
 )
 
 // Motor bir ortamın RabbitMQ'sunun motorudur. Yalnız ekler ve genişletir; tanımla canlı arasında başka bir fark varsa
-// hiçbir şey yazmadan durur.
+// planı "durdu" olur ve hiçbir şey yazmaz.
 type Motor struct {
 	Ortam string
 	// Durum iki ortamın motorunun ortak dizinidir (0700): sandbox'a uygulanan commit'in kaydı ve yazmadan önceki tanımlar.
@@ -49,7 +49,7 @@ func Yeni(ortam string) *Motor { return &Motor{Ortam: ortam} }
 
 const (
 	geriOkuma  = 15 // içe alma arka planda sürer; sonuç en çok bu kadar kez okunur
-	enCokSatir = 40 // herkese açık özetin satır sınırı
+	enCokSatir = 40 // herkese açık özette durma nedenlerinin ve silme olmayan değişikliklerin ayrı ayrı sınırı
 	enCokYedek = 20
 	// Broker quorum kuyruğun mesaj sayısını beş saniyede bir tazeler. Bağları silinen kuyruğa yeni mesaj gelmez; bu kadar
 	// beklendikten sonraki sayı doğrudur.
@@ -83,7 +83,8 @@ func (m *Motor) broker() broker {
 	return b
 }
 
-// Planla istenen durumla canlıyı karşılaştırır; hiçbir şey yazmaz. Motorun yapamayacağı bir fark varsa hata döner.
+// Planla istenen durumla canlıyı karşılaştırır; hiçbir şey yazmaz. Motorun yapmayacağı bir fark varsa plan durmuştur ve
+// satırları nedenini söyler; broker'da bulunan adlar yalnız sunucu günlüğüne gider.
 func (m *Motor) Planla(ctx context.Context, g motor.Girdi) (motor.Plan, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -91,39 +92,22 @@ func (m *Motor) Planla(ctx context.Context, g motor.Girdi) (motor.Plan, error) {
 	if err != nil {
 		return motor.Plan{}, err
 	}
+	if len(o.fark.nedenler) > 0 {
+		m.gunluk("%v", o.fark.hata())
+	}
 	return m.plan(o.fark)
 }
 
-// Drift gece denetimidir: Planla'nın durduğu farkları da satır olarak verir.
+// Drift gece denetimidir; Planla ile aynıdır.
 func (m *Motor) Drift(ctx context.Context, g motor.Girdi) (motor.Plan, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	o, err := m.olc(ctx, g)
-	if err != nil {
-		return motor.Plan{}, err
-	}
-	nedenler := o.fark.nedenler
-	o.fark.nedenler = nil
-	p, err := m.plan(o.fark)
-	if err != nil || len(nedenler) == 0 {
-		return p, err
-	}
-	var l []rapor.Satir
-	for _, n := range nedenler {
-		m.gunluk("sapma: %s %s", n.Acik, n.Ayrinti)
-		l = append(l, m.satir(rapor.Kaldi, n.Acik))
-	}
-	if !p.Bos {
-		l = append(l, p.Satirlar...)
-	}
-	p.Bos, p.Satirlar = false, m.kirp(l)
-	return p, nil
+	return m.Planla(ctx, g)
 }
 
 // Uygula onaylanmış planı uygular ve sonucu geri okuyarak doğrular.
 //
 // Production'dan önce aynı commit sandbox'a başarıyla uygulanmış olmalı. Yazım yalnız içe almadır (rabbitmqctl); broker
 // yeniden başlamaz, bu da kabın kimliği ve başlangıç zamanıyla doğrulanır. Yarım kalan uygulama yeni bir planla sürer.
+// Kuralı gereği yazmadan durursa motor.ErrDurdu döner.
 func (m *Motor) Uygula(ctx context.Context, g motor.Girdi, onay motor.Plan) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -137,10 +121,13 @@ func (m *Motor) Uygula(ctx context.Context, g motor.Girdi, onay motor.Plan) erro
 	if err != nil {
 		return err
 	}
+	if err := o.fark.hata(); err != nil {
+		return fmt.Errorf("%w: %w", motor.ErrDurdu, err)
+	}
 	kayit := uygulama{Commit: g.Commit, Tanim: o.ozet}
 	if m.Ortam == Production {
 		if err := m.sandboxUygulandi(kayit); err != nil {
-			return err
+			return fmt.Errorf("%w: %w", motor.ErrDurdu, err)
 		}
 	}
 	p, err := m.plan(o.fark)
@@ -203,9 +190,17 @@ func (m *Motor) uygula(ctx context.Context, g motor.Girdi, o *olcum) error {
 			return fmt.Errorf("bağ silinemedi: %w", err)
 		}
 	}
-	if len(f.Silinecek.Kuyruklar) > 0 {
+	if sil := f.Silinecek.Kuyruklar; len(sil) > 0 {
 		if err := m.uyu(ctx, sayimSuresi); err != nil {
 			return err
+		}
+		// Hepsi birlikte sayılır: bir servisin ana, bekleme ve ölü mektup kuyruklarından biri doluyken öteki silinmesin.
+		dolu, err := br.dolu(ctx, o.kap, o.tanim.Vhost, sil)
+		if err != nil {
+			return err
+		}
+		if len(dolu) > 0 {
+			return errors.New("kuyruklar silinmedi; mesajı, tüketicisi olan ya da ölçülemeyen: " + strings.Join(dolu, ", "))
 		}
 	}
 	for _, ad := range f.Silinecek.Kuyruklar {
@@ -232,13 +227,13 @@ func (m *Motor) dogrula(ctx context.Context, g motor.Girdi, once kap) error {
 		if o.kap != once {
 			return errors.New("uygulama sırasında broker yeniden başladı")
 		}
-		p, err := m.plan(o.fark)
-		if err == nil && p.Bos {
+		if son = o.fark.hata(); son != nil {
+			continue
+		}
+		if o.fark.bos() {
 			return nil
 		}
-		if son = err; err == nil {
-			son = fmt.Errorf("%d değişiklik canlıda görünmüyor", len(o.fark.satirlar))
-		}
+		son = fmt.Errorf("%d değişiklik canlıda görünmüyor", len(o.fark.silmeler)+len(o.fark.satirlar))
 	}
 	return fmt.Errorf("yazıldı ama canlı durum tanımdaki gibi değil: %w", son)
 }
@@ -292,37 +287,38 @@ func (m *Motor) olc(ctx context.Context, g motor.Girdi) (*olcum, error) {
 			return nil, err
 		}
 		for _, ad := range dolu {
-			o.fark.dur("silinecek kuyrukta mesaj ya da tüketici var: "+bol(ad), "")
+			o.fark.dur("silinecek kuyruk boş değil ya da ölçülemiyor: "+bol(ad), "")
 		}
 	}
 	return o, nil
 }
 
-// plan farkı plana çevirir. Durulacak bir neden varsa hata döner; ayrıntısı yalnız sunucu günlüğüne gider.
+// plan farkı plana çevirir. Satırların sırası: durma nedenleri, silmeler (hepsi), bekleyen girişler, öteki değişiklikler.
 func (m *Motor) plan(f *fark) (motor.Plan, error) {
-	if len(f.nedenler) > 0 {
-		var l []error
-		for _, n := range f.nedenler {
-			l = append(l, errors.New(strings.TrimSpace(n.Acik+" "+n.Ayrinti)))
-		}
-		return motor.Plan{}, fmt.Errorf("%s: motorun yapmayacağı bir fark var: %w", m.Ad(), errors.Join(l...))
-	}
 	ham, err := f.ham(m.Ortam)
 	if err != nil {
 		return motor.Plan{}, err
 	}
-	p := motor.Plan{Motor: m.Ad(), Ham: ham, Bos: f.bos()}
-	var l []rapor.Satir
-	for _, s := range f.satirlar {
-		l = append(l, m.satir(rapor.Bilgi, s))
+	p := motor.Plan{Motor: m.Ad(), Ham: ham, Durdu: len(f.nedenler) > 0}
+	p.Bos = !p.Durdu && f.bos()
+	var nedenler, digerleri []rapor.Satir
+	for _, n := range f.nedenler {
+		nedenler = append(nedenler, m.satir(rapor.Kaldi, n.Acik))
 	}
-	if p.Bos {
-		l = append(l, m.satir(rapor.Gecti, "değişiklik yok"))
+	p.Satirlar = m.kirp(nedenler)
+	for _, s := range f.silmeler {
+		p.Satirlar = append(p.Satirlar, m.satir(rapor.Bilgi, s))
 	}
 	if len(f.bekleyen) > 0 {
-		l = slices.Insert(l, 0, m.satir(rapor.Bekle, "broker'da henüz açılmamış girişlerin izinleri bekliyor: "+strings.Join(f.bekleyen, ", ")))
+		p.Satirlar = append(p.Satirlar, m.satir(rapor.Bekle, "broker'da henüz açılmamış girişlerin izinleri bekliyor: "+strings.Join(f.bekleyen, ", ")))
 	}
-	p.Satirlar = m.kirp(l)
+	for _, s := range f.satirlar {
+		digerleri = append(digerleri, m.satir(rapor.Bilgi, s))
+	}
+	if p.Bos {
+		digerleri = append(digerleri, m.satir(rapor.Gecti, "değişiklik yok"))
+	}
+	p.Satirlar = append(p.Satirlar, m.kirp(digerleri)...)
 	return p, nil
 }
 
@@ -330,6 +326,7 @@ func (m *Motor) satir(s rapor.Sonuc, ileti string) rapor.Satir {
 	return rapor.Yeni("plan", m.Ad(), s, ileti)
 }
 
+// kirp uzun listeyi sınırda keser ve kaç satırın kaldığını yazar.
 func (m *Motor) kirp(l []rapor.Satir) []rapor.Satir {
 	if n := len(l) - enCokSatir; n > 0 {
 		return append(l[:enCokSatir:enCokSatir], m.satir(rapor.Bilgi, fmt.Sprintf("%d satır daha; tamamı sunucudaki planda", n)))

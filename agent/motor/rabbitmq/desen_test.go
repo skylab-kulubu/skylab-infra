@@ -44,7 +44,7 @@ func TestGenisler(t *testing.T) {
 }
 
 func TestGenislerKarsilastiramazsaHata(t *testing.T) {
-	for _, d := range [][2]string{{`(`, `.*`}, {`.*`, `(`}, {`\bcore\b`, `.*`}, {`(?m)^core$`, `.*`}} {
+	for _, d := range [][2]string{{`(`, `.*`}, {`.*`, `(`}, {`\bcore\b`, `.*`}, {`(?m)^core$`, `.*`}, {`^a{2}$`, `.*`}, {`.*`, `^(?:core)`}} {
 		if _, err := genisler(d[0], d[1]); err == nil {
 			t.Errorf("genisler(%q, %q) hata vermeli", d[0], d[1])
 		}

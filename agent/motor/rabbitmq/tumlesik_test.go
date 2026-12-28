@@ -96,8 +96,8 @@ func (g *gercek) uygulanir(gr motor.Girdi) motor.Plan {
 
 func (g *gercek) durur(gr motor.Girdi, beklenen string) {
 	g.t.Helper()
-	if _, err := g.Planla(g.t.Context(), gr); err == nil || !strings.Contains(err.Error(), beklenen) {
-		g.t.Errorf("hata %q içermeli: %v", beklenen, err)
+	if p := g.planla(gr); !p.Durdu || !strings.Contains(iletiler(p), beklenen) {
+		g.t.Errorf("plan %q diyerek durmalı: %v\n%s", beklenen, p.Durdu, iletiler(p))
 	}
 }
 
@@ -234,19 +234,19 @@ func TestTumlesik(t *testing.T) {
 	// Eski tanımlara dönmek hiçbir şeyi silmez ya da daraltmaz; motor durur.
 	s.durur(ilk, "tanımda olmayan kuyruk: 2")
 	s.durur(ilk, "policy consumers: yeni desen eskisinin eşlediği her adı eşlemiyor")
-	if q, err := s.Drift(t.Context(), ilk); err != nil || q.Bos || strings.Contains(iletiler(q), "deneme") {
-		t.Errorf("drift sapmayı adını vermeden göstermeli: %v\n%s", err, iletiler(q))
+	if q := s.planla(ilk); strings.Contains(iletiler(q), "deneme") {
+		t.Errorf("sapmayı adını vermeden göstermeli:\n%s", iletiler(q))
 	}
 
 	// Mesajı olan kuyruk silinmez; boşalınca silinir. Mesaj onaydan hemen sonra gelir: broker'ın sayısı o an hâlâ sıfırdır.
 	onay := s.planla(silen)
 	s.mesajKoy("deneme.core")
-	if err := s.Uygula(t.Context(), silen, onay); err == nil || !strings.Contains(err.Error(), "mesaj ya da tüketici var: deneme.core") {
+	if err := s.Uygula(t.Context(), silen, onay); err == nil || !strings.Contains(err.Error(), "deneme.core") {
 		t.Fatalf("mesajı olan kuyruk silinmemeli: %v", err)
 	}
-	s.durur(silen, "silinecek kuyrukta mesaj ya da tüketici var: deneme.core")
+	s.durur(silen, "silinecek kuyruk boş değil ya da ölçülemiyor: deneme.core")
 	s.ctl("", "purge_queue", "-p", "skylab", "deneme.core")
-	bekle(t, func() bool { _, err := s.Planla(t.Context(), silen); return err == nil })
+	bekle(t, func() bool { return !s.planla(silen).Durdu })
 	s.uygulanir(silen)
 
 	// Elle eklenen ya da değişen her şeyde durur ve dokunmaz.
@@ -259,16 +259,14 @@ func TestTumlesik(t *testing.T) {
 		p.ctl(string(b), "import_definitions", "/dev/stdin", "--format", "json")
 	}
 	elle(m{"queues": l{yeniKuyruk("elle.acilan")}})
-	bekle(t, func() bool {
-		return strings.Contains(err2(p.Planla(t.Context(), ilk)), "tanımda olmayan kuyruk: 1 elle.acilan")
-	})
+	bekle(t, func() bool { return strings.Contains(iletiler(p.planla(ilk)), "tanımda olmayan kuyruk: 1\n") })
 	p.ctl("", "delete_queue", "-p", "skylab", "elle.acilan")
 	p.ctl("", "set_policy", "-p", "skylab", "--apply-to", "queues", "dlq", `\.dlq$`, `{"max-length": 7}`)
 	p.durur(ilk, "policy dlq: canlıdaki özellikleri tanımdakinden farklı")
 	p.ctl("", "set_operator_policy", "-p", "skylab", "--apply-to", "queues", "sinir", `.*`, `{"max-length": 7}`)
 	p.durur(ilk, "tanımda olmayan çalışma parametresi: 1")
 	p.ctl("", "add_user", "yabanci", rand.Text())
-	p.durur(ilk, "tanımda olmayan kullanıcı: 1 yabanci")
+	p.durur(ilk, "tanımda olmayan kullanıcı: 1")
 
 	// Broker'ın dışa verdiği tanımda parola özeti vardır; motorun diske yazdığında yoktur.
 	if out := p.ctl("", "export_definitions", "-", "--format", "json"); !bytes.Contains(out, []byte("password_hash")) {

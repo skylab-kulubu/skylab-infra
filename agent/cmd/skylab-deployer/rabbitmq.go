@@ -45,7 +45,7 @@ func rabbitmqMotorlari(a ayar, gunluk func(string, ...any)) ([]motor.Motor, erro
 }
 
 // rabbitmqPlan bir ortamın broker'ını verilen dizindeki tanımlarla karşılaştırır ve farkı yazar. Hiçbir şey yazmaz; servise,
-// OpenBao'ya ve GitHub'a ihtiyacı yoktur. Çıkış: 0 fark yok, 3 eklenecek nesne var, 1 motorun durduğu bir fark ya da hata.
+// OpenBao'ya ve GitHub'a ihtiyacı yoktur. Çıkış: 0 fark yok, 3 eklenecek ya da silinecek nesne var, 1 motorun durduğu bir fark ya da hata.
 func rabbitmqPlan(arg []string, cikti, hata io.Writer) int {
 	fs := flag.NewFlagSet("rabbitmq-plan", flag.ContinueOnError)
 	fs.SetOutput(hata)
@@ -60,6 +60,7 @@ func rabbitmqPlan(arg []string, cikti, hata io.Writer) int {
 	defer dur()
 	m := rabbitmq.Yeni(*ortam)
 	m.YonetimDosyasi = *yonetim
+	m.Gunluk = func(f string, a ...any) { fmt.Fprintf(hata, f+"\n", a...) }
 	p, err := m.Planla(ctx, motor.Girdi{Dizin: *dizin})
 	if err != nil {
 		fmt.Fprintln(hata, "skylab-deployer:", err)
@@ -68,7 +69,10 @@ func rabbitmqPlan(arg []string, cikti, hata io.Writer) int {
 	for _, s := range p.Satirlar {
 		fmt.Fprintln(cikti, s.Metin())
 	}
-	if !p.Bos {
+	switch {
+	case p.Durdu:
+		return 1
+	case !p.Bos:
 		return 3
 	}
 	return 0

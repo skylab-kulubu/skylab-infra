@@ -3,6 +3,7 @@ package rabbitmq
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"regexp"
@@ -28,15 +29,20 @@ type fark struct {
 		Izinler   []izin     `json:"izinler"`
 	} `json:"onceki"`
 
-	satirlar []string // değişikliklerin public anlatımı
+	silmeler []string // silmelerin public anlatımı; özette en başta, hepsi yazılır
+	satirlar []string // öteki değişikliklerin public anlatımı
 	bekleyen []string // broker'da henüz açılmamış servis girişleri
 	nedenler []neden  // boş değilse motor durur
 }
 
-func (f *fark) bos() bool { return len(f.satirlar) == 0 }
+func (f *fark) bos() bool { return len(f.silmeler)+len(f.satirlar) == 0 }
 
 func (f *fark) satir(bicim string, a ...any) {
 	f.satirlar = append(f.satirlar, fmt.Sprintf(bicim, a...))
+}
+
+func (f *fark) silme(bicim string, a ...any) {
+	f.silmeler = append(f.silmeler, fmt.Sprintf(bicim, a...))
 }
 
 func (f *fark) dur(acik, ayrinti string) { f.nedenler = append(f.nedenler, neden{acik, ayrinti}) }
@@ -219,7 +225,7 @@ func (f *fark) topolojiFarki(t tanim, c topoloji) {
 	}
 	slices.SortFunc(f.Silinecek.Baglar, func(a, b bag) int { return strings.Compare(anahtar(a), anahtar(b)) })
 	for _, b := range f.Silinecek.Baglar {
-		f.satir("bağ SİLİNİR: %s → %s [%s]", bol(b.Kaynak), bol(b.Hedef), bol(b.Anahtar))
+		f.silme("bağ SİLİNİR: %s → %s [%s]", bol(b.Kaynak), bol(b.Hedef), bol(b.Anahtar))
 	}
 	slices.Sort(fazlaBag)
 	f.fazla("bağ", fazlaBag)
@@ -229,7 +235,7 @@ func (f *fark) topolojiFarki(t tanim, c topoloji) {
 		sil := slices.Contains(t.Silinecek.Kuyruklar, ad)
 		if sil {
 			f.Silinecek.Kuyruklar = append(f.Silinecek.Kuyruklar, ad)
-			f.satir("kuyruk SİLİNİR: %s", bol(ad))
+			f.silme("kuyruk SİLİNİR: %s", bol(ad))
 		}
 		return sil
 	})
@@ -420,10 +426,23 @@ func regexpUyar(desen, ad string) bool {
 	return err != nil || re.MatchString(ad)
 }
 
+// hata durma nedenlerinin ayrıntılı halidir (yalnız sunucu günlüğüne); neden yoksa nil.
+func (f *fark) hata() error {
+	var l []error
+	for _, n := range f.nedenler {
+		l = append(l, errors.New(strings.TrimSpace(n.Acik+" "+n.Ayrinti)))
+	}
+	if l == nil {
+		return nil
+	}
+	return fmt.Errorf("motorun yapmayacağı bir fark var: %w", errors.Join(l...))
+}
+
 // ham planın sunucuda kalan ve onayın bağlandığı halidir: aynı fark hep aynı baytlar.
 func (f *fark) ham(ortam string) ([]byte, error) {
 	return json.MarshalIndent(struct {
 		Ortam string `json:"ortam"`
 		*fark
-	}{ortam, f}, "", "  ")
+		Nedenler []neden `json:"nedenler,omitempty"`
+	}{ortam, f, f.nedenler}, "", "  ")
 }

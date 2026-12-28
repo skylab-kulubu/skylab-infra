@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -33,6 +34,7 @@ type sahte struct {
 	durum    m                        // dışa verilen tanımlar
 	basladi  int                      // artarsa broker yeniden başlamıştır
 	dolu     map[string]time.Duration // mesajı olan kuyruk → sayısının görüneceği an
+	bozuk    map[string]m             // kuyruk → list_queues satırında değişen alanlar
 	gecen    time.Duration            // motorun beklediği süre
 	yazimlar []string                 // yazan komutlar
 	yazinca  func(tur string)         // yazan komuttan sonra
@@ -91,13 +93,13 @@ func (s *sahte) kos(_ context.Context, argv []string, girdi io.Reader, cikti, ha
 			kapA, s.ortam, strings.Repeat("b", 64), strings.Repeat("c", 64), s.ortam)
 	case strings.HasPrefix(komut, "docker inspect ") && argv[len(argv)-1] == kapA:
 		fmt.Fprintln(cikti, time.Date(2026, 1, 1, 0, 0, s.basladi, 0, time.UTC).Format(time.RFC3339Nano))
-	case komut == "docker exec -u rabbitmq "+kapA+" rabbitmqctl -q export_definitions - --format json":
+	case komut == "docker exec -u rabbitmq "+kapA+" rabbitmqctl -q --timeout 45 export_definitions - --format json":
 		if err := s.hata["export"]; err != nil {
 			fmt.Fprint(hata, parolaOzeti)
 			return err
 		}
 		return json.NewEncoder(cikti).Encode(s.durum)
-	case komut == "docker exec -u rabbitmq -i "+kapA+" rabbitmqctl -q import_definitions /dev/stdin --format json":
+	case komut == "docker exec -u rabbitmq -i "+kapA+" rabbitmqctl -q --timeout 45 import_definitions /dev/stdin --format json":
 		if err := yazar("import"); err != nil {
 			return err
 		}
@@ -107,7 +109,7 @@ func (s *sahte) kos(_ context.Context, argv []string, girdi io.Reader, cikti, ha
 		}
 		s.iceAl(y)
 		sonra("import")
-	case strings.HasPrefix(komut, "docker exec -u rabbitmq "+kapA+" rabbitmqctl -q list_queues -p skylab "):
+	case strings.HasPrefix(komut, "docker exec -u rabbitmq "+kapA+" rabbitmqctl -q --timeout 45 list_queues -p skylab --formatter json name state messages consumers"):
 		var k l
 		for _, q := range s.durum["queues"].(l) {
 			ad := q.(m)["name"].(string)
@@ -115,16 +117,18 @@ func (s *sahte) kos(_ context.Context, argv []string, girdi io.Reader, cikti, ha
 			if an, var_ := s.dolu[ad]; var_ && s.gecen >= an {
 				n = 1
 			}
-			k = append(k, m{"name": ad, "messages": n, "consumers": 0})
+			satir := m{"name": ad, "state": "running", "messages": n, "consumers": 0}
+			maps.Copy(satir, s.bozuk[ad])
+			k = append(k, satir)
 		}
 		return json.NewEncoder(cikti).Encode(k)
-	case strings.HasPrefix(komut, "docker exec -u rabbitmq "+kapA+" rabbitmqctl -q delete_queue -p skylab "):
+	case strings.HasPrefix(komut, "docker exec -u rabbitmq "+kapA+" rabbitmqctl -q --timeout 45 delete_queue -p skylab "):
 		if err := yazar("kuyruk-sil"); err != nil {
 			return err
 		}
 		s.sil("queues", func(q m) bool { return q["name"] == argv[len(argv)-1] })
 		sonra("kuyruk-sil")
-	case strings.HasPrefix(komut, "docker exec -u rabbitmq "+kapA+" rabbitmqctl -q eval "):
+	case strings.HasPrefix(komut, "docker exec -u rabbitmq "+kapA+" rabbitmqctl -q --timeout 45 eval "):
 		x := regexp.MustCompile(`^rabbit_binding:remove\(\{binding, rabbit_misc:r\(<<"skylab">>, exchange, <<"([a-z.-]+)">>\), <<"([^"\\]*)">>, rabbit_misc:r\(<<"skylab">>, queue, <<"([a-z.-]+)">>\), \[\]\}, <<"skylab-deployer">>\)\.$`).FindStringSubmatch(argv[len(argv)-1])
 		if x == nil {
 			s.t.Fatalf("beklenmeyen eval: %s", komut)
@@ -200,6 +204,16 @@ func (d *duzen) planla(t *testing.T) motor.Plan {
 	p, err := d.Planla(t.Context(), d.girdi(commit1))
 	if err != nil {
 		t.Fatal(err)
+	}
+	return p
+}
+
+// durdu planın bu nedenle durduğunu ve nedenini satırlarında söylediğini doğrular.
+func (d *duzen) durdu(t *testing.T, beklenen string) motor.Plan {
+	t.Helper()
+	p := d.planla(t)
+	if !p.Durdu || p.Bos || !strings.Contains(iletiler(p), "KALDI ") || !strings.Contains(iletiler(p), beklenen) {
+		t.Fatalf("plan %q diyerek durmalı: durdu %v, boş %v\n%s", beklenen, p.Durdu, p.Bos, iletiler(p))
 	}
 	return p
 }
@@ -301,22 +315,23 @@ func TestFarktaDurur(t *testing.T) {
 		"operator policy": {canli(func(d m) {
 			ekle(d, "parameters", m{"vhost": "skylab", "component": "operator_policy", "name": yabanci, "value": m{"uri": parolaOzeti}})
 		}), "tanımda olmayan çalışma parametresi: 1"},
-		"kuyruk özelliği":       {canli(func(d m) { sec(d, "queues", "skymail.core")["arguments"].(m)["x-delivery-limit"] = 6 }), "kuyruk skymail.core: canlıdaki özellikleri"},
-		"exchange özelliği":     {canli(func(d m) { sec(d, "exchanges", "core.events")["type"] = "fanout" }), "exchange core.events: canlıdaki özellikleri"},
-		"policy tanımı":         {canli(func(d m) { sec(d, "policies", "consumers")["definition"].(m)["max-length"] = 1 }), "policy consumers: canlıdaki özellikleri"},
-		"policy önceliği":       {canli(func(d m) { sec(d, "policies", "consumers")["priority"] = 1 }), "policy consumers: canlıdaki özellikleri"},
-		"vhost yok":             {canli(func(d m) { d["vhosts"] = l{} }), "vhost yok"},
-		"vhost kuyruk türü":     {canli(func(d m) { sec(d, "vhosts", "skylab")["metadata"] = m{"default_queue_type": "classic"} }), "varsayılan kuyruk türü"},
-		"yönetim etiketi":       {canli(func(d m) { sec(d, "users", "core_a")["tags"] = l{"administrator"} }), "core (a): servis girişinin yönetim etiketi var"},
-		"nesne açma izni":       {canli(func(d m) { d["permissions"].(l)[1].(m)["configure"] = ".*" }), "nesne açma izni"},
-		"policy daralır":        {dosya(func(t, _ m) { sec(t, "policies", "consumers")["pattern"] = `^skymail\.[a-z]+$` }), "policy consumers: yeni desen"},
-		"policy çözülemez":      {canli(func(d m) { sec(d, "policies", "consumers")["pattern"] = `^(?!x)[a-z]+\.[a-z]+$` }), "policy consumers: yeni desen"},
-		"izin daralır":          {dosya(func(_, k m) { sec(k, "kullanicilar", "core")["izin"].(m)["write"] = "^$" }), "core (a) yazma izni daralıyor"},
-		"konu izni daralır":     {dosya(func(_, k m) { sec(k, "kullanicilar", "core")["konu_izinleri"].(l)[0].(m)["write"] = `^core\.member\.` }), "core.events yazma konusu daralıyor"},
-		"konu izni kaldırılır":  {dosya(func(_, k m) { sec(k, "kullanicilar", "core")["konu_izinleri"] = l{} }), "tanımda olmayan izin: 2"},
-		"konu izni sonradan":    {canli(func(d m) { d["topic_permissions"] = l{} }), "eklemek erişimi daraltır"},
-		"dosyadan çıkan bağ":    {dosya(func(t, _ m) { t["bindings"] = t["bindings"].(l)[:3] }), "tanımda olmayan bağ: 1"},
-		"dosyadan çıkan servis": {dosya(func(_, k m) { k["kullanicilar"] = k["kullanicilar"].(l)[1:] }), "tanımda olmayan kullanıcı: 2"},
+		"kuyruk özelliği":        {canli(func(d m) { sec(d, "queues", "skymail.core")["arguments"].(m)["x-delivery-limit"] = 6 }), "kuyruk skymail.core: canlıdaki özellikleri"},
+		"exchange özelliği":      {canli(func(d m) { sec(d, "exchanges", "core.events")["type"] = "fanout" }), "exchange core.events: canlıdaki özellikleri"},
+		"policy tanımı":          {canli(func(d m) { sec(d, "policies", "consumers")["definition"].(m)["max-length"] = 1 }), "policy consumers: canlıdaki özellikleri"},
+		"policy önceliği":        {canli(func(d m) { sec(d, "policies", "consumers")["priority"] = 1 }), "policy consumers: canlıdaki özellikleri"},
+		"vhost yok":              {canli(func(d m) { d["vhosts"] = l{} }), "vhost yok"},
+		"vhost kuyruk türü":      {canli(func(d m) { sec(d, "vhosts", "skylab")["metadata"] = m{"default_queue_type": "classic"} }), "varsayılan kuyruk türü"},
+		"yönetim etiketi":        {canli(func(d m) { sec(d, "users", "core_a")["tags"] = l{"administrator"} }), "core (a): servis girişinin yönetim etiketi var"},
+		"nesne açma izni":        {canli(func(d m) { d["permissions"].(l)[1].(m)["configure"] = ".*" }), "nesne açma izni"},
+		"policy daralır":         {dosya(func(t, _ m) { sec(t, "policies", "consumers")["pattern"] = `^skymail\.[a-z]+$` }), "policy consumers: yeni desen"},
+		"policy çözülemez":       {canli(func(d m) { sec(d, "policies", "consumers")["pattern"] = `^(?!x)[a-z]+\.[a-z]+$` }), "policy consumers: yeni desen"},
+		"policy başka anlaşılır": {canli(func(d m) { sec(d, "policies", "consumers")["pattern"] = `^skymail\.core{0}$` }), "policy consumers: yeni desen"},
+		"izin daralır":           {dosya(func(_, k m) { sec(k, "kullanicilar", "core")["izin"].(m)["write"] = "^$" }), "core (a) yazma izni daralıyor"},
+		"konu izni daralır":      {dosya(func(_, k m) { sec(k, "kullanicilar", "core")["konu_izinleri"].(l)[0].(m)["write"] = `^core\.member\.` }), "core.events yazma konusu daralıyor"},
+		"konu izni kaldırılır":   {dosya(func(_, k m) { sec(k, "kullanicilar", "core")["konu_izinleri"] = l{} }), "tanımda olmayan izin: 2"},
+		"konu izni sonradan":     {canli(func(d m) { d["topic_permissions"] = l{} }), "eklemek erişimi daraltır"},
+		"dosyadan çıkan bağ":     {dosya(func(t, _ m) { t["bindings"] = t["bindings"].(l)[:3] }), "tanımda olmayan bağ: 1"},
+		"dosyadan çıkan servis":  {dosya(func(_, k m) { k["kullanicilar"] = k["kullanicilar"].(l)[1:] }), "tanımda olmayan kullanıcı: 2"},
 		"var olana policy": {dosya(func(t, _ m) {
 			ekle(t, "policies", m{"vhost": "skylab", "name": "yeni", "pattern": `^unrouted$`, "apply-to": "queues", "priority": 0, "definition": m{"max-length": 1}})
 		}), "var olan unrouted üzerinde geçerli policy değişir"},
@@ -328,25 +343,26 @@ func TestFarktaDurur(t *testing.T) {
 			d := uygulanmis(t)
 			d.s.t = t
 			x.boz(d)
-			_, err := d.Planla(t.Context(), d.girdi(commit1))
-			if err == nil || !strings.Contains(err.Error(), x.beklenen) {
-				t.Fatalf("hata %q içermeli: %v", x.beklenen, err)
-			}
-			if err := d.Uygula(t.Context(), d.girdi(commit1), motor.Plan{Motor: d.Ad(), Bos: true}); err == nil {
-				t.Error("Uygula durmalı")
+			p := d.durdu(t, x.beklenen)
+			for _, onay := range []motor.Plan{p, {Motor: d.Ad(), Bos: true}} {
+				if err := d.Uygula(t.Context(), d.girdi(commit1), onay); !errors.Is(err, motor.ErrDurdu) {
+					t.Errorf("Uygula ErrDurdu dönmeli: %v", err)
+				}
 			}
 			if len(d.s.yazimlar) > 0 {
 				t.Errorf("hiçbir şey yazılmamalı: %v", d.s.yazimlar)
 			}
-			// Drift aynı farkı herkese açık satırda gösterir; broker'da bulunan adlar yalnız sunucu günlüğünde.
-			p, err := d.Drift(t.Context(), d.girdi(commit1))
-			if err != nil || p.Bos || !strings.Contains(iletiler(p), "KALDI ") || !strings.Contains(iletiler(p), x.beklenen) {
-				t.Errorf("drift farkı göstermeli: %v\n%s", err, iletiler(p))
+			if q, err := d.Drift(t.Context(), d.girdi(commit1)); err != nil || q.Ozet() != p.Ozet() {
+				t.Errorf("drift aynı farkı göstermeli: %v", err)
 			}
+			// Broker'da bulunan adlar yalnız sunucu günlüğünde.
 			if strings.Contains(iletiler(p), yabanci) || strings.Contains(iletiler(p), rapor.GizliIleti) {
 				t.Errorf("public satır: %s", iletiler(p))
 			}
-			if strings.Contains(err2(d.Planla(t.Context(), d.girdi(commit1)))+d.gunluk.String(), parolaOzeti) {
+			if strings.HasPrefix(ad, "fazla") && !strings.Contains(d.gunluk.String(), yabanci) {
+				t.Errorf("yabancı ad sunucu günlüğünde olmalı: %s", d.gunluk.String())
+			}
+			if strings.Contains(string(p.Ham)+d.gunluk.String(), parolaOzeti) {
 				t.Error("parametrenin değeri okunmamalı")
 			}
 		})
@@ -408,33 +424,52 @@ func TestSilme(t *testing.T) {
 
 	t.Run("yalnız dosyadan çıkarmak silmez", func(t *testing.T) {
 		d := uygulanmis(t, func(t, _ m) { cikar(t) })
-		if _, err := d.Planla(t.Context(), d.girdi(commit1)); err == nil || !strings.Contains(err.Error(), "tanımda olmayan kuyruk: 1 skymail.core.dlq") {
-			t.Errorf("durmalı: %v", err)
+		d.durdu(t, "tanımda olmayan kuyruk: 1\n")
+		if !strings.Contains(d.gunluk.String(), "tanımda olmayan kuyruk: 1 skymail.core.dlq") {
+			t.Errorf("adı sunucu günlüğünde olmalı: %s", d.gunluk.String())
 		}
 	})
 	t.Run("kuyruğun bağı da yazılmalı", func(t *testing.T) {
 		d := uygulanmis(t, func(t, _ m) { cikar(t); t["silinecek"].(m)["queues"] = l{"skymail.core.dlq"} })
-		if _, err := d.Planla(t.Context(), d.girdi(commit1)); err == nil || !strings.Contains(err.Error(), "tanımda olmayan bağ: 1") {
-			t.Errorf("durmalı: %v", err)
-		}
+		d.durdu(t, "tanımda olmayan bağ: 1")
 	})
 	silinecek := func(t, _ m) {
 		cikar(t)
 		t["silinecek"] = m{"queues": l{"skymail.core.dlq"}, "bindings": l{eski}}
 	}
-	t.Run("dolu kuyrukta durur", func(t *testing.T) {
-		d := uygulanmis(t, silinecek)
-		d.s.dolu["skymail.core.dlq"] = 0
-		if _, err := d.Planla(t.Context(), d.girdi(commit1)); err == nil || !strings.Contains(err.Error(), "silinecek kuyrukta mesaj ya da tüketici var") {
-			t.Errorf("durmalı: %v", err)
+	t.Run("boş olduğu kesin olmayan kuyrukta durur", func(t *testing.T) {
+		for ad, boz := range map[string]func(s *sahte){
+			"mesaj":              func(s *sahte) { s.dolu["skymail.core.dlq"] = 0 },
+			"tüketici":           func(s *sahte) { s.bozuk = map[string]m{"skymail.core.dlq": {"consumers": 1}} },
+			"çalışmıyor":         func(s *sahte) { s.bozuk = map[string]m{"skymail.core.dlq": {"state": "minority"}} },
+			"mesaj ölçülmedi":    func(s *sahte) { s.bozuk = map[string]m{"skymail.core.dlq": {"messages": ""}} },
+			"tüketici ölçülmedi": func(s *sahte) { s.bozuk = map[string]m{"skymail.core.dlq": {"consumers": nil}} },
+			"listede yok":        func(s *sahte) { s.bozuk = map[string]m{"skymail.core.dlq": {"name": "baska"}} },
+		} {
+			d := uygulanmis(t, silinecek)
+			boz(d.s)
+			if p := d.durdu(t, "silinecek kuyruk boş değil ya da ölçülemiyor: skymail.core.dlq"); !errors.Is(d.Uygula(t.Context(), d.girdi(commit1), p), motor.ErrDurdu) || len(d.s.yazimlar) > 0 {
+				t.Errorf("%s: hiçbir şey silinmemeli: %v", ad, d.s.yazimlar)
+			}
+		}
+	})
+	t.Run("biri doluysa ailenin hiçbiri silinmez", func(t *testing.T) {
+		d := uygulanmis(t, func(t, k m) {
+			t["queues"] = t["queues"].(l)[:1]
+			t["silinecek"] = m{"queues": l{"skymail.core", "skymail.core.dlq"}, "bindings": t["bindings"].(l)[1:]}
+			t["bindings"] = t["bindings"].(l)[:1]
+		})
+		d.s.dolu["skymail.core.dlq"] = d.s.gecen + 5*time.Second
+		if err := d.uygula(t, commit1); err == nil || errors.Is(err, motor.ErrDurdu) || slices.Contains(d.s.yazimlar, "kuyruk-sil") {
+			t.Errorf("iki kuyruk da kalmalı: %v, %v", err, d.s.yazimlar)
 		}
 	})
 	t.Run("sayısı geç görünen mesajda durur", func(t *testing.T) {
 		// Broker sayıyı beş saniyede bir tazeler: onaydan sonra gelen mesaj ilk sayımda görünmez.
 		d := uygulanmis(t, silinecek)
 		d.s.dolu["skymail.core.dlq"] = d.s.gecen + 5*time.Second
-		if err := d.uygula(t, commit1); err == nil || slices.Contains(d.s.yazimlar, "kuyruk-sil") {
-			t.Errorf("kuyruk silinmemeli: %v, %v", err, d.s.yazimlar)
+		if err := d.uygula(t, commit1); err == nil || errors.Is(err, motor.ErrDurdu) || slices.Contains(d.s.yazimlar, "kuyruk-sil") {
+			t.Errorf("kuyruk silinmemeli; bağları silindiği için ErrDurdu değil: %v, %v", err, d.s.yazimlar)
 		}
 	})
 	t.Run("yazılan silinir, ikinci kez aranmaz", func(t *testing.T) {
@@ -457,7 +492,7 @@ func TestProductionSandboxuBekler(t *testing.T) {
 	s, p := kur(t, Sandbox, dz, durum), kur(t, Production, dz, durum)
 	durmali := func(ne, commit string) {
 		t.Helper()
-		if err := p.uygula(t, commit); err == nil || !strings.Contains(err.Error(), "sandbox'a başarıyla uygulanmadı") || len(p.s.yazimlar) > 0 {
+		if err := p.uygula(t, commit); !errors.Is(err, motor.ErrDurdu) || !strings.Contains(err.Error(), "sandbox'a başarıyla uygulanmadı") || len(p.s.yazimlar) > 0 {
 			t.Fatalf("%s: production durmalı: %v, %v", ne, err, p.s.yazimlar)
 		}
 	}
@@ -527,6 +562,29 @@ func TestCanliyaYansimazsaHata(t *testing.T) {
 	}
 }
 
+// Uygulama sürerken broker'a elle bir şey eklenirse uygulama başarılı sayılmaz.
+func TestUygularkenYabanciNesne(t *testing.T) {
+	d := kur(t, Sandbox, depo(t), t.TempDir())
+	d.s.yazinca = func(string) {
+		d.s.sil("queues", func(q m) bool { return q["name"] == "yabanci" })
+		ekle(d.s.durum, "queues", yeniKuyruk("yabanci"))
+	}
+	if err := d.uygula(t, commit1); err == nil || errors.Is(err, motor.ErrDurdu) || !strings.Contains(err.Error(), "tanımda olmayan kuyruk: 1 yabanci") {
+		t.Errorf("hata olmalı: %v", err)
+	}
+}
+
+// Satırları aynı olsa da başka bir sapma başka bir plandır.
+func TestDurmaNedeniOzete(t *testing.T) {
+	d := uygulanmis(t)
+	ekle(d.s.durum, "queues", yeniKuyruk("bir"))
+	p := d.durdu(t, "tanımda olmayan kuyruk: 1")
+	sec(d.s.durum, "queues", "bir")["name"] = "iki"
+	if q := d.durdu(t, "tanımda olmayan kuyruk: 1"); q.Ozet() == p.Ozet() {
+		t.Error("yabancı nesnenin adı özete girmeli")
+	}
+}
+
 // Motor kapalı gelir: yazma anahtarı ve kapı ayrıca verilmeden broker'a hiçbir şey gitmez.
 func TestKapaliykenYazmaz(t *testing.T) {
 	if y := Yeni(Production); y.Yaz || y.Kapi != nil {
@@ -538,6 +596,7 @@ func TestKapaliykenYazmaz(t *testing.T) {
 		"kapı bekletiyor":     func(d *duzen, _ *motor.Plan) { d.Kapi = func(context.Context) error { return errors.New("rotasyon") } },
 		"onay başka plana":    func(_ *duzen, o *motor.Plan) { o.Ham = append(o.Ham, ' ') },
 		"onaydan sonra fark":  func(d *duzen, _ *motor.Plan) { ekle(d.s.durum, "queues", yeniKuyruk("unrouted")) },
+		"onaydan sonra durdu": func(d *duzen, _ *motor.Plan) { ekle(d.s.durum, "queues", yeniKuyruk("yabanci")) },
 		"durum dizini yok":    func(d *duzen, _ *motor.Plan) { d.Durum = "" },
 		"iki broker kabı":     func(d *duzen, _ *motor.Plan) { d.Komut = ikiKap(d.s) },
 		"tanımlar okunamıyor": func(d *duzen, _ *motor.Plan) { d.s.hata["export"] = errors.New("exit status 1") },
@@ -617,10 +676,36 @@ func TestDepodakiTanimlarinSatirlari(t *testing.T) {
 			}
 		}
 	}
-	m := Yeni(Sandbox)
-	p, err := m.plan(&fark{satirlar: slices.Repeat([]string{"x"}, 100)})
-	if err != nil || len(p.Satirlar) != enCokSatir+1 {
-		t.Errorf("özet %d satırla sınırlı olmalı: %d, %v", enCokSatir, len(p.Satirlar), err)
+}
+
+// Uzun özet kesilir ama silmeler hiç kesilmez ve en baştadır.
+func TestOzetteSilmelerKesilmez(t *testing.T) {
+	d := depodan(t, Production)
+	c := canli{Vhostlar: []canliVhost{{Ad: d.Vhost, KuyrukTuru: kuyrukTuru}}, topoloji: d.Topoloji}
+	// Bütün kuyruklar ve bağlar silinecek, bir o kadar da yeni kuyruk eklenecek.
+	bos := tanim{Vhost: d.Vhost, Topoloji: topoloji{Exchanges: d.Topoloji.Exchanges}, Silinecek: silinecek{Baglar: d.Topoloji.Baglar}}
+	c.Policyler = nil
+	for _, q := range d.Topoloji.Kuyruklar {
+		bos.Silinecek.Kuyruklar = append(bos.Silinecek.Kuyruklar, q.Ad)
+		q.Ad = "yeni." + q.Ad
+		bos.Topoloji.Kuyruklar = append(bos.Topoloji.Kuyruklar, q)
+	}
+	f := karsilastir(bos, c, nil)
+	p, err := Yeni(Production).plan(f)
+	if err != nil || p.Durdu {
+		t.Fatalf("durmamalı: %v %v", err, f.nedenler)
+	}
+	silme := len(d.Topoloji.Kuyruklar) + len(d.Topoloji.Baglar)
+	if len(p.Satirlar) != silme+enCokSatir+1 {
+		t.Fatalf("%d satır, %d olmalı", len(p.Satirlar), silme+enCokSatir+1)
+	}
+	for i, s := range p.Satirlar {
+		if strings.Contains(s.Ileti, "SİLİNİR") != (i < silme) {
+			t.Errorf("%d. satır: %s", i, s.Ileti)
+		}
+	}
+	if son := p.Satirlar[len(p.Satirlar)-1].Ileti; son != fmt.Sprintf("%d satır daha; tamamı sunucudaki planda", len(d.Topoloji.Kuyruklar)-enCokSatir) {
+		t.Errorf("son satır: %s", son)
 	}
 }
 
@@ -633,7 +718,5 @@ func TestYonetimDosyasi(t *testing.T) {
 		t.Error("herkesin yazabildiği dosya reddedilmeli")
 	}
 	d.YonetimDosyasi += ".yok"
-	if _, err := d.Planla(t.Context(), d.girdi(commit1)); err == nil || !strings.Contains(err.Error(), "tanımda olmayan kullanıcı: 1") {
-		t.Errorf("dosya yoksa yönetim kullanıcısı tanınmaz: %v", err)
-	}
+	d.durdu(t, "tanımda olmayan kullanıcı: 1") // dosya yoksa yönetim kullanıcısı tanınmaz
 }

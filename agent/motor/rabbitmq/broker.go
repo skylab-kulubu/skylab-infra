@@ -27,7 +27,10 @@ func kos(ctx context.Context, argv []string, girdi io.Reader, cikti, hata io.Wri
 
 const (
 	komutSuresi = time.Minute
-	enCokCikti  = 16 << 20
+	// ctlSuresi rabbitmqctl'in kendi süresidir (saniye), komutSuresi'nden kısa: docker istemcisi kesilince kabın içindeki
+	// rabbitmqctl arkada sürmesin.
+	ctlSuresi  = "45"
+	enCokCikti = 16 << 20
 )
 
 // broker bir ortamın RabbitMQ kabıyla docker üzerinden konuşur: ağdan bağlanmaz, parola bilmez.
@@ -147,7 +150,7 @@ func (b broker) ctl(ctx context.Context, k kap, girdi []byte, ayrinti bool, arg 
 	if girdi != nil {
 		on = append(on, "-i")
 	}
-	return b.docker(ctx, girdi, ayrinti, append(append(on, k.kimlik, "rabbitmqctl", "-q"), arg...)...)
+	return b.docker(ctx, girdi, ayrinti, append(append(on, k.kimlik, "rabbitmqctl", "-q", "--timeout", ctlSuresi), arg...)...)
 }
 
 // oku canlı tanımları okur; hiçbir şey yazmaz.
@@ -190,43 +193,38 @@ func (b broker) bagSil(ctx context.Context, k kap, x bag) error {
 	return err
 }
 
-// dolu verilen kuyruklardan mesajı ya da tüketicisi olanları verir.
+// dolu verilen kuyruklardan boş olduğu kesin olmayanları verir: mesajı ya da tüketicisi olan, çalışmayan (state running
+// değil), sayısı ölçülmemiş ya da listede hiç görünmeyen.
 func (b broker) dolu(ctx context.Context, k kap, vhost string, adlar []string) ([]string, error) {
-	out, err := b.ctl(ctx, k, nil, true, "list_queues", "-p", vhost, "--formatter", "json", "name", "messages", "consumers")
+	out, err := b.ctl(ctx, k, nil, true, "list_queues", "-p", vhost, "--formatter", "json", "name", "state", "messages", "consumers")
 	if err != nil {
 		return nil, err
 	}
 	var l []struct {
-		Ad          string `json:"name"`
-		Mesaj       *int   `json:"messages"`
-		Tuketiciler *int   `json:"consumers"`
+		Ad    string `json:"name"`
+		Durum string `json:"state"`
+		// Ölçülmemiş sayı boş metin olarak gelir.
+		Mesaj       json.RawMessage `json:"messages"`
+		Tuketiciler json.RawMessage `json:"consumers"`
 	}
 	if err := json.Unmarshal(out, &l); err != nil {
 		return nil, errors.New("kuyruk sayıları okunamadı")
 	}
 	bos := map[string]bool{}
 	for _, q := range l {
-		bos[q.Ad] = q.Mesaj != nil && q.Tuketiciler != nil && *q.Mesaj == 0 && *q.Tuketiciler == 0
+		bos[q.Ad] = q.Durum == "running" && string(q.Mesaj) == "0" && string(q.Tuketiciler) == "0"
 	}
 	var d []string
 	for _, ad := range adlar {
-		if !bos[ad] { // sayısı okunamayan kuyruk da dolu sayılır
+		if !bos[ad] {
 			d = append(d, ad)
 		}
 	}
 	return d, nil
 }
 
-// kuyrukSil boş ve tüketicisi olmayan kuyruğu siler. Quorum kuyrukta rabbitmqctl'in "yalnız boşsa" seçeneği yoktur; hemen
-// önce sayılır.
+// kuyrukSil kuyruğu siler. Quorum kuyrukta rabbitmqctl'in "yalnız boşsa" seçeneği yoktur; boş olduğuna çağıran bakar (dolu).
 func (b broker) kuyrukSil(ctx context.Context, k kap, vhost, ad string) error {
-	d, err := b.dolu(ctx, k, vhost, []string{ad})
-	if err != nil {
-		return err
-	}
-	if len(d) > 0 {
-		return errors.New("kuyrukta mesaj ya da tüketici var: " + ad)
-	}
-	_, err = b.ctl(ctx, k, nil, true, "delete_queue", "-p", vhost, ad)
+	_, err := b.ctl(ctx, k, nil, true, "delete_queue", "-p", vhost, ad)
 	return err
 }

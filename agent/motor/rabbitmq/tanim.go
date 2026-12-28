@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"regexp/syntax"
 	"slices"
 	"strings"
 )
@@ -337,7 +336,7 @@ func (d *denetci) silinecek(t tanim) {
 }
 
 func (d *denetci) desen(nerede, desen string) {
-	_, err := syntax.Parse(desen, syntax.Perl)
+	_, err := desenOku(desen)
 	d.kosul(err == nil && desen != "", "%s: deseni boş ya da geçersiz", nerede)
 }
 

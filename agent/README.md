@@ -295,7 +295,7 @@ ayar kaydında planı yeniden hesaplayıp onaylananla karşılaştırır (uygula
 Ayar planı ve ayar kayıtlarında ajan şunları yapar (`motor/tofu`, `icerik`):
 
 1. **İçerik**: kaydın commit'inin arşivini GitHub'dan alır. Arşivin taşıdığı commit kimliği kaydınkiyle aynı olmalı;
-   yalnız ayar dizinleri (`tofu/`) açılır, yalnız düz dosya ve dizin, `..` ve mutlak yol yok, boyut sınırlı. Yarım açılmış
+   yalnız ayar dizinleri (`tofu/`, `rabbitmq/`) açılır, yalnız düz dosya ve dizin, `..` ve mutlak yol yok, boyut sınırlı. Yarım açılmış
    içerik motora verilmez. GitHub'a o an ulaşılamazsa bir saat beklenir.
 2. **Denetim**: CI'daki güvenlik kuralları (`motor/tofu/denetim`) aynı commit'te yeniden koşar; bulgu varsa OpenTofu hiç
    başlatılmaz.
