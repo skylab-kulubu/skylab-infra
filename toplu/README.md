@@ -1,8 +1,8 @@
 # Toplu yayın
 
 [Toplu yayın iş akışı](../.github/workflows/toplu-yayin.yml) seçilen tek bir
-ürün için bir plan hazırlar. Bugün `skymail-frontend` ve
-[göç taşıyan](#göçlü-ürün) `skynotify-backend`, `core-backend` ve `account-center` seçilebilir. İnsan onayından sonra aynı kaynağı yeniden denetler. Yazma açıksa ardından [yayımlar](#gerçek-yayın), kapalıysa
+ürün için bir plan hazırlar. Bugün göçsüz `skymail-frontend` ve
+`skynotify-frontend` ile [göç taşıyan](#göçlü-ürün) `skynotify-backend`, `core-backend` ve `account-center` seçilebilir. İnsan onayından sonra aynı kaynağı yeniden denetler. Yazma açıksa ardından [yayımlar](#gerçek-yayın), kapalıysa
 (gölge) dağıtım kaydının taslağını bellekte kurup durur.
 
 ## Anahtarlar
@@ -207,7 +207,11 @@ ve denetimi. Çoğu ürün `checks.yml` ve `ghcr.yml` ile ortak imaj akışını
 Production'daki yerini [ajanın kataloğu](../agent/politika/politika.go) söyler. Ad
 iki tabloda ve iş akışının `urunler` seçeneklerinde aynıdır.
 
-Dört ürünün planı, kanıt özeti ve onay metni bütünüyle `toplu/kaynak/testdata` altında sabittir. Yeni bir ürün eklemek onları
+`skynotify-frontend`in iki işi hattın dışındadır: yönetim panelindeki modülü ayrı imajdır ve
+[kendi kaydıyla](../panelmodul/README.md) terfi eder, bildirim şablonlarını ürünün `seed-templates.yml` akışı yazar. Şablon
+değiştiren bir yayından sonra o akış elle başlatılır.
+
+`skymail-frontend` ile göçlü üç ürünün planı, kanıt özeti ve onay metni bütünüyle `toplu/kaynak/testdata` altında sabittir. Yeni bir ürün eklemek onları
 değiştirmemeli. Ajan sürümü ya da onay metni bilerek değiştiyse dosyalar
 `go test ./toplu/kaynak -run Altin -altin-yaz` ile yeniden yazılır.
 
