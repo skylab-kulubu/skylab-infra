@@ -11,6 +11,10 @@ uygulanmadı. Yazma uçları kapalıdır: ajan, içe aktarmadan başka bir şey 
 isteği geçirmez. Topluluk sağlayıcısının 0.8.0 sürümü var olan uygulamaları sıfır farkla içe aktaramadığı için kulübün
 çatalı kullanılır.
 
+**Ajanın yeni sürümü çıkarken ya da ajan bir yayını yürütürken `tofu/**` değişikliği birleştirilmez.** Birleştirme hemen
+bir plan kaydı açar; kayıt, o an kurulu olan ajanın gömülü kurallarıyla okunur ve süren işin arasına girer. Önce ajan
+sürümü sunucuya kurulur ve süren yayın biter, sonra ayar PR'ı birleşir.
+
 ## Kök modüller
 
 Her kök modül ayrı bir state ve ayrı bir şifreleme anahtarı demektir. Kökler, sağlayıcılar (sürüm ve dosya özetiyle) ve
@@ -66,7 +70,8 @@ Paylaşılan modüller yalnız `tofu/moduller/<ad>` altında olur ve yerel yolda
   uzak modül kaynağı.
 - Public depoya yazılmayan değerler (köken adresi, IP aralığı, kişi e-postası gibi) `sensitive` değişkendir; değeri
   sunucudaki yerel değişken dosyasında durur (`/etc/skylab-infra/yerel.tfvars`). Dokploy kimlikleri de böyledir: `import`
-  bloğunun `id` alanı ve Dokploy kaynaklarının `…_id` alanları düz yazılamaz, `var.<ad>` olur. Dosyada değeri olmayan
+  bloğunun `id` alanı ile Dokploy kaynaklarının ve modül çağrılarının `…_id`, `…_ids` alanları düz yazılamaz, `var.<ad>`
+  olur; belgede ve yorumda da kimlik bulunmaz. Dosyada değeri olmayan
   değişken varken plan düşer.
 
 ## Yerelde denetim

@@ -15,6 +15,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -82,7 +83,7 @@ var yasakIslevler = []string{"pathexpand", "templatefile", "templatestring", "fi
 // Denetle depo kökündeki (depo) tofu/ dizinini denetler. Bulgular dosya ve satır sırasıyla döner; hata yalnız dosya
 // sistemi okunamadığında döner.
 func Denetle(depo string) ([]Bulgu, error) {
-	d := &denetci{depo: depo, kokler: map[string]*kokDurumu{}}
+	d := &denetci{depo: depo, kokler: map[string]*kokDurumu{}, moduller: map[string]*modulDurumu{}}
 	for _, k := range sabitler.Kokler {
 		d.kokler[k.Dizin] = &kokDurumu{kok: k}
 	}
@@ -154,9 +155,39 @@ type denetci struct {
 	depo     string
 	kokler   map[string]*kokDurumu
 	bulgular []Bulgu
+	// moduller: modül dizini → kimlik taşıyan ve varsayılanı olan değişkenler; cagrilar: bütün modül çağrıları.
+	moduller map[string]*modulDurumu
+	cagrilar []modulCagrisi
+}
+
+type modulDurumu struct {
+	kimlik     map[string]bool
+	varsayilan map[string]int // değişken adı → satır
+	dosyalar   map[string]string
+}
+
+type modulCagrisi struct {
+	dosya, hedef string
+	kok          *kokDurumu
+	govde        *hclsyntax.Body
+}
+
+func (d *denetci) modul(dz string) *modulDurumu {
+	m := d.moduller[dz]
+	if m == nil {
+		m = &modulDurumu{kimlik: map[string]bool{}, varsayilan: map[string]int{}, dosyalar: map[string]string{}}
+		d.moduller[dz] = m
+	}
+	return m
 }
 
 func (d *denetci) ekle(dosya string, satir int, kural, ileti string) {
+	// Bir iç kimliği birden çok denetim görebilir; satır başına bir bulgu yeter.
+	if kural == KuralIcKimlik && satir > 0 && slices.ContainsFunc(d.bulgular, func(b Bulgu) bool {
+		return b.Kural == kural && b.Dosya == dosya && b.Satir == satir
+	}) {
+		return
+	}
 	d.bulgular = append(d.bulgular, Bulgu{Dosya: dosya, Satir: satir, Kural: kural, Ileti: ileti})
 }
 
@@ -190,6 +221,11 @@ func (d *denetci) dosya(goreli, tam string) error {
 	}
 	switch {
 	case strings.HasSuffix(ad, ".md"):
+		b, err := os.ReadFile(tam)
+		if err != nil {
+			return err
+		}
+		d.kimlikGibi(goreli, b)
 		return nil
 	case ad == ".terraform.lock.hcl":
 		k, _ := d.kokBul(goreli)
@@ -221,6 +257,7 @@ func (d *denetci) dosya(goreli, tam string) error {
 	if err != nil {
 		return err
 	}
+	d.kimlikGibi(goreli, b)
 	f, diags := hclsyntax.ParseConfig(b, goreli, hcl.InitialPos)
 	if diags.HasErrors() {
 		for _, x := range diags {
@@ -264,9 +301,9 @@ func (d *denetci) govde(dosya string, g *hclsyntax.Body, k *kokDurumu, modul boo
 		case "resource", "data":
 			d.kaynakBlogu(dosya, b, k)
 		case "module":
-			d.modulBlogu(dosya, b)
+			d.modulBlogu(dosya, b, k)
 		case "variable":
-			d.degiskenBlogu(b, k)
+			d.degiskenBlogu(dosya, b, k)
 		case "import":
 			// İçe aktarma hedefinin türü de kökün izin listesinden geçer (ajan yapılandırma üretmez; yine de hedef türü
 			// açıkça sınırlı).
@@ -283,7 +320,10 @@ func (d *denetci) govde(dosya string, g *hclsyntax.Body, k *kokDurumu, modul boo
 					d.ekle(dosya, satirOf(a.SrcRange), KuralKaynak, "import hedefi "+tur+": kökün izinli türler listesinde değil")
 				}
 				if id, ok := b.Body.Attributes["id"]; ok && strings.HasPrefix(tur, "dokploy_") {
-					d.icKimlik(dosya, "import", "id", id, k)
+					d.icKimlik(dosya, "import id", id.Expr, k)
+				}
+				if a, ok := b.Body.Attributes["identity"]; ok {
+					d.ekle(dosya, satirOf(a.SrcRange), KuralIcKimlik, "import identity yasak; id = var.<ad> kullanılır")
 				}
 			}
 		case "check":
@@ -299,6 +339,7 @@ func (d *denetci) govde(dosya string, g *hclsyntax.Body, k *kokDurumu, modul boo
 		}
 		d.icBloklar(dosya, b.Body)
 		d.ifadeler(dosya, b.Body)
+		d.duzKimlikler(dosya, b.Body)
 	}
 }
 
@@ -533,11 +574,7 @@ func (d *denetci) kaynakBlogu(dosya string, b *hclsyntax.Block, k *kokDurumu) {
 		d.ekle(dosya, satirOf(b.TypeRange), KuralImaj, tur+": docker_image ve lifecycle { ignore_changes = [docker_image] } zorunlu (imajı yayın değiştirir); Docker uygulaması değilse source_type sabit yazılır")
 	}
 	if strings.HasPrefix(tur, "dokploy_") {
-		for ad, a := range b.Body.Attributes {
-			if strings.HasSuffix(ad, "_id") {
-				d.icKimlik(dosya, tur, ad, a, k)
-			}
-		}
+		d.kimlikAlanlari(dosya, tur, b.Body, k)
 	}
 	if a, ok := b.Body.Attributes["provider"]; ok {
 		if t, diags := hcl.AbsTraversalForExpr(a.Expr); diags.HasErrors() || !izinliTur(t.RootName()) {
@@ -546,24 +583,130 @@ func (d *denetci) kaynakBlogu(dosya string, b *hclsyntax.Block, k *kokDurumu) {
 	}
 }
 
-// icKimlik, Dokploy'un iç kimliğinin (uygulama, ortam, kayıt …) herkese açık depoda düz yazılmasını yasaklar. Değer
-// kökte var.<ad> ya da nonsensitive(var.<ad>) olur, başka bir kaynağın kimliği (dokploy_….id) da olabilir. Modülde
-// değişkenin gizliliğini kök denetler; burada yalnız düz değer yasaktır.
-func (d *denetci) icKimlik(dosya, blok, ad string, a *hclsyntax.Attribute, k *kokDurumu) {
-	ifade := a.Expr
+// Dokploy'un iç kimlikleri (uygulama, ortam, kayıt …) herkese açık depoya yazılmaz. Değer kökte var.<ad> ya da
+// nonsensitive(var.<ad>) olur, başka bir kaynağın kimliği (dokploy_….id) de olabilir; kökteki değişken gizlidir ve
+// varsayılanı yoktur. Aynı kural modül çağrılarında ve "_ids" listelerinin öğelerinde de geçerlidir.
+
+const kimlikIletisi = ": kimlik depoya yazılmaz; var.<ad> olur, değeri sunucudaki yerel değişken dosyasındadır"
+
+func kimlikAdi(ad string) bool { return strings.HasSuffix(ad, "_id") || strings.HasSuffix(ad, "_ids") }
+
+// kimlikAlanlari gövdenin (iç bloklar dahil) "_id" ve "_ids" alanlarını denetler.
+func (d *denetci) kimlikAlanlari(dosya, blok string, g *hclsyntax.Body, k *kokDurumu) {
+	for ad, a := range g.Attributes {
+		if kimlikAdi(ad) {
+			d.icKimlik(dosya, blok+" "+ad, a.Expr, k)
+		}
+	}
+	for _, b := range g.Blocks {
+		d.kimlikAlanlari(dosya, blok, b.Body, k)
+	}
+}
+
+func (d *denetci) icKimlik(dosya, yer string, e hclsyntax.Expression, k *kokDurumu) {
+	if l, ok := e.(*hclsyntax.TupleConsExpr); ok {
+		for _, x := range l.Exprs {
+			d.icKimlik(dosya, yer, x, k)
+		}
+		return
+	}
+	ifade := e
 	if c, ok := ifade.(*hclsyntax.FunctionCallExpr); ok && c.Name == "nonsensitive" && len(c.Args) == 1 {
 		ifade = c.Args[0]
 	}
 	t, diags := hcl.AbsTraversalForExpr(ifade)
 	if diags.HasErrors() || len(t) < 2 || t.RootName() != "var" && !strings.HasPrefix(t.RootName(), "dokploy_") {
-		// Başka bir uygulamaya bağlanmayan alan null yazılabilir.
-		if s, sabit := sabitMetin(a.Expr); !sabit || s != "" {
-			d.ekle(dosya, satirOf(a.SrcRange), KuralIcKimlik, blok+" "+ad+": kimlik depoya yazılmaz; var.<ad> olur, değeri sunucudaki yerel değişken dosyasındadır")
+		// Başka bir kayda bağlanmayan alan null yazılabilir.
+		if !bosSabit(e) {
+			d.ekle(dosya, satirOf(e.Range()), KuralIcKimlik, yer+kimlikIletisi)
 		}
 		return
 	}
-	if v, ok := t[1].(hcl.TraverseAttr); ok && t.RootName() == "var" && k != nil {
+	v, ok := t[1].(hcl.TraverseAttr)
+	if !ok || t.RootName() != "var" {
+		return
+	}
+	if k != nil {
 		k.kimlikDegiskenleri = append(k.kimlikDegiskenleri, v.Name)
+	} else {
+		d.modul(path.Dir(dosya)).kimlik[v.Name] = true
+	}
+}
+
+// bosSabit ifadenin null ya da boş metin olduğunu söyler.
+func bosSabit(e hclsyntax.Expression) bool {
+	s, sabit := sabitMetin(e)
+	return sabit && s == ""
+}
+
+// modulKimlikleri modül çağrılarına aynı kuralı uygular: adı "_id" ya da "_ids" ile biten ya da modülün içinde kimlik
+// olarak kullandığı her değişken çağrıda da var.<ad> olur. Modül başka bir modülü çağırabildiği için yeni kimlik
+// değişkeni çıkmayana dek döner.
+func (d *denetci) modulKimlikleri() {
+	bakilan := map[*hclsyntax.Attribute]bool{}
+	for yeni := true; yeni; {
+		yeni = false
+		for _, c := range d.cagrilar {
+			for ad, a := range c.govde.Attributes {
+				if !bakilan[a] && ad != "source" && (kimlikAdi(ad) || d.modul(c.hedef).kimlik[ad]) {
+					bakilan[a], yeni = true, true
+					d.icKimlik(c.dosya, "modül çağrısı "+ad, a.Expr, c.kok)
+				}
+			}
+		}
+	}
+	for _, m := range d.moduller {
+		for ad, satir := range m.varsayilan {
+			if m.kimlik[ad] {
+				d.ekle(m.dosyalar[ad], satir, KuralIcKimlik, "kimlik taşıyan var."+ad+" modülde varsayılan taşıyamaz")
+			}
+		}
+	}
+}
+
+// duzKimlikler, hangi blokta olursa olsun (terraform_data, locals …) adı "_id" ya da "_ids" ile biten bir alana ya da
+// nesne anahtarına yazılmış sabit metni yasaklar.
+func (d *denetci) duzKimlikler(dosya string, g *hclsyntax.Body) {
+	var duz func(e hclsyntax.Expression) bool
+	duz = func(e hclsyntax.Expression) bool {
+		if l, ok := e.(*hclsyntax.TupleConsExpr); ok {
+			return slices.ContainsFunc(l.Exprs, duz)
+		}
+		s, sabit := sabitMetin(e)
+		return sabit && s != ""
+	}
+	bak := func(ad string, e hclsyntax.Expression) {
+		if kimlikAdi(ad) && duz(e) {
+			d.ekle(dosya, satirOf(e.Range()), KuralIcKimlik, ad+kimlikIletisi)
+		}
+	}
+	_ = hclsyntax.VisitAll(g, func(n hclsyntax.Node) hcl.Diagnostics {
+		switch x := n.(type) {
+		case *hclsyntax.Attribute:
+			bak(x.Name, x.Expr)
+		case *hclsyntax.ObjectConsExpr:
+			for _, o := range x.Items {
+				if ad, sabit := sabitMetin(o.KeyExpr); sabit {
+					bak(ad, o.ValueExpr)
+				}
+			}
+		}
+		return nil
+	})
+}
+
+// reKimlikGibi Dokploy'un ürettiği kimliğin biçimidir: 21 karakter, harf, rakam, "-" ve "_".
+var reKimlikGibi = regexp.MustCompile(`[A-Za-z0-9_-]+`)
+
+// kimlikGibi belgede, yorumda ya da kodda Dokploy kimliği biçiminde (büyük harf, küçük harf ve rakam karışık, tam 21
+// karakter) bir parça arar. Bulguya parçanın kendisi yazılmaz.
+func (d *denetci) kimlikGibi(dosya string, icerik []byte) {
+	for i, satir := range strings.Split(string(icerik), "\n") {
+		for _, p := range reKimlikGibi.FindAllString(satir, -1) {
+			if len(p) == 21 && strings.ContainsAny(p, "0123456789") && strings.ToLower(p) != p && strings.ToUpper(p) != p {
+				d.ekle(dosya, i+1, KuralIcKimlik, "Dokploy kimliği biçiminde metin: kimlik depoya yazılmaz")
+			}
+		}
 	}
 }
 
@@ -677,7 +820,7 @@ func turIzinli(k *kokDurumu, tur string, veri bool) bool {
 	return false
 }
 
-func (d *denetci) modulBlogu(dosya string, b *hclsyntax.Block) {
+func (d *denetci) modulBlogu(dosya string, b *hclsyntax.Block, k *kokDurumu) {
 	a, ok := b.Body.Attributes["source"]
 	if !ok {
 		d.ekle(dosya, satirOf(b.TypeRange), KuralModul, "modül kaynağı yok")
@@ -699,11 +842,23 @@ func (d *denetci) modulBlogu(dosya string, b *hclsyntax.Block) {
 	hedef := path.Clean(path.Join(path.Dir(dosya), kaynak))
 	if !strings.HasPrefix(hedef+"/", sabitler.ModulDizini+"/") || hedef == sabitler.ModulDizini {
 		d.ekle(dosya, satirOf(a.SrcRange), KuralModul, "modül kaynağı "+sabitler.ModulDizini+"/<ad> altında olmalı")
+		return
 	}
+	d.cagrilar = append(d.cagrilar, modulCagrisi{dosya: dosya, hedef: hedef, kok: k, govde: b.Body})
 }
 
-func (d *denetci) degiskenBlogu(b *hclsyntax.Block, k *kokDurumu) {
-	if k == nil || len(b.Labels) != 1 {
+func (d *denetci) degiskenBlogu(dosya string, b *hclsyntax.Block, k *kokDurumu) {
+	if len(b.Labels) != 1 {
+		return
+	}
+	if k == nil {
+		m, ad := d.modul(path.Dir(dosya)), b.Labels[0]
+		if kimlikAdi(ad) {
+			m.kimlik[ad] = true
+		}
+		if a, ok := b.Body.Attributes["default"]; ok && !bosSabit(a.Expr) {
+			m.varsayilan[ad], m.dosyalar[ad] = satirOf(a.SrcRange), dosya
+		}
 		return
 	}
 	dogru := func(ad string) bool {
@@ -821,6 +976,7 @@ func (d *denetci) kilitDosyasi(goreli, tam string) error {
 }
 
 func (d *denetci) kokleriBitir() {
+	d.modulKimlikleri()
 	for dz, k := range d.kokler {
 		if !k.tfVar {
 			d.ekle(dz, 0, KuralKok, "gömülü kök dizini yok ya da .tf dosyası taşımıyor")
