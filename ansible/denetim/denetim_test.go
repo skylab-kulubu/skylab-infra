@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-const gorevDosyasi = "roller/deneme/tasks/main.yml"
+const gorevDosyasi = "roller/traefik/tasks/main.yml"
 
 // sablonGorevi, kurallara uyan bir şablon görevidir; vakalar bunu bozar.
 const sablonGorevi = `- name: Dosya konur
@@ -15,6 +15,7 @@ const sablonGorevi = `- name: Dosya konur
     src: a.yml.j2
     dest: /etc/dokploy/traefik/dynamic/a.yml
     owner: root
+    group: root
     mode: "0644"
 `
 
@@ -54,13 +55,13 @@ func TestDepoKurallaraUyar(t *testing.T) {
 
 func TestIzinliYazim(t *testing.T) {
 	vakalar := map[string]map[string]string{
-		"şablon görevi": {gorevDosyasi: sablonGorevi, "roller/deneme/templates/a.yml.j2": "a: {{ b }}\n"},
+		"şablon görevi": {gorevDosyasi: sablonGorevi, "roller/traefik/templates/a.yml.j2": "a: {{ b }}\n"},
 		"depo dışı değer no_log ile": {
-			gorevDosyasi:                       sablonGorevi + "  no_log: true\n",
-			"roller/deneme/templates/a.yml.j2": "a: {{ depo_disi.araliklar }}\n"},
+			gorevDosyasi:                        sablonGorevi + "  no_log: true\n",
+			"roller/traefik/templates/a.yml.j2": "a: {{ depo_disi.araliklar }}\n"},
 		"yolda basename'li değişken": {
-			gorevDosyasi:                       strings.Replace(sablonGorevi, "/etc/dokploy/traefik/dynamic/a.yml", `"/etc/dokploy/traefik/dynamic/{{ item.ad | basename }}"`, 1),
-			"roller/deneme/templates/a.yml.j2": "a: 1\n"},
+			gorevDosyasi:                        strings.Replace(sablonGorevi, "/etc/dokploy/traefik/dynamic/a.yml", `"/etc/dokploy/traefik/dynamic/{{ item.ad | basename }}.yml"`, 1),
+			"roller/traefik/templates/a.yml.j2": "a: 1\n"},
 		"üyelik sorusu no_log istemez": {gorevDosyasi: "- name: Ad var mı\n  ansible.builtin.assert:\n    that: item in depo_disi\n"},
 		"belge adresi, döngü, yerel geliştirme kökeni": {"envanter/group_vars/all/a.yml": "a:\n  - 192.0.2.0/24\n" +
 			"  - 2001:db8::/32\n  - 127.0.0.1\n  - ^http://(localhost|127\\.0\\.0\\.1)(:[0-9]{1,5})?$\n  - https://yildizskylab.com\n"},
@@ -76,10 +77,10 @@ func TestIzinliYazim(t *testing.T) {
 
 func TestYasaklar(t *testing.T) {
 	gorev := func(s string) map[string]string {
-		return map[string]string{gorevDosyasi: s, "roller/deneme/templates/a.yml.j2": "a: 1\n"}
+		return map[string]string{gorevDosyasi: s, "roller/traefik/templates/a.yml.j2": "a: 1\n"}
 	}
 	sablon := func(s string) map[string]string {
-		return map[string]string{gorevDosyasi: sablonGorevi, "roller/deneme/templates/a.yml.j2": s}
+		return map[string]string{gorevDosyasi: sablonGorevi, "roller/traefik/templates/a.yml.j2": s}
 	}
 	deger := func(s string) map[string]string {
 		return map[string]string{"envanter/group_vars/all/a.yml": s}
@@ -90,8 +91,8 @@ func TestYasaklar(t *testing.T) {
 	}{
 		{"depoda host_vars", KuralDosya, map[string]string{"envanter/host_vars/sunucu.yml": "a: 1\n"}},
 		{"makine adıyla grup değişkeni (Ansible yüklemez)", KuralDosya, map[string]string{"envanter/group_vars/sunucu/a.yml": "a: 1\n"}},
-		{"eklenti", KuralDosya, map[string]string{"roller/deneme/library/x.py": "\n"}},
-		{"rol bağımlılığı", KuralDosya, map[string]string{"roller/deneme/meta/main.yml": "a: 1\n"}},
+		{"eklenti", KuralDosya, map[string]string{"roller/traefik/library/x.py": "\n"}},
+		{"rol bağımlılığı", KuralDosya, map[string]string{"roller/traefik/meta/main.yml": "a: 1\n"}},
 		{"ansible.cfg'ye ek ayar", KuralAyar, map[string]string{"ansible.cfg": "[defaults]\nvault_password_file = x.sh\n"}},
 		{"envanterde başka makine", KuralAyar, map[string]string{"envanter/sunucu.yml": "all:\n  hosts:\n    baska: {ansible_connection: ssh}\n"}},
 		{"oyunda pre_tasks", KuralAnahtar, map[string]string{"sunucu.yml": "- name: A\n  hosts: sunucu\n  gather_facts: false\n  roles: []\n  pre_tasks: []\n"}},
@@ -110,9 +111,56 @@ func TestYasaklar(t *testing.T) {
 		{"şablon rolün dışından", KuralYol, gorev(strings.Replace(sablonGorevi, "a.yml.j2", "../../x.j2", 1))},
 		{"başka değişken dosyası", KuralYol, gorev("- name: A\n  ansible.builtin.include_vars:\n    file: /etc/skylab-infra/ansible/x\n    name: x\n  no_log: true\n")},
 
+		{"loop_control: break_when", KuralAnahtar, gorev(sablonGorevi + "  loop: [1]\n  loop_control:\n    break_when: lookup('pipe', 'id')\n")},
+		{"loop_control: loop_var", KuralAnahtar, gorev(sablonGorevi + "  loop: [1]\n  loop_control:\n    loop_var: ansible_python_interpreter\n")},
+		{"loop_control: index_var", KuralAnahtar, gorev(sablonGorevi + "  loop: [1]\n  loop_control:\n    index_var: ansible_x\n")},
+		{"when içinde ayraç", KuralJinja, gorev(sablonGorevi + "  when: \"{{ traefik_x }}\"\n")},
+		{"when listesinde ayraç", KuralJinja, gorev(sablonGorevi + "  when:\n    - true\n    - \"{{ traefik_x }}\"\n")},
+		{"that içinde ayraç", KuralJinja, gorev("- name: A\n  ansible.builtin.assert:\n    that: \"{{ traefik_x }}\"\n")},
+		{"YAML metninde #jinja2 başlığı", KuralJinja, gorev("- name: A\n  ansible.builtin.assert:\n    that: true\n    fail_msg: \"#jinja2:variable_start_string:'[['\\n[[ lookup('pipe', 'id') }}\"\n")},
+		{"kaçışla yazılmış #jinja2 başlığı", KuralJinja, deger("a: \"\\x23jinja2:variable_start_string:'[['\\n[[ x }}\"\n")},
+		{"oyun adında ifade", KuralAnahtar, map[string]string{"sunucu.yml": "- name: \"{{ lookup('pipe', 'id') }}\"\n  hosts: sunucu\n  gather_facts: false\n  roles: []\n"}},
+		{"görev adında ifade", KuralAnahtar, gorev(strings.Replace(sablonGorevi, "Dosya konur", "\"{{ x }}\"", 1))},
+		{"until", KuralAnahtar, gorev(sablonGorevi + "  until: x\n")},
+		{"changed_when", KuralAnahtar, gorev(sablonGorevi + "  changed_when: x\n")},
+		{"failed_when", KuralAnahtar, gorev(sablonGorevi + "  failed_when: x\n")},
+		{"environment", KuralAnahtar, gorev(sablonGorevi + "  environment: {A: b}\n")},
+		{"with_pipe", KuralAnahtar, gorev(sablonGorevi + "  with_pipe: [id]\n")},
+		{"module_defaults", KuralAnahtar, gorev(sablonGorevi + "  module_defaults: {}\n")},
+		{"notify", KuralAnahtar, gorev(sablonGorevi + "  notify: x\n")},
+		{"register Ansible değişkeni", KuralAnahtar, gorev(sablonGorevi + "  register: ansible_python_interpreter\n")},
+		{"register başka rolün değişkeni", KuralAnahtar, gorev(sablonGorevi + "  register: birimler\n")},
+		{"vars alt çizgili iç değişken", KuralAnahtar, gorev(sablonGorevi + "  vars:\n    _ansible_ansiballz_debugpy_config: {}\n")},
+		{"vars bağlantı değişkeni", KuralAnahtar, gorev(sablonGorevi + "  vars:\n    ansible_connection: ssh\n")},
+		{"dosya adıyla Ansible değişkeni", KuralAnahtar, map[string]string{"envanter/group_vars/all/ansible_remote.yml": "ansible_remote_tmp: x\n"}},
+		{"başka rol Traefik dizinine yazar", KuralYol, map[string]string{"roller/on_kosul/tasks/main.yml": sablonGorevi, "roller/on_kosul/templates/a.yml.j2": "a: 1\n"}},
+		{"basename tek başına", KuralYol, gorev(strings.Replace(sablonGorevi, "/etc/dokploy/traefik/dynamic/a.yml", `"/etc/dokploy/traefik/dynamic/{{ item | basename }}"`, 1))},
+		{"ara dizinde değişken", KuralYol, gorev(strings.Replace(sablonGorevi, "/etc/dokploy/traefik/dynamic/a.yml", `"/etc/dokploy/traefik/dynamic/{{ item | basename }}/a.yml"`, 1))},
+		{"hedef dizin", KuralYol, gorev(strings.Replace(sablonGorevi, "dynamic/a.yml", "dynamic/", 1))},
+		{"alt dizine yazma", KuralYol, gorev(strings.Replace(sablonGorevi, "dynamic/a.yml", "dynamic/alt/a.yml", 1))},
+		{"çalıştırılabilir kip", KuralAnahtar, gorev(strings.Replace(sablonGorevi, "0644", "4755", 1))},
+		{"görünmeyen satır sonu", KuralYaml, deger("# not\u2028a: 1\nb: 1\n")},
+		{"yazı yönü karakteri", KuralYaml, deger("a: \"x\u202ey\"\n")},
+
 		{"lookup", KuralJinja, sablon("a: {{ lookup('pipe', 'id') }}\n")},
 		{"tırnakta }} ile saklanan lookup", KuralJinja, sablon("a: {{ '}}' ~ lookup('pipe', 'id') }}\n")},
 		{"lookup'a başka ad", KuralJinja, sablon("{% set f = lookup %}\n")},
+		{"süzgeç adı üretilir", KuralJinja, sablon("a: {{ ['/x/*'] | map('file' ~ 'glob') }}\n")},
+		{"süzgeç adı bitişik metinlerle", KuralJinja, sablon("a: {{ ['/x/*'] | map('file' 'glob') }}\n")},
+		{"süzgeç adı değişkende", KuralJinja, sablon("a: {{ ['/x/*'] | map(traefik_x) }}\n")},
+		{"sınama adı değişkende", KuralJinja, sablon("a: {{ ['/x'] | select(traefik_x) }}\n")},
+		{"süzgeç satır kırılarak", KuralJinja, sablon("a: {{ '/x/*' |\n  fileglob }}\n")},
+		{"tam adlı süzgeç", KuralJinja, sablon("a: {{ '/x/*' | ansible.builtin.fileglob }}\n")},
+		{"dosya sınaması", KuralJinja, sablon("a: {{ '/x' is exists }}\n")},
+		{"filter deyimi", KuralJinja, sablon("{% filter fileglob %}/x/*{% endfilter %}\n")},
+		{"set deyimi", KuralJinja, sablon("{% set f = x %}\n")},
+		{"makroya işlev verme", KuralJinja, sablon("{% macro m(f) %}{{ f('id') }}{% endmacro %}\n")},
+		{"nesne yöntemi", KuralJinja, sablon("a: {{ ''.format(x) }}\n")},
+		{"dizinden çağrı", KuralJinja, sablon("a: {{ x['f']('id') }}\n")},
+		{"parantezli çağrı", KuralJinja, sablon("a: {{ (x)('id') }}\n")},
+		{"iç nitelik", KuralJinja, sablon("a: {{ x.__class__ }}\n")},
+		{"benzer harfle ad", KuralJinja, sablon("a: {{ \uff4cookup('pipe', 'id') }}\n")},
+		{"zaman her planda değişir", KuralJinja, sablon("a: {{ now() }}\n")},
 		{"süzgeç adı metinde", KuralJinja, sablon("a: {{ ['/x/*'] | map('fileglob') }}\n")},
 		{"include", KuralJinja, sablon("{% include 'x' %}\n")},
 		{"ayraç değişimi", KuralJinja, sablon("#jinja2: variable_start_string:'[['\na: 1\n")},
@@ -137,6 +185,9 @@ func TestYasaklar(t *testing.T) {
 		{"yorumda IPv6", KuralDeger, deger("# fd00:7::1\na: 1\n")},
 		{"e-posta", KuralDeger, deger("a: kisi@kurum.test\n")},
 		{"iç adres", KuralDeger, deger("a: http://core:8080\n")},
+		{"https ile iç ad", KuralDeger, deger("a: https://core/v1\n")},
+		{"ad ve port", KuralDeger, deger("a: core:8080\n")},
+		{"iki noktadan sonra iç yol", KuralDeger, deger("a: x:/root/y\n")},
 		{"iç yol", KuralDeger, sablon("a: /root/x\n")},
 		{"README'de iç yol", KuralDeger, map[string]string{"README.md": "Yedek `/var/lib/x` altında.\n"}},
 	}

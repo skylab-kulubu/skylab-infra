@@ -22,13 +22,33 @@ yüklenir. Onu kullanan her görevde `no_log: true` bulunur ve sonucu saklanmaz.
 ## Güvenlik kuralları
 
 `go run ./ansible/denetim/komut .` komutu CI-5'te zorunlu olarak koşar. İzin listesiyle çalışır; listede olmayan modül,
-anahtar, dosya ve yazma yeri reddedilir. Komut çalıştıran modüller, dosya ya da adres okuyan ifadeler, depoda
-`host_vars`, eklentiler ve açık değerler yasaktır. Yeni bir rol yeni bir modül ya da yol isterse liste aynı PR'da genişler.
+anahtar, dosya, yazma yeri, Jinja süzgeci ve işlevi reddedilir. Komut çalıştıran modüller, dosya ya da adres okuyan
+ifadeler, depoda `host_vars`, eklentiler ve açık değerler yasaktır. Değişken adı rolünün adıyla başlar; her rol yalnız
+kendi yerine yazar. Yeni bir rol yeni bir modül ya da yer isterse liste aynı PR'da genişler.
+
+Jinja kuralları metnin tamamına bakar. Bu yüzden şablonların yorumlarında da parantez ve boru kullanılmaz.
 
 ## Ajan için sözleşme
 
-- Çıktı `ansible.posix.json` biçimindedir. Zaman, süre ve görev kimlikleri her koşuda değişir; plan karşılaştırılmadan
-  önce çıkarılır.
-- `no_log` yüzünden depo dışı bir değerin değişmesi çıktıda görünmez. Bu yüzden plan, `depo-disi.yml` dosyasının SHA-256
-  özetini de içermelidir; yoksa onaydan sonra değişen değer fark edilmez.
-- Bir commit Ansible'a verilmeden önce `denetim` paketi sunucuda yeniden koşar.
+Ansible'ı sunucuda çalıştıran motor henüz yok. Yazılırken şunlara uyar:
+
+- **Kurulum yeri.** `ci/ansible.sh kur /var/lib/skylab-deployer/ansible`: Python ortamı `venv/`, koleksiyonlar
+  `koleksiyonlar/` altında.
+- **Komut.** Commit'in `ansible/` dizininde, temizlenmiş ortamla:
+
+  ```sh
+  env -i PATH=/usr/bin:/bin LC_ALL=C.UTF-8 ANSIBLE_HOME=/var/lib/skylab-deployer/ansible/ev \
+    ANSIBLE_COLLECTIONS_PATH=/var/lib/skylab-deployer/ansible/koleksiyonlar \
+    /var/lib/skylab-deployer/ansible/venv/bin/ansible-playbook --check --diff sunucu.yml
+  ```
+
+  Uygularken `--check` kalkar. Başka bağımsız değişken ya da ortam değişkeni verilmez.
+- **Denetim önce.** Güvenlik denetimi ajana gömülü sürümden koşar, denetlenen commit'inkinden değil: commit kendi
+  kurallarını gevşetemez. İzin listesi genişleyince yeni liste ancak ajanın yeni sürümüyle geçerli olur.
+- **Düşen görev plan hatasıdır.** Çıkış kodu 0 değilse ya da bir görev düştüyse plan yoktur; o ana kadarki farklar plan
+  diye gösterilmez.
+- **Fark metni sunucuda kalır.** Dışarıya yalnız değişen görevlerin adı ve sayısı çıkar.
+- **Plan özeti.** Plana `depo-disi.yml` dosyasının SHA-256'sı ve kurulu araçların sürümü (`gereksinimler.txt` ve
+  `koleksiyonlar.liste` özetleri) de girer. `no_log` depo dışı değerin değişimini çıktıda göstermez; araç sürümü de aynı
+  girdiden başka sonuç çıkarabilir.
+- **Yedek.** Uygulamadan önce değişecek dosyaların kopyası ajanın kendi dizinine 0600 kipiyle alınır.

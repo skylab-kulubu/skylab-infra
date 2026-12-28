@@ -19,6 +19,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -59,7 +60,7 @@ const (
 // izinliDosyalar ansible/ altında bulunabilecek dosyalardır. host_vars, eklenti ve modül dizinleri yoktur.
 var izinliDosyalar = regexp.MustCompile(`^(README\.md|ansible\.cfg|\.ansible-lint|\.yamllint|koleksiyonlar\.liste` +
 	`|(lint/)?gereksinimler\.(in|txt)|sunucu\.yml|envanter/sunucu\.yml|envanter/group_vars/all/[a-z0-9_]+\.yml` +
-	`|roller/[a-z0-9_]+/(defaults|tasks|handlers)/main\.yml|roller/[a-z0-9_]+/templates/[a-z0-9@._-]+\.j2` +
+	`|roller/[a-z0-9_]+/(defaults|tasks)/main\.yml|roller/[a-z0-9_]+/templates/[a-z0-9@._-]+\.j2` +
 	`|deneme/[a-z0-9._-]+|denetim/([a-z]+/)?[a-z_]+\.go)$`)
 
 // ansibleCfg ansible.cfg'nin [defaults] bölümünün tamamıdır; başka anahtar ya da değer kabul edilmez.
@@ -76,30 +77,34 @@ var moduller = map[string][]string{
 	"ansible.builtin.template":     {"src", "dest", "owner", "group", "mode"},
 }
 
-// yazmaOnekleri rollerin dosya koyabileceği yerlerdir. Görevdeki yol bu öneklerden biriyle, düz metin olarak başlar.
-var yazmaOnekleri = []string{"/etc/dokploy/traefik/dynamic/"}
+// yazmaYerleri her rolün dosya koyabileceği tek yerdir; başka rol yazamaz. Traefik'in boş bölüm denetimi yalnız traefik
+// rolünün şablonlarına bakar.
+var yazmaYerleri = map[string]string{"traefik": "/etc/dokploy/traefik/dynamic/"}
 
-// okumaOnekleri salt okunan yerlerdir (yazma yerlerine ek olarak).
-var okumaOnekleri = []string{"/etc/skylab-infra/ansible"}
+// okumaOnekleri her rolün okuyabileceği yerlerdir (kendi yazma yerine ek olarak).
+var okumaOnekleri = []string{"/etc/skylab-infra/ansible/"}
 
 var (
 	oyunAnahtarlari  = []string{"name", "hosts", "gather_facts", "roles"}
-	gorevAnahtarlari = []string{"name", "when", "loop", "loop_control", "register", "no_log", "vars", "notify", "listen"}
+	gorevAnahtarlari = []string{"name", "when", "loop", "loop_control", "register", "no_log", "vars"}
 	ifadeAnahtarlari = []string{"when", "that"}
-	reIfade          = regexp.MustCompile(`\{\{|\{%|\{#`)
-	reYasakAd        = regexp.MustCompile(`(^|[^A-Za-z0-9_])(lookup|query|q|vars|varnames|hostvars|self|include|import|extends|fileglob|expanduser|expandvars|realpath|unvault|vault|\{%[-+]?\s*from)([^A-Za-z0-9_]|$)`)
 	reYolDegiskeni   = regexp.MustCompile(`\{\{ [a-z_][a-z0-9_.]* \| basename \}\}`)
-	reDepoDisi       = regexp.MustCompile(`(^|[^A-Za-z0-9_])` + depoDisi + `([^A-Za-z0-9_]|$)`)
-	// Üyelik sorusu ("x in depo_disi") değer taşımaz; no_log gerektirmez.
-	reUyelik = regexp.MustCompile(`(^|\s)in ` + depoDisi + `(\s|$)`)
+	reUzantili       = regexp.MustCompile(`^[A-Za-z0-9@_-]*\x00?[A-Za-z0-9@_-]*\.[a-z]+$`)
+	reUzantisiz      = regexp.MustCompile(`^[A-Za-z0-9@_-]*\x00?[A-Za-z0-9@_-]*$`)
+	reGorunmez       = regexp.MustCompile(`[\x00-\x09\x0b-\x1f\x{7f}-\x{9f}\x{ad}\x{200b}-\x{200f}\x{2028}-\x{202e}\x{2060}-\x{2069}\x{feff}]`)
+	reDegisken       = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 
 	reIPv4   = regexp.MustCompile(`(^|[^0-9.])([0-9]{1,3}(\\?\.[0-9]{1,3}){3})`)
 	reIPv6   = regexp.MustCompile(`(?i)(^|[^0-9a-z:])([0-9a-f]{0,4}(:[0-9a-f]{0,4}){2,7})`)
 	reEposta = regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}`)
-	reHTTP   = regexp.MustCompile(`http://([^\s/:"']*)`)
-	reYol    = regexp.MustCompile(`(^|[^A-Za-z0-9_.:/@}-])(/(bin|boot|data|dev|etc|home|lib|mnt|opt|proc|root|run|sbin|srv|sys|tmp|usr|var)(/[^\s"'` + "`" + `,;)\]}]*)?)`)
+	reURL    = regexp.MustCompile("(?i)[a-z][a-z0-9+.-]*://([^\\s/:\"'`,;)]*)")
+	reSunucu = regexp.MustCompile(`(^|[^A-Za-z0-9._/-])([a-z][a-z0-9_-]*):[0-9]{2,5}($|[^0-9A-Za-z.])`)
+	reYol    = regexp.MustCompile(`(^|[^A-Za-z0-9_-])(/(bin|boot|data|dev|etc|home|lib|mnt|opt|proc|root|run|sbin|srv|sys|tmp|usr|var)(/[^\s"'` + "`" + `,;)\]}]*)?)`)
+	// izinliAdlar herkese açık dosyalarda geçebilecek internet adlarıdır.
+	izinliAdlar = regexp.MustCompile(`^(([a-z0-9-]+\.)*(yildizskylab\.com|github\.com|ansible\.com|traefik\.io|example|example\.com)|localhost|127\.0\.0\.1|\(localhost\|127\.0\.0\.1)$`)
 	// izinliYollar herkese açık dosyalarda adı geçebilecek sunucu yollarıdır.
-	izinliYollar = regexp.MustCompile(`^(/etc/dokploy/traefik/dynamic(/.*)?|/etc/skylab-infra/ansible(/.*)?|/usr/bin/python3)$`)
+	izinliYollar = regexp.MustCompile(`^(/etc/dokploy/traefik/dynamic(/.*)?|/etc/skylab-infra/ansible(/.*)?|/usr/bin/python3` +
+		`|/var/lib/skylab-deployer/ansible(/.*)?|/usr/bin:/bin)$`)
 )
 
 type denetci struct {
@@ -166,13 +171,17 @@ func Denetle(depo string) ([]Bulgu, error) {
 
 func (d *denetci) dosya(ad, goreli string, icerik []byte) {
 	d.acikDegerler(ad, icerik)
+	if yer := reGorunmez.FindIndex(icerik); yer != nil || !utf8.Valid(icerik) {
+		// Bazıları YAML'da satır sonu sayılır, bazıları satırı incelemede olduğundan farklı gösterir.
+		d.ekle(ad, 0, KuralYaml, "görünmeyen ya da denetim karakteri")
+	}
 	switch {
 	case goreli == "ansible.cfg":
 		d.cfg(ad, icerik)
 	case strings.HasPrefix(goreli, "deneme/"):
 		// Yalnız CI'ın deneme kabında kullanılır; sunucuda okunmaz.
 	case strings.HasSuffix(goreli, ".j2"):
-		if bytes.HasPrefix(icerik, []byte("#jinja2:")) {
+		if reBaslik.Match(icerik) {
 			d.ekle(ad, 1, KuralJinja, "#jinja2: başlığı ayraçları değiştirir")
 		}
 		d.jinja(ad, 1, string(icerik), true)
@@ -186,10 +195,14 @@ func (d *denetci) dosya(ad, goreli string, icerik []byte) {
 			d.oyunlar(ad, n)
 		case goreli == "envanter/sunucu.yml":
 			d.envanter(ad, n)
-		case strings.Contains(goreli, "/tasks/"), strings.Contains(goreli, "/handlers/"):
-			d.gorevler(ad, goreli, n)
+		case strings.Contains(goreli, "/tasks/"):
+			d.gorevler(ad, rol(goreli), n)
 		default:
-			d.degiskenler(ad, n)
+			sahip := strings.TrimSuffix(filepath.Base(goreli), ".yml") // group_vars/all/<rol>.yml
+			if strings.HasPrefix(goreli, "roller/") {
+				sahip = rol(goreli)
+			}
+			d.degiskenler(ad, sahip, n)
 		}
 	}
 }
@@ -216,9 +229,14 @@ func (d *denetci) acikDegerler(ad string, icerik []byte) {
 				d.ekle(ad, i+1, KuralDeger, "e-posta adresi")
 			}
 		}
-		for _, m := range reHTTP.FindAllStringSubmatch(satir, -1) {
-			if h := strings.TrimSuffix(strings.ReplaceAll(m[1], `\`, ""), "("); h != "localhost" && h != "127.0.0.1" && h != "(localhost|127.0.0.1)" {
-				d.ekle(ad, i+1, KuralDeger, "iç adres (http://)")
+		for _, m := range reURL.FindAllStringSubmatch(satir, -1) {
+			if !izinliAdlar.MatchString(strings.ReplaceAll(m[1], `\`, "")) {
+				d.ekle(ad, i+1, KuralDeger, "izin listesinde olmayan ad")
+			}
+		}
+		for _, m := range reSunucu.FindAllStringSubmatch(satir, -1) {
+			if m[2] != "localhost" {
+				d.ekle(ad, i+1, KuralDeger, "iç adres (ad:port)")
 			}
 		}
 		for _, m := range reYol.FindAllStringSubmatch(satir, -1) {
@@ -281,6 +299,9 @@ func (d *denetci) dugum(ad string, n *yaml.Node) {
 		d.ekle(ad, n.Line, KuralYaml, "YAML bağlantısı (& ya da *) yok")
 		return
 	}
+	if reBaslik.MatchString(n.Value) {
+		d.ekle(ad, n.Line, KuralJinja, "#jinja2: başlığı ayraçları değiştirir")
+	}
 	if n.Style&yaml.TaggedStyle != 0 || !slices.Contains([]string{"!!map", "!!seq", "!!str", "!!int", "!!bool", "!!null"}, n.ShortTag()) {
 		d.ekle(ad, n.Line, KuralYaml, "izinsiz tür ya da etiket")
 	}
@@ -336,6 +357,9 @@ func (d *denetci) oyunlar(ad string, n *yaml.Node) {
 				d.ekle(ad, v.Line, KuralAnahtar, "oyunda izinsiz anahtar: %s", k)
 			}
 		}
+		if a := metin(m["name"]); a == "" || reIfade.MatchString(a) {
+			d.ekle(ad, oyun.Line, KuralAnahtar, "oyunun düz metin bir adı olmalı")
+		}
 		if metin(m["hosts"]) != "sunucu" || metin(m["gather_facts"]) != "false" || m["roles"] == nil {
 			d.ekle(ad, oyun.Line, KuralAyar, "hosts: sunucu, gather_facts: false ve roles gerekli")
 			continue
@@ -349,25 +373,35 @@ func (d *denetci) oyunlar(ad string, n *yaml.Node) {
 }
 
 // degiskenler group_vars ve defaults dosyalarıdır.
-func (d *denetci) degiskenler(ad string, n *yaml.Node) {
+func (d *denetci) degiskenler(ad, sahip string, n *yaml.Node) {
 	if n.Kind != yaml.MappingNode {
 		d.ekle(ad, n.Line, KuralYaml, "eşleme olmalı")
 	}
-	d.degiskenAdlari(ad, n)
+	d.degiskenAdlari(ad, sahip, n)
 	if d.metinler(ad, n, false) {
 		d.ekle(ad, n.Line, KuralGizli, "%s yalnız görevde ve şablonda kullanılır", depoDisi)
 	}
 }
 
-func (d *denetci) degiskenAdlari(ad string, n *yaml.Node) {
+func (d *denetci) degiskenAdlari(ad, sahip string, n *yaml.Node) {
 	for k, v := range eslem(n) {
-		if strings.HasPrefix(k, "ansible_") || k == depoDisi {
-			d.ekle(ad, v.Line, KuralAnahtar, "bu değişken burada tanımlanamaz: %s", k)
-		}
+		d.degiskenAdi(ad, sahip, k, v.Line)
 	}
 }
 
-func (d *denetci) gorevler(ad, goreli string, n *yaml.Node) {
+// degiskenAdi değişkenin adının sahibinin (rolün) adıyla başladığını denetler. Ansible'ın kendi değişkenleri (bağlantı,
+// yorumlayıcı, geçici dizin) "ansible_" ya da "_" ile başlar; tanımlanırlarsa komut koşturmaya yarar.
+func (d *denetci) degiskenAdi(ad, sahip, degisken string, satir int) {
+	if !reDegisken.MatchString(degisken) || !strings.HasPrefix(degisken, sahip) || strings.HasPrefix(degisken, "ansible") ||
+		strings.HasPrefix(degisken, "inventory") || strings.HasPrefix(degisken, depoDisi) {
+		d.ekle(ad, satir, KuralAnahtar, "değişken adı rolün adıyla başlamalı: %s", degisken)
+	}
+}
+
+// rol roller/<ad>/… yolundaki rolün adıdır.
+func rol(goreli string) string { return strings.Split(goreli, "/")[1] }
+
+func (d *denetci) gorevler(ad, rol string, n *yaml.Node) {
 	if n.Kind != yaml.SequenceNode {
 		d.ekle(ad, n.Line, KuralYaml, "liste olmalı")
 	}
@@ -392,7 +426,16 @@ func (d *denetci) gorevler(ad, goreli string, n *yaml.Node) {
 		if ad_ := metin(m["name"]); ad_ == "" || reIfade.MatchString(ad_) {
 			d.ekle(ad, g.Line, KuralAnahtar, "görevin düz metin bir adı olmalı")
 		}
-		d.degiskenAdlari(ad, m["vars"])
+		d.degiskenAdlari(ad, rol, m["vars"])
+		if r := m["register"]; r != nil {
+			d.degiskenAdi(ad, rol, metin(r), r.Line)
+		}
+		// loop_var ve index_var her adda değişken tanımlar, break_when ifade çalıştırır.
+		for k, v := range eslem(m["loop_control"]) {
+			if k != "label" {
+				d.ekle(ad, v.Line, KuralAnahtar, "loop_control altında yalnız label olur: %s", k)
+			}
+		}
 		gizli := d.metinler(ad, g, false)
 		arg := eslem(m[modul])
 		if len(arg) == 0 {
@@ -410,10 +453,13 @@ func (d *denetci) gorevler(ad, goreli string, n *yaml.Node) {
 			}
 			gizli = true
 		case "ansible.builtin.template":
-			d.yol(ad, arg["dest"], g.Line, yazmaOnekleri)
-			gizli = d.sablon(ad, goreli, arg["src"], g.Line) || gizli
+			d.yol(ad, arg["dest"], g.Line, true, yazmaYerleri[rol])
+			gizli = d.sablon(ad, rol, arg["src"], g.Line) || gizli
+			if metin(arg["owner"]) != "root" || metin(arg["group"]) != "root" || metin(arg["mode"]) != "0644" {
+				d.ekle(ad, g.Line, KuralAnahtar, "owner: root, group: root, mode: \"0644\" gerekli")
+			}
 		case "ansible.builtin.stat":
-			d.yol(ad, arg["path"], g.Line, slices.Concat(yazmaOnekleri, okumaOnekleri))
+			d.yol(ad, arg["path"], g.Line, false, slices.Concat(okumaOnekleri, []string{yazmaYerleri[rol]})...)
 		}
 		if gizli {
 			if v := m["no_log"]; v == nil || v.ShortTag() != "!!bool" || v.Value != "true" {
@@ -426,20 +472,24 @@ func (d *denetci) gorevler(ad, goreli string, n *yaml.Node) {
 	}
 }
 
-// yol görevdeki yolun izinli bir önekle, düz metin olarak başladığını ve üst dizine çıkmadığını denetler. Yolda değişken
-// yalnız "{{ ad | basename }}" biçiminde olur; basename dizin ayracını attığı için değer başka dizine götüremez.
-func (d *denetci) yol(ad string, n *yaml.Node, satir int, onekler []string) {
-	y := reYolDegiskeni.ReplaceAllString(metin(n), "x")
-	if strings.Contains(y, "..") || reIfade.MatchString(y) || !slices.ContainsFunc(onekler, func(o string) bool { return strings.HasPrefix(y, o) }) {
-		d.ekle(ad, satir, KuralYol, "izinli yerlerin dışında ya da basename'siz değişkenli yol")
+// yol görevdeki yolun izinli bir önekle başladığını ve önekten sonra tek bir dosya adı kaldığını denetler. Değişken yalnız o
+// adın içinde, "{{ ad | basename }}" biçiminde olur. basename("..") yine ".." olduğundan tek başına yetmez: ad sabit bir
+// uzantıyla biter ya da (yalnız okurken) önekteki "skylab-" gibi sabit bir parçayla başlar.
+func (d *denetci) yol(ad string, n *yaml.Node, satir int, uzantili bool, onekler ...string) {
+	y := reYolDegiskeni.ReplaceAllString(metin(n), "\x00")
+	for _, o := range onekler {
+		son, var_ := strings.CutPrefix(y, o)
+		if var_ && o != "" && (reUzantili.MatchString(son) || !uzantili && !strings.HasSuffix(o, "/") && reUzantisiz.MatchString(son)) {
+			return
+		}
 	}
+	d.ekle(ad, satir, KuralYol, "bu rol için izinli yerde, sabit uzantılı tek bir dosya olmalı")
 }
 
 // sablon şablonun rolün kendi templates/ dizininde olduğunu denetler ve depo dışı değer kullanıp kullanmadığını söyler.
-func (d *denetci) sablon(ad, goreli string, n *yaml.Node, satir int) bool {
+func (d *denetci) sablon(ad, rol string, n *yaml.Node, satir int) bool {
 	src := metin(n)
-	rol := strings.Join(strings.Split(goreli, "/")[:2], "/")
-	b, err := os.ReadFile(filepath.Join(d.depo, dizin, filepath.FromSlash(rol), "templates", filepath.Base(src)))
+	b, err := os.ReadFile(filepath.Join(d.depo, dizin, "roller", rol, "templates", filepath.Base(src)))
 	if err != nil || src != filepath.Base(src) {
 		d.ekle(ad, satir, KuralYol, "şablon rolün templates/ dizininde, düz adıyla yazılmalı")
 		return true
@@ -450,6 +500,10 @@ func (d *denetci) sablon(ad, goreli string, n *yaml.Node, satir int) bool {
 // metinler düğümün altındaki bütün metinlerde Jinja kurallarını denetler; depo dışı değer kullanılıyorsa doğru döner.
 func (d *denetci) metinler(ad string, n *yaml.Node, ifade bool) bool {
 	if n.Kind == yaml.ScalarNode {
+		if ifade && reIfade.MatchString(n.Value) {
+			// Ayraç koşulda iki kez çözülür: önce değişken, sonra onun içindeki metin ifade olarak.
+			d.ekle(ad, n.Line, KuralJinja, "koşulda {{ }} olmaz")
+		}
 		return d.jinja(ad, n.Line, n.Value, ifade)
 	}
 	gizli := false
@@ -461,17 +515,4 @@ func (d *denetci) metinler(ad string, n *yaml.Node, ifade bool) bool {
 		gizli = d.metinler(ad, c, alt) || gizli
 	}
 	return gizli
-}
-
-// jinja Jinja taşıyan metnin tamamına bakar (ifadenin sınırını ayırmaya çalışmaz: tırnak içindeki "}}" yanıltabilir).
-func (d *denetci) jinja(ad string, satir int, s string, ifade bool) bool {
-	if !ifade && !reIfade.MatchString(s) {
-		return false
-	}
-	for i, l := range strings.Split(s, "\n") {
-		if m := reYasakAd.FindStringSubmatch(l); m != nil {
-			d.ekle(ad, satir+i, KuralJinja, "ifadede yasak ad: %s", m[2])
-		}
-	}
-	return reDepoDisi.MatchString(reUyelik.ReplaceAllString(s, " "))
 }
