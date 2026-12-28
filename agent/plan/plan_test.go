@@ -43,10 +43,24 @@ func TestAyristirGecerli(t *testing.T) {
 	g := map[string]any{
 		"surum": 1, "tur": "gorev", "ortam": "production-config", "kosu": 42, "deneme": 2,
 		"kaynak_commit": strings.Repeat("a", 40), "ajan_surumu": "v0.1.0",
-		"olusturma": "2026-12-08T10:00:00Z", "son_gecerlilik": "2026-12-08T11:00:00Z", "gorev": map[string]any{"ad": "olgu"},
+		"olusturma": "2026-12-08T10:00:00Z", "son_gecerlilik": "2026-12-08T11:00:00Z", "gorev": map[string]any{"ad": "olgu", "ozet": strings.Repeat("c", 64)},
 	}
-	if _, err := Ayristir(ham(t, g)); err != nil {
+	if p, err := Ayristir(ham(t, g)); err != nil || p.Gorev.Ad != "olgu" {
 		t.Fatalf("görev planı: %v", err)
+	}
+	for ad, gorev := range map[string]any{
+		"yok":             nil,
+		"özetsiz":         map[string]any{"ad": "olgu"},
+		"başka dizin":     map[string]any{"ad": "../toplu", "ozet": strings.Repeat("c", 64)},
+		"özet kısa":       map[string]any{"ad": "olgu", "ozet": "c"},
+		"bilinmeyen alan": map[string]any{"ad": "olgu", "ozet": strings.Repeat("c", 64), "betik": "curl"},
+	} {
+		if g["gorev"] = gorev; gorev == nil {
+			delete(g, "gorev")
+		}
+		if _, err := Ayristir(ham(t, g)); err == nil {
+			t.Errorf("%s kabul edildi", ad)
+		}
 	}
 }
 

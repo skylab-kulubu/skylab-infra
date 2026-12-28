@@ -3,6 +3,7 @@
 SKY LAB'in yayın hattı ve platform ayarları. [Onaylı yayın tasarımına](https://github.com/skylab-kulubu/e-skylab/blob/main/docs/adr/0105-production-changes-go-through-an-approved-github-pipeline-and-a-pull-agent-applies-them-on-the-server.md) geçiş sürüyor. Yayın ajanı gölge kipte çalışıyor. Ürünleri hâlâ yayın sihirbazları dağıtıyor.
 
 - [**Toplu yayın**](toplu/README.md) varsayılan olarak kapalıdır. Elle başlatıldığında yalnız `skymail-frontend` için plan hazırlar. GitHub arayüzünde `production` onayı verildiğinde planı yeniden doğrular. Dağıtım yapmaz.
+- [**Tek seferlik görevler**](gorevler/README.md): onayla bir kez koşan betikler ve salt okur teşhis sorguları. Kapalı.
 - **Yayın ajanı (`skylab-deployer`):** sunucuda çalışır, onaylı kayıtları ve istenen durumu bu depodan çeker.
 - [**Panel modülleri**](panelmodul/README.md): yönetim panelinin çalışma anında yüklediği modüllerin barındırılması ve kaydı. Bugün yalnız sandbox.
 - **İstenen durum:** Dokploy ve Cloudflare (OpenTofu), sunucu dosyaları (Ansible), RabbitMQ tanımları.
@@ -14,6 +15,7 @@ Go modülü `github.com/skylab-kulubu/skylab-infra` (sürüm `go.mod`'da; `Go` i
 - `toplu/prsatir`: PR gövdesindeki yayın satırları (`Bağımlılık:`, `Keycloak rolü:`, `Ayar:`). Dilbilgisi e-skylab'ın `pr-yayin-satirlari.yml` denetimiyle aynı; ortak fikstürler `testdata/ortak`.
 - `toplu/etiket`: PR etiket kapıları (`yayina-hazir`, `yayin-engeli`, `goc-incelendi`) ve etiketi kimin koyduğu. Saf işlev: girdi PR bilgisi, çıktı karar.
 - `toplu/ghpr`: bu iki pakete girdi toplayan, yalnız okuyan GitHub istemcisi.
+- [`toplu/olcut`](toplu/olcut/README.md): dağıtım kayıtlarından haftalık yayın ölçütleri. Depo değişkeni `OLCUT_ACIK` ile açılır.
 
 ## Denetimler
 

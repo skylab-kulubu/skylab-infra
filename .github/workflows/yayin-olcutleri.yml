@@ -1,0 +1,42 @@
+name: Yayın ölçütleri
+
+# Her pazartesi, onaylı yayın hattının dağıtım kayıtlarından dört ölçütü hesaplar ve tek bir issue'nun metnini yeniler
+# (toplu/olcut/README.md). Depo değişkeni OLCUT_ACIK "true" değilse zamanlanmış koşu atlanır. Elle başlatılan koşu
+# değişkene bakmaz ve yalnız kendi özetini yazar.
+on:
+  schedule:
+    - cron: "17 5 * * 1" # İstanbul 08.17
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: yayin-olcutleri
+  cancel-in-progress: false
+
+jobs:
+  olc:
+    if: >-
+      github.repository == 'skylab-kulubu/skylab-infra' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' || vars.OLCUT_ACIK == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      deployments: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Ölçütleri hesapla ve yaz
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OLCUT_ACIK: ${{ vars.OLCUT_ACIK }}
+        run: go run -mod=readonly ./toplu/cmd/yayin-olcutleri
