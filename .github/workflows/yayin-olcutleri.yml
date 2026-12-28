@@ -7,7 +7,6 @@ on:
   schedule:
     - cron: "17 5 * * 1" # İstanbul 08.17
   workflow_dispatch:
-  pull_request: # geçici: iş belirteciyle okuma denemesi
 
 permissions: {}
 
@@ -17,6 +16,9 @@ concurrency:
 
 jobs:
   olc:
+    if: >-
+      github.repository == 'skylab-kulubu/skylab-infra' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' || vars.OLCUT_ACIK == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -37,9 +39,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           OLCUT_ACIK: ${{ vars.OLCUT_ACIK }}
-        run: |
-          go run -mod=readonly ./toplu/cmd/yayin-olcutleri
-          cat "$GITHUB_STEP_SUMMARY"
-          curl -sS -o /dev/null -w 'baska depo PR listesi: %{http_code}\n' -H "Authorization: Bearer $GH_TOKEN" 'https://api.github.com/repos/skylab-kulubu/skymail-frontend/pulls?state=all&base=production&head=skylab-kulubu:release/production-2026-12-19-skymail-frontend'
-          curl -sS -H "Authorization: Bearer $GH_TOKEN" https://api.github.com/repos/skylab-kulubu/skymail-frontend/pulls/52 | jq '{number, merged_at}'
-          curl -sS -o /dev/null -w 'issue listesi: %{http_code}\n' -H "Authorization: Bearer $GH_TOKEN" 'https://api.github.com/repos/skylab-kulubu/skylab-infra/issues?state=all&creator=github-actions%5Bbot%5D'
+        run: go run -mod=readonly ./toplu/cmd/yayin-olcutleri
