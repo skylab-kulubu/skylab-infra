@@ -1,0 +1,9 @@
+# Bu dosya Ansible ile yönetilir (skylab-infra, ansible/roller/traefik); elle değiştirilmez.
+http:
+  middlewares:
+    skylab-cf-kilit:
+      ipAllowList:
+        sourceRange:
+{% for a in depo_disi.traefik_koken_araliklari %}
+          - "{{ a }}"
+{% endfor %}

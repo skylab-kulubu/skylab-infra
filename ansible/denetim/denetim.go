@@ -45,6 +45,7 @@ const (
 	KuralYol     = "yol"     // izinsiz yazma ya da okuma yeri
 	KuralJinja   = "jinja"   // dosya okuyan ya da komut koşan ifade
 	KuralGizli   = "gizli"   // depo dışı değer kullanan görevde no_log yok
+	KuralBolum   = "bolum"   // Traefik dosyasında boş kalabilecek bölüm
 	KuralDeger   = "deger"   // herkese açık depoya yazılmayacak değer (adres, e-posta, iç yol)
 )
 
@@ -71,7 +72,9 @@ var ansibleCfg = map[string]string{
 // moduller izinli modüller ve bağımsız değişkenleridir. command, shell, raw, script, get_url gibi modüller yoktur.
 var moduller = map[string][]string{
 	"ansible.builtin.assert":       {"that", "fail_msg", "quiet"},
+	"ansible.builtin.find":         {"paths", "patterns"},
 	"ansible.builtin.include_vars": {"file", "name"},
+	"ansible.builtin.slurp":        {"src"},
 	"ansible.builtin.stat":         {"path"},
 	"ansible.builtin.template":     {"src", "dest", "owner", "group", "mode"},
 }
@@ -81,6 +84,9 @@ var yazmaOnekleri = []string{"/etc/dokploy/traefik/dynamic/"}
 
 // okumaOnekleri salt okunan yerlerdir (yazma yerlerine ek olarak).
 var okumaOnekleri = []string{"/etc/skylab-infra/ansible"}
+
+// listelenenDizinler dosya adları listelenebilen dizinlerdir.
+var listelenenDizinler = []string{"/etc/dokploy/traefik/dynamic"}
 
 var (
 	oyunAnahtarlari  = []string{"name", "hosts", "gather_facts", "roles"}
@@ -92,6 +98,9 @@ var (
 	reDepoDisi       = regexp.MustCompile(`(^|[^A-Za-z0-9_])` + depoDisi + `([^A-Za-z0-9_]|$)`)
 	// Üyelik sorusu ("x in depo_disi") değer taşımaz; no_log gerektirmez.
 	reUyelik = regexp.MustCompile(`(^|\s)in ` + depoDisi + `(\s|$)`)
+
+	reBolum      = regexp.MustCompile(`^(\s*)["']?(http|tcp|udp|routers|services|middlewares|serversTransports)["']?\s*:\s*([^\s#].*)?(#.*)?$`)
+	reAltAnahtar = regexp.MustCompile(`^(\s*)[A-Za-z0-9_-]+:(\s|$)`)
 
 	reIPv4   = regexp.MustCompile(`(^|[^0-9.])([0-9]{1,3}(\\?\.[0-9]{1,3}){3})`)
 	reIPv6   = regexp.MustCompile(`(?i)(^|[^0-9a-z:])([0-9a-f]{0,4}(:[0-9a-f]{0,4}){2,7})`)
@@ -176,6 +185,9 @@ func (d *denetci) dosya(ad, goreli string, icerik []byte) {
 			d.ekle(ad, 1, KuralJinja, "#jinja2: başlığı ayraçları değiştirir")
 		}
 		d.jinja(ad, 1, string(icerik), true)
+		if strings.HasPrefix(goreli, "roller/traefik/") {
+			d.bosBolum(ad, string(icerik))
+		}
 	case strings.HasSuffix(goreli, ".yml"):
 		n := d.yaml(ad, icerik)
 		if n == nil {
@@ -414,6 +426,16 @@ func (d *denetci) gorevler(ad, goreli string, n *yaml.Node) {
 			gizli = d.sablon(ad, goreli, arg["src"], g.Line) || gizli
 		case "ansible.builtin.stat":
 			d.yol(ad, arg["path"], g.Line, slices.Concat(yazmaOnekleri, okumaOnekleri))
+		case "ansible.builtin.find":
+			if !slices.Contains(listelenenDizinler, metin(arg["paths"])) {
+				d.ekle(ad, g.Line, KuralYol, "bu dizin listelenemez")
+			}
+		case "ansible.builtin.slurp":
+			// Sunucudaki dosyanın içeriği görev çıktısına girmesin; sonucu yalnız koşullarda kullanmak için saklanabilir.
+			d.yol(ad, arg["src"], g.Line, yazmaOnekleri)
+			if metin(m["no_log"]) != "true" {
+				d.ekle(ad, g.Line, KuralGizli, "dosya okuyan görevde no_log: true gerekli")
+			}
 		}
 		if gizli {
 			if v := m["no_log"]; v == nil || v.ShortTag() != "!!bool" || v.Value != "true" {
@@ -445,6 +467,31 @@ func (d *denetci) sablon(ad, goreli string, n *yaml.Node, satir int) bool {
 		return true
 	}
 	return reDepoDisi.Match(b)
+}
+
+// bosBolum Traefik şablonunda içi boş kalabilecek bölümü arar. Traefik, bir dosyada "routers: {}" gibi boş bir bölüm
+// görünce bütün dinamik dosyaları birden bırakır. Bölümün altındaki ilk satır düz yazılmış, daha içeride bir anahtar
+// olmalı; döngü ya da koşulla başlarsa içi boş çıkabilir.
+func (d *denetci) bosBolum(ad, icerik string) {
+	satirlar := strings.Split(icerik, "\n")
+	for i, l := range satirlar {
+		m := reBolum.FindStringSubmatch(l)
+		if m == nil {
+			continue
+		}
+		dolu := false
+		for _, s := range satirlar[i+1:] {
+			if t := strings.TrimSpace(s); t == "" || strings.HasPrefix(t, "#") {
+				continue
+			}
+			a := reAltAnahtar.FindStringSubmatch(s)
+			dolu = m[3] == "" && a != nil && len(a[1]) > len(m[1])
+			break
+		}
+		if !dolu {
+			d.ekle(ad, i+1, KuralBolum, "%s bölümü boş kalabilir", m[2])
+		}
+	}
 }
 
 // metinler düğümün altındaki bütün metinlerde Jinja kurallarını denetler; depo dışı değer kullanılıyorsa doğru döner.

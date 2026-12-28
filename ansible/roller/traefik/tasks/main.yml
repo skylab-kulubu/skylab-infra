@@ -1,0 +1,69 @@
+---
+- name: CORS listeleri ortamına uymalı
+  ansible.builtin.assert:
+    that:
+      - traefik_cors_production | length > 0
+      - traefik_cors_production | reject('match', '^https://[a-z0-9.-]+$') | length == 0
+      - traefik_cors_production | select('search', 'sandbox') | length == 0
+      - traefik_cors_sandbox | length > 0
+      - traefik_cors_sandbox | reject('match', '^https://sandbox[a-z0-9.-]+$') | length == 0
+    fail_msg: Production listesinde yalnız https adları, sandbox listesinde yalnız sandbox adları olur
+    quiet: true
+
+# Traefik, bir dosyada içi boş bölüm ("routers: {}" gibi) görünce bütün dinamik dosyaları birden bırakır. Rolün kendi
+# şablonlarını denetim paketi korur; bu görevler dizindeki öbür dosyalara bakar ve sorun varsa hiçbir şey yazdırmaz.
+- name: Dinamik dosyalar listelenir
+  ansible.builtin.find:
+    paths: /etc/dokploy/traefik/dynamic
+    patterns: ["*.yml", "*.yaml"]
+  register: traefik_dosyalar
+
+- name: Dinamik dosyalar okunur
+  ansible.builtin.slurp:
+    src: /etc/dokploy/traefik/dynamic/{{ item | basename }}
+  loop: "{{ traefik_dosyalar.files | map(attribute='path') | sort }}"
+  register: traefik_okunan
+  no_log: true
+
+- name: Hiçbir dinamik dosyada boş bölüm olmamalı
+  ansible.builtin.assert:
+    that: traefik_bos | trim == ''
+    fail_msg: "{{ item | basename }} içinde boş bölüm: {{ traefik_bos }}"
+    quiet: true
+  loop: "{{ traefik_dosyalar.files | map(attribute='path') | sort }}"
+  vars:
+    traefik_icerik: >-
+      {{ (traefik_okunan.results | selectattr('item', 'eq', item) | first).content | b64decode | from_yaml | default({}, true) }}
+    traefik_bos: >-
+      {% for p in ['http', 'tcp', 'udp'] if p in traefik_icerik %}
+      {% if not traefik_icerik[p] %}{{ p }} {% else %}
+      {% for b in traefik_icerik[p] if not traefik_icerik[p][b] %}{{ p }}.{{ b }} {% endfor %}
+      {% endif %}{% endfor %}
+
+- name: CORS dosyası
+  ansible.builtin.template:
+    src: cors.yml.j2
+    dest: /etc/dokploy/traefik/dynamic/cors.yml
+    owner: root
+    group: root
+    mode: "0644"
+
+# Aralıklar depo dışı dosyada yoksa kilit dosyası yönetilmez.
+- name: Köken kilidinin aralıkları dolu ve dar olmalı
+  ansible.builtin.assert:
+    that:
+      - depo_disi.traefik_koken_araliklari | length > 0
+      - depo_disi.traefik_koken_araliklari | select('search', '/0$') | length == 0
+    quiet: true
+  when: "'traefik_koken_araliklari' in depo_disi"
+  no_log: true
+
+- name: Köken kilidi dosyası
+  ansible.builtin.template:
+    src: skylab-cf-kilit.yml.j2
+    dest: /etc/dokploy/traefik/dynamic/skylab-cf-kilit.yml
+    owner: root
+    group: root
+    mode: "0644"
+  when: "'traefik_koken_araliklari' in depo_disi"
+  no_log: true

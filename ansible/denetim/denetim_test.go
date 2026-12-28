@@ -84,6 +84,9 @@ func TestYasaklar(t *testing.T) {
 	deger := func(s string) map[string]string {
 		return map[string]string{"envanter/group_vars/all/a.yml": s}
 	}
+	traefik := func(s string) map[string]string {
+		return map[string]string{"roller/traefik/templates/a.yml.j2": s}
+	}
 	vakalar := []struct {
 		ad, kural string
 		dosyalar  map[string]string
@@ -125,6 +128,16 @@ func TestYasaklar(t *testing.T) {
 		{"gizli değerden türetme", KuralGizli, deger("a: \"{{ depo_disi.x }}\"\n")},
 		{"gizli değeri depoda tanımlama", KuralAnahtar, deger("depo_disi: {}\n")},
 		{"bağlantı değişkeni", KuralAnahtar, deger("ansible_connection: ssh\n")},
+
+		{"okunan dosya çıktıya girer", KuralGizli, gorev("- name: A\n  ansible.builtin.slurp:\n    src: /etc/dokploy/traefik/dynamic/a.yml\n")},
+		{"başka dosyayı okuma", KuralYol, gorev("- name: A\n  ansible.builtin.slurp:\n    src: /etc/skylab-infra/ansible/depo-disi.yml\n  no_log: true\n")},
+		{"başka dizini listeleme", KuralYol, gorev("- name: A\n  ansible.builtin.find:\n    paths: /etc/skylab-infra/ansible\n")},
+
+		{"boş eşleme", KuralBolum, traefik("http:\n  routers: {}\n  middlewares:\n    a:\n      b: 1\n")},
+		{"null bölüm", KuralBolum, traefik("http:\n  routers: null\n")},
+		{"değersiz bölüm", KuralBolum, traefik("http:\n  routers:\n  middlewares:\n    a:\n      b: 1\n")},
+		{"dosya sonunda bölüm", KuralBolum, traefik("http:\n  routers:\n  # yorum\n")},
+		{"döngüyle dolan bölüm", KuralBolum, traefik("http:\n  routers:\n{% for r in x %}\n    a:\n{% endfor %}\n")},
 
 		{"tekrar eden anahtar", KuralYaml, deger("a: 1\na: 2\n")},
 		{"YAML bağlantısı", KuralYaml, deger("a: &x 1\nb: *x\n")},
