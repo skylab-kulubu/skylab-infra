@@ -1,0 +1,41 @@
+{
+  "vhost": "skylab",
+  "kullanicilar": [
+    {
+      "ad": "forms",
+      "ortamlar": ["sandbox", "production"],
+      "izin": {"write": "^forms\\.(events|retry)$", "read": "^forms\\.core$"},
+      "konu_izinleri": [{"exchange": "forms.events", "write": "^forms\\.", "read": "^$"}]
+    },
+    {
+      "ad": "keycloak",
+      "ortamlar": ["production"],
+      "izin": {"write": "^keycloak\\.events$", "read": "^$"},
+      "konu_izinleri": [{"exchange": "keycloak.events", "write": "^KK\\.EVENT\\.", "read": "^$"}]
+    },
+    {
+      "ad": "core",
+      "ortamlar": ["sandbox", "production"],
+      "izin": {"write": "^core\\.(events|retry)$", "read": "^core\\.(forms|keycloak|erasure)$"},
+      "konu_izinleri": [{"exchange": "core.events", "write": "^core\\.", "read": "^$"}]
+    },
+    {
+      "ad": "skymail",
+      "ortamlar": ["sandbox", "production"],
+      "izin": {"write": "^skymail\\.(retry|commands|events)$", "read": "^skymail\\.(core|alias)$"},
+      "konu_izinleri": [{"exchange": "skymail.events", "write": "^skymail\\.account\\.erasure_completed$", "read": "^$"}]
+    },
+    {
+      "ad": "skymail-exchange",
+      "ortamlar": ["sandbox", "production"],
+      "izin": {"write": "^(skymail\\.events|skymail-exchange\\.retry)$", "read": "^skymail\\.exchange$"},
+      "konu_izinleri": [{"exchange": "skymail.events", "write": "^skymail\\.alias\\.(added|removed|failed)$", "read": "^$"}]
+    },
+    {
+      "ad": "skynotify",
+      "ortamlar": ["sandbox", "production"],
+      "izin": {"write": "^skynotify\\.(retry|events)$", "read": "^skynotify\\.core$"},
+      "konu_izinleri": [{"exchange": "skynotify.events", "write": "^skynotify\\.account\\.erasure_completed$", "read": "^$"}]
+    }
+  ]
+}

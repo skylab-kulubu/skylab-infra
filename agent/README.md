@@ -22,6 +22,7 @@ yapar; ajanın sonucu onlarınkiyle karşılaştırılır. **Canlı kip** kodda 
 | `motor` | Ayar motorlarının ortak arayüzü (plan, uygula, drift) |
 | `motor/tofu` | OpenTofu motoru: her kök modül (`tofu/<kök>`) bir motor; şifreli state, yerel vekiller, yalıtımlı birim |
 | `motor/tofu/denetim`, `arac`, `sabitler` | Yapılandırmanın güvenlik kuralları (CI ve sunucu), OpenTofu ve sağlayıcının özet doğrulamalı kurulumu, gömülü sürüm ve özetler |
+| `motor/rabbitmq` | RabbitMQ motoru: `rabbitmq/` dizinindeki topoloji ve servis izinleri; kapalı ([anlatımı](../rabbitmq/README.md)) |
 | `icerik` | Onaylı commit'in ayar dizinlerini GitHub arşivinden alıp salt okur açar |
 | `sunucu` | Bir ürün için yayından önceki ve sonraki salt okur denetimler; doğrulama düşerse geri dönüş kararı |
 | `uygula` | Canlı kipte yayını yazan yer: ürünü onaylı özete getirir, doğrular, tutmazsa önceki özete döndürür |
@@ -471,7 +472,7 @@ ayar kaydında planı yeniden hesaplayıp onaylananla karşılaştırır (uygula
 Ayar planı ve ayar kayıtlarında ajan şunları yapar (`motor/tofu`, `icerik`):
 
 1. **İçerik**: kaydın commit'inin arşivini GitHub'dan alır. Arşivin taşıdığı commit kimliği kaydınkiyle aynı olmalı;
-   yalnız ayar dizinleri (`tofu/`) açılır, yalnız düz dosya ve dizin, `..` ve mutlak yol yok, boyut sınırlı. Yarım açılmış
+   yalnız ayar dizinleri (`tofu/`, `rabbitmq/`) açılır, yalnız düz dosya ve dizin, `..` ve mutlak yol yok, boyut sınırlı. Yarım açılmış
    içerik motora verilmez. GitHub'a o an ulaşılamazsa bir saat beklenir.
 2. **Denetim**: CI'daki güvenlik kuralları (`motor/tofu/denetim`) aynı commit'te yeniden koşar; bulgu varsa OpenTofu hiç
    başlatılmaz.
