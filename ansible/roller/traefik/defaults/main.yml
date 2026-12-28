@@ -1,12 +1,24 @@
 ---
-# Traefik 3.8'de içi boş yazılabilen anahtarlar; öbürleri boş kalırsa dosya hiç yüklenmez.
-traefik_bos_olabilir:
-  - compress
-  - contentType
-  - cookie
-  - healthCheck
-  - ipStrategy
-  - proxyProtocol
-  - spiffe
-  - sticky
-  - tls
+# Dinamik dosyalardaki yollar için düzenli ifadeler; satır başına bir seçenek. Yol şöyle görünür:
+# cors.yml içinde .http.routers.a.tls
+#
+# traefik_bos_olabilir: Traefik 3.8'de içi boş yazılabilen yerler. Aynı ad başka bir yerde boş kalamaz (forwardAuth
+# altındaki tls gibi). Listede olmayan boş bir bölümde rol durur.
+traefik_bos_olabilir: "\
+  içinde $|\
+  içinde [.](http|tcp)[.]routers[.].+[.]tls$|\
+  içinde [.]http[.]middlewares[.].+[.](compress|contentType|ip(Allow|White)List[.]ipStrategy)$|\
+  içinde [.]http[.]services[.].+[.]loadBalancer[.]sticky$|\
+  içinde [.]http[.]services[.].+[.](loadBalancer|weighted)[.]sticky[.]cookie$|\
+  içinde [.]http[.]services[.].+[.](weighted|mirroring|failover)[.]healthCheck$|\
+  içinde [.]tcp[.]services[.].+[.]loadBalancer[.]proxyProtocol$"
+
+# traefik_bolumler: bölüm beklenen yerler. Buralarda boş metin ve boş liste de boş bölümdür. Başka yerde geçerlidir;
+# örneğin değeri boş metin olan bir başlık silinir.
+traefik_bolumler: "\
+  içinde ([.](http|tcp|udp|tls))?$|\
+  içinde [.](http|tcp|udp)[.][^.]+$|\
+  içinde [.]tls[.](options|stores)$|\
+  içinde [.](http|tcp|udp)[.](middlewares|services)[.][^.]+[.][^.]+$|\
+  [.](customRequestHeaders|customResponseHeaders|sslProxyHeaders|sourceCriterion|ipStrategy|healthCheck|sticky)$|\
+  [.]forwardAuth[.]tls$"

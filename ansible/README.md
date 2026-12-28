@@ -29,7 +29,13 @@ anahtar, dosya, yazma yeri, Jinja süzgeci ve işlevi reddedilir. Komut çalış
 ifadeler, depoda `host_vars`, eklentiler ve açık değerler yasaktır. Değişken adı rolünün adıyla başlar; her rol yalnız
 kendi yerine yazar. Yeni bir rol yeni bir modül ya da yer isterse liste aynı PR'da genişler.
 
-Jinja kuralları metnin tamamına bakar. Bu yüzden şablonların yorumlarında da parantez ve boru kullanılmaz.
+**Neyi korur, neyi korumaz.** Bu depoya yalnız incelenip `main` dalına birleşmiş içerik girer, plan da yalnız `main`
+üzerindeki bir commit'te koşar. Denetim hatayı ve dikkatsizliği yakalar. Kötü niyetli bir bakımcıya karşı tek savunma
+değildir; o iş incelemenin ve dal korumasınındır.
+
+Jinja kuralları metnin tamamına bakar. Bu yüzden şablonların yorumlarında da parantez ve boru kullanılmaz. Makro adları
+`makro_` ile başlar. `when` ve `that` içinde `{{ }}` ve ters bölü olmaz; `from_yaml` yalnız `b64decode`'un hemen ardından
+gelir.
 
 ## Traefik
 
@@ -38,9 +44,10 @@ Jinja kuralları metnin tamamına bakar. Bu yüzden şablonların yorumlarında 
 - Yerel geliştirme kökenleri (`http://localhost` ve `http://127.0.0.1`, her port) yalnız `cors-sandbox`'tadır. Bu listeye
   çerez izni (`accessControlAllowCredentials`) verilmez.
 - `traefik_cors_ice_aktarildi` doğru yapılana kadar `cors.yml` yazılmaz, yalnız karşılaştırılır.
-- Traefik, bir dosyada `routers: {}` ya da `headers: {}` gibi boş bir bölüm görünce bütün dinamik dosyaları birden bırakır.
-  Güvenlik denetimi şablonlarda, rol de dizindeki bütün dosyalarda bunu arar. Dizinde alt dizin, `.toml`, `.yaml` ya da
-  sembolik bağlantı varsa rol durur; onları denetleyemez.
+- Traefik, bir dosyada `routers: {}` ya da `headers: ""` gibi boş bir bölüm görünce bütün dinamik dosyaları birden bırakır.
+  Güvenlik denetimi şablonlarda, rol de dizindeki bütün dosyalarda bunu arar; boş kalabilen yerler rolün
+  `defaults/main.yml` dosyasındadır. Başka hatalara, örneğin sayı beklenen yerdeki metne, bakmaz. Dizinde alt dizin,
+  `.toml`, `.yaml` ya da sembolik bağlantı varsa rol durur; onları denetleyemez.
 
 ## systemd birimleri
 
@@ -57,7 +64,8 @@ Ansible'ı sunucuda çalıştıran motor henüz yok. Yazılırken şunlara uyar:
 
 - **Kurulum yeri.** `ci/ansible.sh kur /var/lib/skylab-deployer/ansible`: Python ortamı `venv/`, koleksiyonlar
   `koleksiyonlar/` altında. Araçlar denetlenen commit'ten değil, ajanın kendi sürümündeki kilit dosyalarından kurulur:
-  commit root olarak koşacak bir paket getiremez.
+  commit root olarak koşacak bir paket getiremez. Kurulum PyPI'ye (`pypi.org`, `files.pythonhosted.org`) ve koleksiyon için
+  `github.com` adresine çıkar. Ajanın çıkış izinleri bunları kapsamalı ya da paketler sunucuya başka yolla konmalıdır.
 - **Komut.** Commit'in `ansible/` dizininde, temizlenmiş ortamla:
 
   ```sh
@@ -74,6 +82,8 @@ Ansible'ı sunucuda çalıştıran motor henüz yok. Yazılırken şunlara uyar:
 - **Planın içeriği.** Çıktı `ansible.posix.json` biçimindedir. Plan yalnız `changed` görünen görevlerin adı, değişen
   öğeleri ve `diff` içindeki `before` ile `after` metinlerinden kurulur. Başka alan girmez: dosya zamanları, dizin listesi ve
   geçici dosya yolları kendiliğinden değişir. `ci/ansible-kap.sh` aynı durumda iki planın aynı olduğunu sınar.
+- **Uygulama kipinin ön koşulu.** `traefik_cors_ice_aktarildi` doğru yapılmadan motor uygulama kipinde açılmaz: `cors.yml`
+  planda görünür ama yazılmaz, yani uygulanan plandan farklı olur.
 - **Fark metni sunucuda kalır.** Dışarıya yalnız değişen görevlerin adı ve sayısı çıkar.
 - **Plan özeti.** Plana `depo-disi.yml` dosyasının SHA-256'sı ve kurulu araçların sürümü (`gereksinimler.txt` ve
   `koleksiyonlar.liste` özetleri) de girer. `no_log` depo dışı değerin değişimini çıktıda göstermez; araç sürümü de aynı
