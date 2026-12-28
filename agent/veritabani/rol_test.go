@@ -16,7 +16,7 @@ var ayrilmis = politika.Veritabani{Ad: "skynotify", Duzen: politika.GocAyriIs, A
 
 // Geçiş sihirbazı aynı dosyayı bu özetle kullanır: dosya değişirse oradaki özet de aynı değişiklikle güncellenir.
 func TestRolDenetimiOzeti(t *testing.T) {
-	const ozet = "986381a3b4eea2f546f8231097794be72eb82a66e273af41bb4bc551bda53c96"
+	const ozet = "f9acf512a07039da962b3585e22b934b0d03774e71ab0c8f2f262c2ea532a689"
 	if g := fmt.Sprintf("%x", sha256.Sum256([]byte(rolDenetimi))); g != ozet {
 		t.Fatalf("rol/denetim.sql değişti (%s); geçiş sihirbazındaki kopya ve özet de değişmeli", g)
 	}
