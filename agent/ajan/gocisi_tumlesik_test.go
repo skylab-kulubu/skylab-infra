@@ -115,20 +115,23 @@ func yeniGercek(t *testing.T, kayit string) *gercekDunya {
 	t.Helper()
 	g := &gercekDunya{t: t, dizin: filepath.Join(t.TempDir(), "calisma")}
 	g.dk, g.vt = istemciler()
+	// Swarm silinen bir ağı ve görevleri ardından kaldırır: her test kendi ağını kurar, sonraki test bunun kaplarını görmez.
+	ag := denemeAgi + "-" + strings.ToLower(t.Name())
 	t.Cleanup(func() {
 		_ = exec.Command("docker", "service", "rm", denemeUygulama, denemeVt).Run()
 		_ = exec.Command("docker", "rm", "-f", "-v", politika.GocKabi(ayriAd)).Run()
-		for range 60 { // görevler kapanınca ağ silinir
-			if exec.Command("docker", "network", "rm", denemeAgi).Run() == nil {
+		for range 60 {
+			if b, err := exec.Command("docker", "ps", "-aq", "--filter", "name=^/skylab-deneme-").Output(); err == nil && len(b) == 0 {
+				_ = exec.Command("docker", "network", "rm", ag).Run()
 				return
 			}
 			time.Sleep(time.Second)
 		}
-		t.Error("deneme ağı silinemedi")
+		t.Error("deneme görevleri kapanmadı")
 	})
-	dockerKos(t, "", "network", "create", "-d", "overlay", denemeAgi)
+	dockerKos(t, "", "network", "create", "-d", "overlay", ag)
 	servis := func(ad string, argv ...string) {
-		dockerKos(t, "", append([]string{"service", "create", "-q", "--no-resolve-image", "--name", ad, "--network", denemeAgi}, argv...)...)
+		dockerKos(t, "", append([]string{"service", "create", "-q", "--no-resolve-image", "--name", ad, "--network", ag}, argv...)...)
 	}
 	servis(denemeVt, "--env", "POSTGRES_PASSWORD=gecici-deneme", "--env", "POSTGRES_DB=skynotify", pgImaj+"@"+pgOzet)
 	servis(denemeUygulama, "--env", "DATABASE_URL=postgres://skynotify_a:"+denemeParolasi+"@"+denemeVt+":5432/skynotify?sslmode=disable",
