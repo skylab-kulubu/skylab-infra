@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/skylab-kulubu/skylab-infra/agent/politika"
@@ -29,6 +30,9 @@ func TestYarim(t *testing.T) {
 	if k.YarimYaz(Yarim{Urun: "u", Yon: "yana", Ozet: "o"}) == nil {
 		t.Fatal("bilinmeyen yön yazıldı")
 	}
+	if k.YarimYaz(Yarim{Urun: "u", Yon: YonIleri, Ozet: "o", Goc: "belki"}) == nil {
+		t.Fatal("bilinmeyen göç yeri yazıldı")
+	}
 	for _, yon := range []string{YonGeri, YonIptal} {
 		if err := k.YarimYaz(Yarim{Urun: "u", Yon: yon, Ozet: "o"}); err != nil {
 			t.Fatalf("%s: %v", yon, err)
@@ -44,6 +48,16 @@ func TestYarim(t *testing.T) {
 		t.Fatalf("%+v %v %v", y, var_, err)
 	}
 	yol := filepath.Join(g.Kok, "1", yarimDosyasi)
+	// Göçünü açılışta uygulayan üründe işaret eskisinden farklı görünmez.
+	if ham, _ := os.ReadFile(yol); strings.Contains(string(ham), "goc") {
+		t.Fatalf("%s", ham)
+	}
+	if err := k.YarimYaz(Yarim{Urun: "u", Yon: YonIleri, Ozet: "o", Goc: GocBasladi}); err != nil {
+		t.Fatal(err)
+	}
+	if y, _, err := k.YarimOku(); err != nil || y.Goc != GocBasladi {
+		t.Fatalf("%+v %v", y, err)
+	}
 	if fi, err := os.Stat(yol); err != nil || fi.Mode().Perm() != 0o600 {
 		t.Fatalf("kip %v %v", fi.Mode(), err)
 	}

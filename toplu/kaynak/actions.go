@@ -54,9 +54,15 @@ func (o *okuma) kosular(ctx context.Context, sha, dal string) ([]imaj.Kosu, erro
 	if err != nil {
 		return nil, err
 	}
-	beklenen := []string{"GHCR"}
+	imajAkisi := o.urun.Hat.Imaj.Ad
+	beklenen := []string{imajAkisi}
 	if dal == politika.AnaDal {
-		beklenen = append(beklenen, "Checks")
+		if test := o.urun.Hat.Test.Ad; test != imajAkisi {
+			beklenen = append(beklenen, test)
+		}
+		if o.urun.Goc != nil && !o.geriAl { // Göç denetiminden önceki bir kaynağa da dönülebilir.
+			beklenen = append(beklenen, "Migrations")
+		}
 	}
 	eksik := func() int {
 		return len(slices.DeleteFunc(slices.Clone(beklenen), func(ad string) bool {
@@ -68,22 +74,22 @@ func (o *okuma) kosular(ctx context.Context, sha, dal string) ([]imaj.Kosu, erro
 			return nil, err
 		}
 	}
-	// Main'e push iki akışı birlikte başlatır. Biri hâlâ görünmüyorsa liste eksiktir, commit kırmızı sayılıp atlanmaz.
+	// Main'e push bu akışları birlikte başlatır. Biri hâlâ görünmüyorsa liste eksiktir, commit kırmızı sayılıp atlanmaz.
 	if n := eksik(); n > 0 && n < len(beklenen) {
 		return nil, errors.New("commit'in koşularından biri listede yok")
 	}
 	var sonuc []imaj.Kosu
 	goruldu := map[int64]bool{}
 	for _, k := range kayitlar {
-		if k.ID <= 0 || goruldu[k.ID] || k.Deneme < 1 || k.Numara < 1 || k.Depo.TamAd != depo || k.BasDepo.TamAd != depo ||
+		if k.ID <= 0 || goruldu[k.ID] || k.Deneme < 1 || k.Numara < 1 || k.Depo.TamAd != o.urun.Depo() || k.BasDepo.TamAd != o.urun.Depo() ||
 			k.SHA != sha || k.Dal != dal || k.Olay != "push" || k.Ad == "" || k.Yol == "" || !k.GecerliDurum() {
 			return nil, errors.New("koşu ve kaynak eşleşmedi")
 		}
 		goruldu[k.ID] = true
-		if k.Sonuc == "success" && (len(k.GerekliIsler()) > 0 || dal == politika.OrtamProduction && k.Ad == "GHCR") {
+		if k.Sonuc == "success" && (len(k.GerekliIsler(o.urun)) > 0 || dal == politika.OrtamProduction && k.Ad == imajAkisi) {
 			k.Isler, err = o.isler(ctx, k.Kosu)
 			if err != nil {
-				if k.Ad == "GHCR" {
+				if k.Ad == imajAkisi {
 					err = kapi.Imaj.Hata(err)
 				}
 				return nil, err
@@ -116,7 +122,10 @@ func (o *okuma) gizliKosular(ctx context.Context, sha, dal string, kayitlar []ko
 // atlanmış bir işin yerine eski bir denemedeki yeşil sonuç geçemez.
 // Zorunlu iş listesi olmayan production koşusunda bütün işler alınır.
 func (o *okuma) isler(ctx context.Context, k imaj.Kosu) ([]imaj.Is, error) {
-	aranan := k.GerekliIsler()
+	aranan := k.GerekliIsler(o.urun)
+	if ad := o.urun.Hat.KendiDagitimi; ad != "" && k.Dal == politika.AnaDal {
+		aranan = append(aranan, ad) // olmamalı; imaj.Denetle görürse durur
+	}
 	sonDeneme := map[string]int64{}
 	goruldu := map[int64]bool{}
 	var sonuc []imaj.Is
