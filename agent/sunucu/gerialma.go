@@ -2,6 +2,7 @@ package sunucu
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -120,7 +121,10 @@ func sqlKomutu(veritabani, sql string) string {
 // onarim göç kaydının durumuna göre yapılacaklardır.
 func (d *Denetci) onarim(ctx context.Context, u politika.Urun, p plan.Urun) []string {
 	vt := u.Veritabani
-	bak := []string{"Kayda bakmak için:", sqlKomutu(vt.Ad, "SELECT version, dirty FROM schema_migrations;")}
+	if vt.Kayit.SatirBasina() {
+		return d.satirOnarimi(ctx, u, p)
+	}
+	bak := []string{"Kayda bakmak için:", sqlKomutu(vt.Ad, "SELECT version, dirty FROM "+vt.GocTablosu+";")}
 	sor := func(neden string) []string {
 		return append([]string{neden, "Kayıt dirty görünüyorsa onarım ürün deposundaki göç belgesindedir; elle hesaplanmadan başka adıma geçilmez."}, bak...)
 	}
@@ -131,11 +135,11 @@ func (d *Denetci) onarim(ctx context.Context, u politika.Urun, p plan.Urun) []st
 	case k.KilitTutan > 0:
 		return sor(fmt.Sprintf("Kayıt %s ve göç hâlâ sürüyor. Bitmeden hiçbir şey yapılmaz; iki dakika sonra yeniden bakılır.", k.Surum))
 	case !k.Kirli:
-		kalan, err := p.Gocler.Kalan(k.Surum)
+		kalan, err := p.Gocler.Kalan(k.Surum, nil)
 		if err != nil {
 			return sor(fmt.Sprintf("Kayıt %s ve temiz ama plana uymuyor: %v.", k.Surum, err))
 		}
-		return d.temizKayit(ctx, vt, p.Gocler, k.Surum, len(kalan), sor)
+		return d.temizKayit(ctx, vt, p.Gocler, *k, len(kalan), sor)
 	}
 	liste := slices.DeleteFunc(p.Gocler.Liste(), func(x plan.Goc) bool { return x.KaynaktaYok })
 	n := slices.IndexFunc(liste, func(x plan.Goc) bool { return x.Surum == k.Surum })
@@ -171,7 +175,7 @@ func (d *Denetci) onarim(ctx context.Context, u politika.Urun, p plan.Urun) []st
 		}
 	}
 	l = append(l, "Kayıt onarılır (beklenen yanıt: UPDATE 1):",
-		sqlKomutu(vt.Ad, fmt.Sprintf("UPDATE schema_migrations SET version = %s, dirty = false WHERE version = %s AND dirty;", hedef, k.Surum)))
+		sqlKomutu(vt.Ad, fmt.Sprintf("UPDATE %s SET version = %s, dirty = false WHERE version = %s AND dirty;", vt.GocTablosu, hedef, k.Surum)))
 	if vt.Duzen == politika.GocAyriIs { // hiçbir imaj göçü kendiliğinden yeniden denemez
 		return append(l, "Yeniden bakılır, dirty yanıtı f olmalı:", bak[1])
 	}
@@ -180,21 +184,82 @@ func (d *Denetci) onarim(ctx context.Context, u politika.Urun, p plan.Urun) []st
 	return l
 }
 
-// temizKayit kaydı temiz veritabanında uygulanmış göçlerin nesnelerine de bakar: göç aracı kaydı doğru görünen bir göçü
-// yeniden uygulamaz, eksik nesne ancak elle tamamlanır.
-func (d *Denetci) temizKayit(ctx context.Context, vt politika.Veritabani, g *plan.Gocler, surum string, kalan int, sor func(string) []string) []string {
-	var eksik []string
+// satirOnarimi göç başına satır tutan araçta yapılacaklardır. O araçta düşen göçün kaydı olmaz ve kayıt elle değiştirilmez:
+// Postgres göçün işlemini geri alır, araç onu bir sonraki koşusunda baştan dener. Geride yalnız işlem dışında kurulan bir
+// indeksin tamamlanmamış hali kalabilir.
+func (d *Denetci) satirOnarimi(ctx context.Context, u politika.Urun, p plan.Urun) []string {
+	vt := u.Veritabani
+	sutun := "version"
+	if vt.Kayit == politika.KayitDosyaAdi {
+		sutun = "name"
+	}
+	sor := func(neden string) []string {
+		return []string{neden, "Kayıt elle değiştirilmez; nedeni anlaşılmadan başka adıma geçilmez.",
+			"Son kayıtlara bakmak için:", sqlKomutu(vt.Ad, "SELECT "+sutun+", applied_at FROM "+vt.GocTablosu+" ORDER BY "+sutun+" DESC LIMIT 10;")}
+	}
+	k, err := d.GocKaydi(ctx, u)
+	switch {
+	case err != nil || k == nil || p.Gocler == nil:
+		return sor("Göç kaydı okunamadı.")
+	case k.KilitTutan > 0:
+		return sor(fmt.Sprintf("Son kayıt %s ve göç hâlâ sürüyor. Bitmeden hiçbir şey yapılmaz; iki dakika sonra yeniden bakılır.", k.Surum))
+	}
+	kalan, err := p.Gocler.Kalan(k.Surum, k.Uygulanan)
+	if err != nil {
+		return sor(fmt.Sprintf("Kayıt plana uymuyor: %v.", err))
+	}
+	if len(kalan) == 0 {
+		return d.temizKayit(ctx, vt, p.Gocler, *k, 0, sor)
+	}
+	ilk := kalan[0]
+	eksik, eerr := d.eksikNesne(ctx, vt, p.Gocler, *k)
+	yerinde, derr := d.Goc.Veritabani.Dogrula(ctx, vt.Ad, ilk.Dogrulama)
+	x, err := d.Goc.Veritabani.Indeksler(ctx, vt.Ad)
+	switch {
+	case errors.Join(eerr, derr, err) != nil:
+		return sor("Göç " + ilk.Surum + " kayıtta yok; geride ne bıraktığı okunamadı.")
+	case x.Kurulan > 0:
+		return sor(fmt.Sprintf("Göç %s kayıtta yok ama %d indeks kurulumu hâlâ sürüyor. Bitmeden hiçbir şey yapılmaz.", ilk.Surum, x.Kurulan))
+	case len(eksik) > 0:
+		return sor(fmt.Sprintf("Şu göçler kayıtlı ama nesneleri yerinde değil: %s. Göç aracı onları yeniden uygulamaz.", strings.Join(eksik, ", ")))
+	case yerinde && len(x.Gecersiz) == 0:
+		return sor(fmt.Sprintf("Göç %s kayıtta yok ama nesneleri yerinde: araç kaydı yazamadan kesilmiş olabilir.", ilk.Surum))
+	}
+	l := []string{fmt.Sprintf("Yayının uygulanmamış göçü: %d, ilki %s. Bu araç düşen göçü kaydetmez: kayıt onarımı yoktur, uygulanan göçler kalır.", len(kalan), ilk.Surum)}
+	for _, ad := range x.Gecersiz {
+		l = append(l, "Yarım kalan indeks "+ad+" düşürülür, göç onu yeniden kurar (beklenen yanıt: DROP INDEX):", sqlKomutu(vt.Ad, "DROP INDEX CONCURRENTLY IF EXISTS "+ad+";"))
+	}
+	if vt.Duzen == politika.GocAyriIs {
+		return l
+	}
+	return append(l, "Yeni imaj koştuğu sürece Docker onu yeniden açar ve göç baştan denenir. Gece sır yenilemesi de servisi yeniden başlatır:",
+		"adımlar aynı gün, ondan önce biter.")
+}
+
+// eksikNesne kayda göre uygulanmış olup nesneleri yerinde olmayan göçlerdir. Hatada ilk eleman okunamayan göçtür.
+func (d *Denetci) eksikNesne(ctx context.Context, vt politika.Veritabani, g *plan.Gocler, k veritabani.GocKaydi) (eksik []string, err error) {
 	for _, x := range g.Liste() {
-		if x.KaynaktaYok || x.Surum > surum {
+		if x.KaynaktaYok || !k.Uygulandi(x.Surum) {
 			continue
 		}
 		yerinde, err := d.Goc.Veritabani.Dogrula(ctx, vt.Ad, x.Dogrulama)
 		if err != nil {
-			return sor(fmt.Sprintf("Kayıt %s ve temiz ama göç %s doğrulanamadı.", surum, x.Surum))
+			return []string{x.Surum}, err
 		}
 		if !yerinde {
 			eksik = append(eksik, x.Surum)
 		}
+	}
+	return eksik, nil
+}
+
+// temizKayit kaydı temiz veritabanında uygulanmış göçlerin nesnelerine de bakar: göç aracı kaydı doğru görünen bir göçü
+// yeniden uygulamaz, eksik nesne ancak elle tamamlanır.
+func (d *Denetci) temizKayit(ctx context.Context, vt politika.Veritabani, g *plan.Gocler, k veritabani.GocKaydi, kalan int, sor func(string) []string) []string {
+	surum := k.Surum
+	eksik, err := d.eksikNesne(ctx, vt, g, k)
+	if err != nil {
+		return sor(fmt.Sprintf("Kayıt %s ve temiz ama göç %s doğrulanamadı.", surum, eksik[0]))
 	}
 	x, err := d.Goc.Veritabani.Indeksler(ctx, vt.Ad)
 	if err != nil {

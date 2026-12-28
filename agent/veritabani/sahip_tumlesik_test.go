@@ -318,7 +318,7 @@ CREATE FUNCTION public.format(text, text) RETURNS text LANGUAGE sql AS $$ SELECT
 	if n := degeri(t, i, "SELECT count(*) FROM pg_roles WHERE rolname LIKE 'skynotify%'"); n != "0" {
 		t.Fatalf("%s rol silinmedi", n)
 	}
-	if d, err := i.SahipDurumu(t.Context(), "skynotify-backend"); err != nil || d.Acik() {
+	if d, err := i.SahipDurumu(t.Context(), "skynotify-backend"); err != nil || d != (SahipDurumu{RolYok: true}) {
 		t.Errorf("%+v %v", d, err)
 	}
 	if err := i.sahipKapat(t.Context(), ayrilmis); err != nil {

@@ -103,7 +103,8 @@ func TestUrunler(t *testing.T) {
 		main()
 		return
 	}
-	liste := "skymail-frontend|production|yok\nskynotify-backend|production|acilista\n"
+	liste := "skymail-frontend|production|yok\nskynotify-backend|production|acilista\n" +
+		"core-backend|production|acilista\naccount-center|production|ayri-is\n"
 	for _, o := range []struct {
 		fazla, cikti, hata string
 		kod                int

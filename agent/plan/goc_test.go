@@ -99,7 +99,7 @@ func TestVeritabaniProductionDalindanAyrilir(t *testing.T) {
 			continue
 		}
 		g := p.Urunler[0].Gocler
-		kalan, err := g.Kalan(d.surum)
+		kalan, err := g.Kalan(d.surum, nil)
 		var surumler []string
 		for _, x := range kalan {
 			surumler = append(surumler, x.Surum)
@@ -107,8 +107,8 @@ func TestVeritabaniProductionDalindanAyrilir(t *testing.T) {
 		if (err != nil) != d.hata || !slices.Equal(surumler, d.kalan) {
 			t.Errorf("%s: %v, %v", d.ad, surumler, err)
 		}
-		if g.Tamam(d.surum) != (!d.hata && len(d.kalan) == 0) {
-			t.Errorf("%s: tamam %v", d.ad, g.Tamam(d.surum))
+		if g.Tamam(d.surum, nil) != (!d.hata && len(d.kalan) == 0) {
+			t.Errorf("%s: tamam %v", d.ad, g.Tamam(d.surum, nil))
 		}
 	}
 	p, _ := Ayristir(ham(t, geriAlinmis(false)))
@@ -119,6 +119,114 @@ func TestVeritabaniProductionDalindanAyrilir(t *testing.T) {
 	gocler(m)["yeni"] = []any{}
 	if p, err := Ayristir(ham(t, m)); err != nil || !p.Urunler[0].Gocler.Var() || p.Urunler[0].Gocler.Son() != ilk {
 		t.Errorf("yalnız production dalında bekleyen göç de göçtür: %v", err)
+	}
+}
+
+const verifyOrnek = "SELECT CASE WHEN to_regclass('public.yeni') IS NOT NULL THEN 1 ELSE 0 END;\n"
+
+// satirli, aracı göç başına satır tutan bir ürünün planıdır: s1 ve s2 production'da, s3 ve s4 yeni.
+func satirli(ad, s1, s2, s3, s4 string) map[string]any {
+	m := gecerli()
+	urun(m)["ad"] = ad
+	urun(m)["gocler"] = map[string]any{"production_son": s2, "onceki": []any{s1, s2}, "onceki_acilir": true, "yeni": []any{
+		map[string]any{"surum": s3, "sha256": strings.Repeat("1", 64), "dogrulama": verifyOrnek},
+		map[string]any{"surum": s4, "sha256": strings.Repeat("2", 64), "dogrulama": verifyOrnek},
+	}}
+	delete(m, "sonra")
+	return m
+}
+
+func corePlani() map[string]any {
+	return satirli("core-backend", "20261226320000", "20261226330000", "20261228100000", "20261228110000")
+}
+
+func hesapPlani() map[string]any { return satirli("account-center", "0009", "0010", "0011", "0012") }
+
+// Göç başına satır tutan araç kayıtta olmayan her göçü uygular: yalnız son sürüme bakmak eksik bir göçü gizlerdi.
+func TestSatirKaydindanKalan(t *testing.T) {
+	for _, u := range []struct {
+		m              map[string]any
+		s1, s2, s3, s4 string
+	}{
+		{corePlani(), "20261226320000", "20261226330000", "20261228100000", "20261228110000"},
+		{hesapPlani(), "0009", "0010", "0011", "0012"},
+	} {
+		p, err := Ayristir(ham(t, u.m))
+		if err != nil {
+			t.Fatal(err)
+		}
+		g := p.Urunler[0].Gocler
+		for ad, d := range map[string]struct {
+			kayit, kalan []string
+			hata         string
+		}{
+			"geride":                       {[]string{u.s1, u.s2}, []string{u.s3, u.s4}, ""},
+			"ilki uygulanmış":              {[]string{u.s1, u.s2, u.s3}, []string{u.s4}, ""},
+			"tamam":                        {[]string{u.s1, u.s2, u.s3, u.s4}, nil, ""},
+			"planın göçleri arasında boş":  {[]string{u.s1, u.s2, u.s4}, []string{u.s3}, ""},
+			"eski göç eksik":               {[]string{u.s2, u.s3, u.s4}, nil, "göç " + u.s1 + " kayıtta yok"},
+			"planın bilmediği göç kayıtta": {[]string{u.s1, u.s2, u.s3, u.s4, u.s4 + "9"}, nil, "kayıttaki göç " + u.s4 + "9 planda yok"},
+			"kayıt boş":                    {[]string{}, nil, "göç " + u.s1 + " kayıtta yok"},
+		} {
+			son := ""
+			if n := len(d.kayit); n > 0 {
+				son = d.kayit[n-1]
+			}
+			kalan, err := g.Kalan(son, d.kayit)
+			var surumler []string
+			for _, x := range kalan {
+				surumler = append(surumler, x.Surum)
+			}
+			if !slices.Equal(surumler, d.kalan) || (err != nil) != (d.hata != "") || err != nil && !strings.Contains(err.Error(), d.hata) {
+				t.Errorf("%s: %v, %v", ad, surumler, err)
+			}
+			if g.Tamam(son, d.kayit) != (d.hata == "" && len(d.kalan) == 0) {
+				t.Errorf("%s: tamam %v", ad, g.Tamam(son, d.kayit))
+			}
+		}
+	}
+	// Dal geri alınmış, göçü veritabanında kalmış: araç kaynakta olmayan kaydı görmezden gelir, yenisini uygular.
+	m := hesapPlani()
+	gocler(m)["arada"], gocler(m)["taban"] = []any{yeniGoc(m, 0)}, "0010"
+	arada(m, 0)["kaynakta_yok"] = true
+	gocler(m)["yeni"] = []any{yeniGoc(m, 1)}
+	p, err := Ayristir(ham(t, m))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kalan, err := p.Urunler[0].Gocler.Kalan("0011", []string{"0009", "0010", "0011"}); err != nil || len(kalan) != 1 || kalan[0].Surum != "0012" {
+		t.Errorf("%v %v", kalan, err)
+	}
+}
+
+// Sürümün hane sayısı ürünün düzeninden gelir: başka bir ürünün sürümü geçmez.
+func TestSatirKaydiRet(t *testing.T) {
+	for ad, boz := range map[string]func(m map[string]any){
+		"production'daki son göç öbür ürünün biçiminde": func(m map[string]any) { gocler(m)["production_son"] = "0010" },
+		"yeni göç öbür ürünün biçiminde":                func(m map[string]any) { yeniGoc(m, 0)["surum"] = "0011" },
+		"önceki göç öbür ürünün biçiminde":              func(m map[string]any) { gocler(m)["onceki"].([]any)[0] = "0009" },
+		"yasak göç öbür ürünün biçiminde": func(m map[string]any) {
+			gocler(m)["yasak"] = []any{map[string]any{"surum": "0099", "dogrulama": verifyOrnek}}
+		},
+		"önceki göçler yok":     func(m map[string]any) { delete(gocler(m), "onceki") },
+		"önceki göçler eksik":   func(m map[string]any) { gocler(m)["onceki"] = gocler(m)["onceki"].([]any)[:1] },
+		"önceki göçler sırasız": func(m map[string]any) { l := gocler(m)["onceki"].([]any); gocler(m)["onceki"] = []any{l[1], l[0]} },
+		"önceki göç iki kez":    func(m map[string]any) { l := gocler(m)["onceki"].([]any); gocler(m)["onceki"] = []any{l[1], l[1]} },
+		"yasak göç önceki göçlerden": func(m map[string]any) {
+			gocler(m)["yasak"] = []any{map[string]any{"surum": gocler(m)["onceki"].([]any)[0], "dogrulama": verifyOrnek}}
+		},
+		"önceki göçler golang-migrate": func(m map[string]any) { urun(m)["ad"] = "skynotify-backend" },
+	} {
+		m := corePlani()
+		boz(m)
+		if _, err := Ayristir(ham(t, m)); err == nil {
+			t.Errorf("%s: kabul edildi", ad)
+		}
+	}
+	m := hesapPlani()
+	yeniGoc(m, 0)["surum"] = "20261228100000"
+	if _, err := Ayristir(ham(t, m)); err == nil {
+		t.Error("4 haneli üründe 14 haneli sürüm kabul edildi")
 	}
 }
 

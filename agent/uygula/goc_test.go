@@ -20,6 +20,9 @@ type vt struct {
 	mesgul veritabani.Mesguliyet
 	uygula func(*vt)
 	hata   error
+	indeks veritabani.Indeksler
+	// bakinca kayıt her okunmadan önce koşar: o ana dek veritabanında olanlar.
+	bakinca func(*vt)
 	// ayri: ürün göç yapamayan rolle koşar; rol denetimi koşar ve rol'ü verir.
 	ayri bool
 	rol  error
@@ -27,11 +30,14 @@ type vt struct {
 
 const eskiGoc, yeniGoc = "20261201120000", "20261202120000"
 
-func (v *vt) GocKaydi(context.Context, string, string) (veritabani.GocKaydi, error) {
+func (v *vt) GocKaydi(context.Context, politika.Veritabani) (veritabani.GocKaydi, error) {
+	if v.bakinca != nil {
+		v.bakinca(v)
+	}
 	return v.kayit, v.hata
 }
 func (v *vt) Dogrula(_ context.Context, _, sorgu string) (bool, error) {
-	return sorgu <= v.kayit.Surum, v.hata
+	return v.kayit.Uygulandi(sorgu), v.hata
 }
 func (v *vt) Mesgul(context.Context, string, []string) (veritabani.Mesguliyet, error) {
 	return v.mesgul, v.hata
@@ -40,7 +46,7 @@ func (v *vt) TabloBoylari(context.Context, string, []string) (veritabani.Boylar,
 	return veritabani.Boylar{}, v.hata
 }
 func (v *vt) Indeksler(context.Context, string) (veritabani.Indeksler, error) {
-	return veritabani.Indeksler{}, v.hata
+	return v.indeks, v.hata
 }
 
 // RolDenetimi göçünü açılışta uygulayan üründe koşmaz; koşarsa testler düşer.
@@ -50,9 +56,11 @@ func (v *vt) RolDenetimi(context.Context, politika.Veritabani) error {
 	}
 	return v.rol
 }
-func (v *vt) OrtamdaMi(context.Context, string, string, string) (bool, error) { return true, nil }
-func (v *vt) SaglikPayi(context.Context, string) (time.Duration, error)       { return time.Minute, nil }
-func (v *vt) KokDizin(context.Context) (string, error)                        { return "/", nil }
+func (v *vt) OrtamdaMi(context.Context, string, string, string, bool) (bool, error) {
+	return true, nil
+}
+func (v *vt) SaglikPayi(context.Context, string) (time.Duration, error) { return time.Minute, nil }
+func (v *vt) KokDizin(context.Context) (string, error)                  { return "/", nil }
 
 // goclu veritabanı olan bir ürün ve planıdır.
 func goclu(d *dunya, yeni ...string) (politika.Urun, plan.Urun) {
@@ -62,7 +70,8 @@ func goclu(d *dunya, yeni ...string) (politika.Urun, plan.Urun) {
 		}
 	}}
 	u, p := urun, pl
-	u.Goc, u.Veritabani = true, politika.Veritabani{Ad: "deneme", Duzen: politika.GocAcilista, AracKilidi: "deneme"}
+	u.Goc, u.Veritabani = true, politika.Veritabani{Ad: "deneme", Duzen: politika.GocAcilista, Kayit: politika.KayitGolangMigrate,
+		AracKilidi: "deneme", GocTablosu: "schema_migrations"}
 	p.Gocler = &plan.Gocler{ProductionSon: eskiGoc, OncekiAcilir: true}
 	for _, s := range yeni {
 		p.Gocler.Yeni = append(p.Gocler.Yeni, plan.Goc{Surum: s, Dogrulama: s})

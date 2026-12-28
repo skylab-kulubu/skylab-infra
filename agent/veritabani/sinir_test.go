@@ -78,6 +78,10 @@ var icKullanan = map[string][]string{
 	".akit":       {"Al"},
 	"oturum":      {"oku"},
 	"rolDenetimi": {"RolDenetimi"},
+	// Tablo adını olduğu gibi yazan tek sorgu; adı KayitHatasi denetler ve onu yalnız GocKaydi çağırır.
+	"kayitSorgusu": {"GocKaydi"},
+	"KayitHatasi":  {"GocKaydi"},
+	"GocTablosu":   {"RolDenetimi", "kayitSorgusu", "kayitSorgusu"},
 	// Yazma.
 	"sahipYaz":       {"sahipAc", "sahipKapat"},
 	"sahipAc":        {"SahipGirisiyle"},
@@ -281,7 +285,7 @@ func kendiMetni(e ast.Expr) bool {
 		return x.Name == "rolDenetimi"
 	case *ast.CallExpr:
 		f, islev := x.Fun.(*ast.Ident)
-		return islev && slices.Contains([]string{"dize", "saniye", "tablolarSorgusu"}, f.Name)
+		return islev && slices.Contains([]string{"dize", "saniye", "tablolarSorgusu", "kayitSorgusu"}, f.Name)
 	}
 	return false
 }

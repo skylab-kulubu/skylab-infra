@@ -5,41 +5,141 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/skylab-kulubu/skylab-infra/agent/politika"
 )
 
-// GocKaydi golang-migrate'in tuttuğu kayıttır: tek satır, son sürüm.
+// GocKaydi göç aracının kaydıdır. Biçimini ürünün kataloğu söyler (politika.KayitBicimi).
 type GocKaydi struct {
+	// Surum kayıttaki son (en yüksek) sürümdür; hiç göç kaydedilmemişse boştur.
 	Surum string
-	// Kirli: aracın "dirty" işareti. Koşan göçte de vardır; yalnız araç kilidi boşken yarıda kalmış göçü gösterir.
+	// Uygulanan: göç başına satır tutan araçta kayıttaki bütün sürümler, sıralı. golang-migrate'te nil'dir: o yalnız son sürümü
+	// tutar.
+	Uygulanan []string
+	// Kirli: golang-migrate'in "dirty" işareti. Koşan göçte de vardır; yalnız araç kilidi boşken yarıda kalmış göçü gösterir.
 	Kirli bool
-	// KilitTutan göç aracının oturum kilidini o an tutan oturumların sayısı.
+	// KilitTutan göç aracının kilidini o an tutan oturumların sayısı.
 	KilitTutan int
 }
 
-// Temiz yarıda kalmış ya da o an koşan göç olmadığını söyler.
+// Temiz yarıda kalmış ya da o an koşan göç olmadığını söyler. Göç başına satır tutan araç yarıda kalan göçü kaydına yazmaz:
+// orada eksik göç kalıp kalmadığına da bakılmalı (plan.Gocler.Tamam).
 func (k GocKaydi) Temiz() bool { return k.Surum != "" && !k.Kirli && k.KilitTutan == 0 }
 
-var reKayit = regexp.MustCompile(`^([0-9]{1,18})\|(true|false)\|([0-9]{1,6})$`)
+// Uygulandi aracın bu sürümü uygulanmış saydığını söyler.
+func (k GocKaydi) Uygulandi(surum string) bool {
+	if k.Uygulanan == nil {
+		return surum <= k.Surum
+	}
+	return slices.Contains(k.Uygulanan, surum)
+}
 
-// GocKaydi kaydı ve göç aracının kilidini tek sorguda okur.
-func (i *Istemci) GocKaydi(ctx context.Context, veritabani, aracKilidi string) (GocKaydi, error) {
-	s, err := tek(i.oku(ctx, veritabani, `SELECT s.version::text || '|' || s.dirty::text || '|' || (
+// Yazili sürümün kayıtta adıyla geçtiğini söyler. golang-migrate'te yalnız son sürüm geçer.
+func (k GocKaydi) Yazili(surum string) bool {
+	return surum == k.Surum || slices.Contains(k.Uygulanan, surum)
+}
+
+// AyniKayit iki okumada aynı göçlerin kayıtlı olduğunu söyler. Kilit karşılaştırılmaz.
+func (k GocKaydi) AyniKayit(o GocKaydi) bool {
+	return k.Surum == o.Surum && k.Kirli == o.Kirli && slices.Equal(k.Uygulanan, o.Uygulanan)
+}
+
+// enCokGoc: kayıttan okunan en çok göç.
+const enCokGoc = 5000
+
+var (
+	reTekKayit = regexp.MustCompile(`^([0-9]{1,18})\|(true|false)\|([0-9]{1,6})$`)
+	reSurum    = regexp.MustCompile(`^([0-9]{14})$`)
+	reDosyaAdi = regexp.MustCompile(`^([0-9]{4})_[a-z0-9_]{1,200}\.sql$`)
+)
+
+// kilitTutan araç kilidini tutan oturumları sayan alt sorgudur. İki sayılı danışma kilitlerinde objsubid 2'dir, onlar sayılmaz.
+func kilitTutan(v politika.Veritabani) string {
+	anahtar := strconv.FormatInt(v.AracKilidiSayisi, 10)
+	if v.AracKilidi != "" {
+		anahtar = "hashtextextended(" + dize(v.AracKilidi) + ", 0)"
+	}
+	return `(
   SELECT count(*) FROM pg_locks l
   WHERE l.locktype = 'advisory' AND l.granted AND l.objsubid = 1
     AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
-    AND ((l.classid::bigint << 32) | l.objid::bigint) = hashtextextended(`+dize(aracKilidi)+`, 0))::text
-FROM schema_migrations s`))
+    AND ((l.classid::bigint << 32) | l.objid::bigint) = ` + anahtar + `)::text`
+}
+
+// kayitSorgusu kaydı ve araç kilidini tek sorguda okur. Göç başına satır tutan kayıtta ilk satır kilittir, ardından göçler
+// gelir. Tablonun adı sorguya olduğu gibi girer: katalogdan gelir ve KayitHatasi'ndan geçmiştir.
+func kayitSorgusu(v politika.Veritabani) string {
+	if !v.Kayit.SatirBasina() {
+		return `SELECT s.version::text || '|' || s.dirty::text || '|' || ` + kilitTutan(v) + `
+FROM ` + v.GocTablosu + ` s`
+	}
+	sutun := "version::text"
+	if v.Kayit == politika.KayitDosyaAdi {
+		sutun = "name"
+	}
+	return `SELECT v FROM (
+  SELECT 0 AS sira, ` + kilitTutan(v) + ` AS v
+  UNION ALL
+  SELECT 1, s.v FROM (SELECT ` + sutun + ` AS v FROM ` + v.GocTablosu + ` LIMIT ` + strconv.Itoa(enCokGoc+1) + `) AS s
+) AS x ORDER BY sira, v`
+}
+
+var errKayitBicimi = errors.New("Postgres: göç kaydı beklenen biçimde değil")
+
+// GocKaydi kaydı ve göç aracının kilidini tek sorguda okur.
+func (i *Istemci) GocKaydi(ctx context.Context, v politika.Veritabani) (GocKaydi, error) {
+	if err := v.KayitHatasi(); err != nil {
+		return GocKaydi{}, err
+	}
+	l, err := i.oku(ctx, v.Ad, kayitSorgusu(v))
+	if v.Kayit.SatirBasina() && err == nil {
+		return satirKaydi(v.Kayit, l)
+	}
+	s, err := tek(l, err)
 	if err != nil {
 		return GocKaydi{}, err
 	}
-	m := reKayit.FindStringSubmatch(s)
+	m := reTekKayit.FindStringSubmatch(s)
 	if m == nil {
-		return GocKaydi{}, errors.New("Postgres: göç kaydı beklenen biçimde değil")
+		return GocKaydi{}, errKayitBicimi
 	}
 	n, _ := strconv.Atoi(m[3])
 	return GocKaydi{Surum: m[1], Kirli: m[2] == "true", KilitTutan: n}, nil
+}
+
+// satirKaydi göç başına bir satır tutan kaydın yanıtını çözer. Sürümü tanınmayan ya da bir başkasıyla aynı olan satır
+// atlanmaz, hatadır: kaydın bir bölümünü görmeyen okuma eksik göçü tam sayabilirdi.
+func satirKaydi(b politika.KayitBicimi, l []string) (GocKaydi, error) {
+	bicim := reSurum
+	if b == politika.KayitDosyaAdi {
+		bicim = reDosyaAdi
+	}
+	if len(l) == 0 || len(l) > enCokGoc+1 {
+		return GocKaydi{}, errKayitBicimi
+	}
+	n, err := sayilar(l[0], 1)
+	if err != nil {
+		return GocKaydi{}, err
+	}
+	k := GocKaydi{KilitTutan: int(n[0]), Uygulanan: []string{}}
+	for _, s := range l[1:] {
+		m := bicim.FindStringSubmatch(s)
+		if m == nil {
+			return GocKaydi{}, errKayitBicimi
+		}
+		k.Uygulanan = append(k.Uygulanan, m[1])
+	}
+	slices.Sort(k.Uygulanan)
+	if len(slices.Compact(slices.Clone(k.Uygulanan))) != len(k.Uygulanan) {
+		return GocKaydi{}, errKayitBicimi
+	}
+	if len(k.Uygulanan) > 0 {
+		k.Surum = k.Uygulanan[len(k.Uygulanan)-1]
+	}
+	return k, nil
 }
 
 // Dogrula bir göçün doğrulama sorgusunu koşar: 1 ise göçün nesneleri yerinde, 0 ise yok. Başka her yanıt hatadır

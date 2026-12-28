@@ -11,7 +11,7 @@ import (
 )
 
 // ayrilmis göçü ayrı işte uygulanan bir ürünün veritabanıdır; katalogda henüz böyle bir ürün yok.
-var ayrilmis = politika.Veritabani{Ad: "skynotify", Duzen: politika.GocAyriIs, AracKilidi: "skynotify-backend migrations",
+var ayrilmis = politika.Veritabani{Ad: "skynotify", Duzen: politika.GocAyriIs, Kayit: politika.KayitGolangMigrate, AracKilidi: "skynotify-backend migrations",
 	UygulamaRolu: "skynotify", SahipRolu: "skynotify_owner", GocTablosu: "schema_migrations",
 	GocKomutu: []string{"./skynotify-backend", "migrate"}}
 

@@ -107,6 +107,7 @@ yazılır: ağ hatası metni sunucunun yerel adresini taşıyabilir.
   ```json
   "gocler": {
     "production_son": "<production dalındaki son göç, 14 hane>",
+    "onceki": ["<14 hane>"],
     "yeni": [{"surum": "<14 hane>", "sha256": "<göç dosyası, 64>", "kilit": ["mail_queue"], "agir": true,
               "dogrulama": "SELECT CASE WHEN … THEN 1 ELSE 0 END;"}],
     "onceki_acilir": true,
@@ -116,6 +117,10 @@ yazılır: ağ hatası metni sunucunun yerel adresini taşıyabilir.
   }
   ```
 
+  Sürümün hane sayısı ürünün göç kaydından gelir: `core-backend` ve `skynotify-backend`te 14, `account-center`da 4. `onceki`
+  yalnız göç aracı uyguladığı her göçü ayrı satırda tutan üründe yazılır ve orada zorunludur (aşağıda "Göç kaydının üç
+  biçimi"): kaynaktaki eski göçlerin hepsi, sırayla; sonuncusu `taban`dır, yoksa `production_son`.
+
   `yeni`, kaynakta olup production dalında olmayan göçlerdir. `onceki_acilir`: production'daki imajın kendisinden yeni
   şemayla açıldığı kaynağından doğrulandı; yazılmamışsa geri alma metni bunu güvence olarak yazmaz.
 
@@ -124,15 +129,16 @@ yazılır: ağ hatası metni sunucunun yerel adresini taşıyabilir.
   sırada production dalının gerisinde ya da ilerisindedir. `arada`, son doğrulanmış yayından bu yana araya giren ve `yeni`de
   olmayan göçleri, `taban` onlardan önceki son göçü taşır. Göç kaydı `taban`da (yoksa `production_son`da) ya da `arada` ve
   `yeni`deki göçlerden birinde olmalıdır; yayın, kayıttan sonraki ve kaynakta olan göçleri uygular. Kayıt `kaynakta_yok`
-  işaretli bir göçteyken ondan yeni bir göç yayınlanamaz: göç aracı kaldığı yeri kaynakta bulamaz.
+  işaretli bir göçteyken ondan yeni bir göç yayınlanamaz: göç aracı kaldığı yeri kaynakta bulamaz. (Her göçü ayrı satırda
+  tutan araç kaldığı yeri aramaz, o üründe bu sınır yoktur.)
 
   Öbür alanlar her listede aynıdır. `kilit` dosyanın kilit başlığındaki tablolardır; yoksa ajan veritabanının tamamına
   bakar. `agir` göç, kilit kurallarından gerekçeyle muaf tutulmuş ya da o denetimden geçmemiştir. `yasak` bu yayında
   gitmemesi gereken göçlerdir. `dogrulama` göçün `<sürüm>.verify.sql` dosyasının metnidir ve zorunludur; blok yorum,
   ters bölü ve satır sonu ile sekme dışında denetim karakteri taşıyamaz.
 - Ürünün Dokploy uygulaması, imajı, sağlık adresi ve veritabanı plandan değil, ajanın gömülü kataloğundan gelir.
-  Katalogda canlı kipe açılabilen tek ürün `skymail-frontend`; ilk göçlü ürün `skynotify-backend` kapalıdır. Öbürleri
-  hatta girdikçe eklenir.
+  Katalogda canlı kipe açılabilen tek ürün `skymail-frontend`; göçlü üç ürün (`skynotify-backend`, `core-backend`,
+  `account-center`) kapalıdır. Öbürleri hatta girdikçe eklenir.
 - Görev planı (`"tur": "gorev"`) yalnız bir `gorev` nesnesi taşır; biçimi bilet 25'te.
 
 ## Göçlü ürünün kapıları
@@ -143,9 +149,9 @@ uygulandığına bakar. Kapılar hazırlıkta ve ilk yazımdan hemen önce koşa
 | Kapı | Tutmazsa |
 |---|---|
 | Göç kaydı temiz ve planın bildiği sürümlerden birinde (`production_son`, `yeni`, varsa `taban` ve `arada`) | durur |
-| O sürüme kadar olan göçlerin doğrulama sorgusu 1, sonrakilerin 0; yasak göçlerin 0 | durur |
+| Kayda göre uygulanmış göçlerin doğrulama sorgusu 1, ötekilerin 0; yasak göçlerin 0 | durur |
 | Önceki imajın yeni şemayla açıldığı kaynağından doğrulanmış (`onceki_acilir`) | durur |
-| Göç kipi (`DATABASE_MIGRATIONS_MODE`) hem koşan serviste hem Dokploy kaydında `apply` | durur |
+| Göç kipi (`DATABASE_MIGRATIONS_MODE`) hem koşan serviste hem Dokploy kaydında `apply`; `core-backend`te yazılı olmaması da olur, uygulama onu `apply` sayar | durur |
 | Docker'ın diskinde ve dökümlerin diskinde en az 15 GB boş | durur |
 | Döküm alınabilir: `age` kurulu, alıcı dosyasında tek bir açık anahtar var | durur |
 | Beş dakikadan uzun açık işlem, göçün tablolarında ve göç kaydında beş saniyeden eski kilit, o an kurulan indeks yok | bekler |
@@ -160,18 +166,36 @@ yalnız ilk iki kapı koşar. Bozuk bir doğrulama sorgusu beklemekle düzelmez,
 Gölge kipte ortak kilit ajanda değildir ve bir okuma sihirbazın koşan göçünü bekletebilir: ajan her sorgudan önce kilidin
 boş olduğuna bakar, doluysa sorguyu göndermez.
 
-Göçü ayrı işte uygulanan üründe (bugün yok, aşağıda) üç kapı başkadır: göç kipi `off` olmalı ve bekleyen göç olmasa da
-bakılır; tahmini sürenin iki katı sağlık denetiminin payına değil göç işinin 15 dakikasına sığmalı; veritabanı rolleri
+Göçü ayrı işte uygulanan üründe (bugün yalnız kapalı `account-center`, aşağıda) üç kapı başkadır: göç kipi `off` olmalı ve
+bekleyen göç olmasa da bakılır (`account-center`da böyle bir ayar yoktur, aranmaz); tahmini sürenin iki katı sağlık denetiminin payına değil göç işinin 15 dakikasına sığmalı; veritabanı rolleri
 ayrılmış düzende olmalı.
 
 Dağıtımdan sonra kayıt planın son göçünde ve temiz olmalı, her göçün doğrulama sorgusu 1 vermeli, tamamlanmamış indeks
 kalmamalı. Göç yarıda kalırsa (kayıt "dirty", aracın kilidi boş) ajan sürenin dolmasını beklemeden durur.
 
+### Göç kaydının üç biçimi
+
+Kaydın biçimi, tablosu ve araç kilidi katalogdadır; ajan yalnız okur, kaydı hiçbir üründe değiştirmez.
+
+| Biçim | Ürün | Kayıt | Eksik eski göç | Düşen göç |
+|---|---|---|---|---|
+| `golang-migrate` | `skynotify-backend` | tek satır: son sürüm ve `dirty` | araç atlar | kayıt `dirty` kalır, onarılmadan imaj açılmaz |
+| `surum-satiri` | `core-backend` | göç başına satır, 14 haneli sürüm | araç uygular | kayda yazılmaz, sonraki açılışta baştan denenir |
+| `dosya-adi` | `account-center` | göç başına satır, dosya adı; sürüm ilk 4 hane | araç uygular | aynı |
+
+Göç başına satır tutan üründe kayıt küme olarak okunur: planın `onceki` göçlerinden biri kayıtta yoksa ya da planda olmayan
+bir göç kayıttaysa yayın durur; yeni göçler arasındaki boşluk durdurmaz, araç onu da uygular ve ajan bunu yazar. Tanınmayan
+tek bir satır bütün kaydı okunamaz yapar.
+
+Bu iki biçimde düşen göç kayda bakarak anlaşılmaz. Göçler başlamış (kilit tutulmuş, kayıt ilerlemiş ya da geçersiz indeks
+kalmış), kilit boş, göç eksik ve kayıt art arda üç okumada aynıysa ajan durur; hiçbir iz yoksa süre son emniyettir. Kayıt
+onarımı yoktur: yalnız yarım kalan indeks düşürülür.
+
 ## Veritabanı rolleri
 
 Göçü ayrı işte uygulanan üründe (katalogda `ayri-is`) uygulama şemayı değiştiremez: `<uygulama>` grubu ve iki girişi yalnız
-okur ve yazar, her şeyin sahibi girişi kapalı `<uygulama>_owner` rolüdür. Bugün bu düzende ürün yok; öbür ürünlerde bu
-bölümün hiçbir şeyi koşmaz.
+okur ve yazar, her şeyin sahibi girişi kapalı `<uygulama>_owner` rolüdür. Bugün bu düzende yalnız `account-center` var ve
+kapalı: rolleri ayrılmadan yayınlanamaz. Öbür ürünlerde bu bölümün hiçbir şeyi koşmaz.
 
 - Katalogda üç ad daha zorunludur: uygulama rolü, sahip rolü, göç kayıt tablosu. Sahip rolü uygulama rolünün `_owner`
   adlısı değilse ajan veritabanına gitmez.
@@ -193,7 +217,8 @@ göç işi (en çok 15 dakika), kapat, rol denetimi. Açmanın bu sıradan başk
   Göç işi koşmazken açık kalmış girişi kapatır ve postayla bildirir. Göç kabı yaşıyorsa, ortak kilit başkasındaysa ya da
   durum okunamıyorsa bekler; 25 dakikayı geçen bekleme ve kapatılamayan giriş postayla bildirilir, aynı neden altı saatte bir
   yinelenir. Gölge kipte ve ürünün anahtarı kapalıyken ajan girişe dokunmaz: göç işi koşmuyorsa elle kapatılması gerektiğini
-  yazar.
+  yazar. O durumda sahip rolü daha hiç görülmediyse (roller ayrılmamış, veritabanı yok ya da ulaşılamıyor) bu bir hata
+  sayılmaz: bir kez yazılır, on dakikada bir en çok 15 saniye yeniden bakılır.
 
 **Göç işi.** Yayın kapıları geçince, dağıtımdan önce koşar. Bekleyen göç yoksa hiçbiri olmaz: imaj çekilmez, giriş açılmaz.
 
@@ -602,5 +627,4 @@ yazar. GitHub'ın verdiği token'ın izinleri ya da depoları istenenden farklı
   engelleyebilir. Ajan aynı imajı kendiliğinden yeniden dağıtmaz; görev kendisi yeniden denemezse durur.
 - Göç işi koşan bir uygulama görevi ister (ağ alanı onundur). Görev iş sırasında yeniden başlarsa göç kabının veritabanına
   yolu kesilir, sunucu yeniden başlarsa kap da ölür. İkisinde de iş düşer; göç yarıda kaldıysa ajan durur.
-- Göç kaydını bugün yalnız golang-migrate'in tek satırlık `schema_migrations` tablosundan okur.
 - Yoklama ile çalışır (webhook yok): sunucuya gelen bağlantı açılmaz.

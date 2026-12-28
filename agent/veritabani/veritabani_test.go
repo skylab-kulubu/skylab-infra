@@ -5,9 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/skylab-kulubu/skylab-infra/agent/politika"
 )
 
 // sahte psql: verilen yanıtı basar, sorguyu ve komut satırını saklar.
@@ -53,9 +56,10 @@ func TestSorguSaltOkurVeParolasiz(t *testing.T) {
 }
 
 func TestGocKaydi(t *testing.T) {
+	v := politika.Veritabani{Ad: "skynotify", Duzen: politika.GocAcilista, Kayit: politika.KayitGolangMigrate, AracKilidi: "aracın kilidi", GocTablosu: "schema_migrations"}
 	s := &sahte{cikti: "20261226040000|true|1\n"}
-	k, err := s.istemci().GocKaydi(t.Context(), "skynotify", "aracın kilidi")
-	if err != nil || k != (GocKaydi{Surum: "20261226040000", Kirli: true, KilitTutan: 1}) {
+	k, err := s.istemci().GocKaydi(t.Context(), v)
+	if err != nil || !reflect.DeepEqual(k, GocKaydi{Surum: "20261226040000", Kirli: true, KilitTutan: 1}) {
 		t.Fatalf("%+v %v", k, err)
 	}
 	if !strings.Contains(s.girdi, "hashtextextended('aracın kilidi', 0)") {
@@ -63,9 +67,75 @@ func TestGocKaydi(t *testing.T) {
 	}
 	// Kayıt tek satırdır; boş, çok satırlı ya da bozuk yanıt "temiz" sayılmaz.
 	for _, yanit := range []string{"", "1|false|0\n2|false|0\n", "20261226040000|f|0\n", "|false|0\n", "20261226040000|false|\n"} {
-		if k, err := (&sahte{cikti: yanit}).istemci().GocKaydi(t.Context(), "skynotify", "x"); err == nil {
+		if k, err := (&sahte{cikti: yanit}).istemci().GocKaydi(t.Context(), v); err == nil {
 			t.Errorf("%q kabul edildi: %+v", yanit, k)
 		}
+	}
+}
+
+// Göç başına satır tutan kayıt küme olarak okunur. Anlaşılmayan tek satır bütün kaydı okunamaz yapar: atlanırsa eksik göç tam
+// görünürdü.
+func TestSatirKaydi(t *testing.T) {
+	core := politika.Veritabani{Ad: "core", Duzen: politika.GocAcilista, Kayit: politika.KayitSurumSatiri, AracKilidi: "aracın kilidi", GocTablosu: "schema_migrations"}
+	hesap := politika.Veritabani{Ad: "hesap", Duzen: politika.GocAyriIs, Kayit: politika.KayitDosyaAdi, AracKilidiSayisi: 781904214, GocTablosu: "hesap_schema_migrations"}
+	for _, d := range []struct {
+		v          politika.Veritabani
+		yanit      string
+		bek        GocKaydi
+		sorguda    []string
+		sorgudaYok string
+	}{
+		{core, "1\n20260101000000\n20261226330000\n", GocKaydi{Surum: "20261226330000", Uygulanan: []string{"20260101000000", "20261226330000"}, KilitTutan: 1},
+			[]string{"version::text", "FROM schema_migrations LIMIT", "hashtextextended('aracın kilidi', 0)"}, "dirty"},
+		{hesap, "0\n0001_bff_web_sessions.sql\n0010_account_session_rotation_salt.sql\n", GocKaydi{Surum: "0010", Uygulanan: []string{"0001", "0010"}},
+			[]string{"SELECT name", "FROM hesap_schema_migrations LIMIT", "= 781904214)"}, "hashtextextended"},
+		{core, "0\n", GocKaydi{Uygulanan: []string{}}, nil, "dirty"},
+	} {
+		s := &sahte{cikti: d.yanit}
+		k, err := s.istemci().GocKaydi(t.Context(), d.v)
+		if err != nil || !reflect.DeepEqual(k, d.bek) {
+			t.Errorf("%q: %+v %v", d.yanit, k, err)
+		}
+		for _, x := range d.sorguda {
+			if !strings.Contains(s.girdi, x) {
+				t.Errorf("sorguda %q yok: %s", x, s.girdi)
+			}
+		}
+		if strings.Contains(s.girdi, d.sorgudaYok) {
+			t.Errorf("sorguda %q var: %s", d.sorgudaYok, s.girdi)
+		}
+	}
+	for _, d := range []struct {
+		v     politika.Veritabani
+		yanit string
+	}{
+		{core, ""}, {core, "\n"}, {core, "x\n20261226330000\n"}, {core, "0\n0010\n"}, {core, "0\n-2026122633000\n"}, {core, "0\n20261226330000\n20261226330000\n"},
+		{core, "0\n0010_account.sql\n"}, {hesap, "0\n0010_bir.sql\n0010_iki.sql\n"}, {hesap, "0\n20261226330000\n"}, {hesap, "0\n0011.verify.sql\n"},
+		{hesap, "0\nverify/0011.verify.sql\n"}, {hesap, "0\n0010\n"}, {core, "0\n" + strings.Repeat("20261226330000\n", enCokGoc+1)},
+	} {
+		if k, err := (&sahte{cikti: d.yanit}).istemci().GocKaydi(t.Context(), d.v); err == nil {
+			t.Errorf("%.60q kabul edildi: %+v", d.yanit, k)
+		}
+	}
+	// Kaydı tarif edilmemiş ürün için veritabanına gidilmez.
+	s := &sahte{cikti: "0\n"}
+	core.GocTablosu = "a; DROP TABLE b"
+	if _, err := s.istemci().GocKaydi(t.Context(), core); err == nil || s.argv != nil {
+		t.Errorf("%v %q", err, s.argv)
+	}
+}
+
+func TestGocKaydiAnlami(t *testing.T) {
+	tek, cok := GocKaydi{Surum: "3"}, GocKaydi{Surum: "3", Uygulanan: []string{"1", "3"}}
+	for s, bek := range map[string][4]bool{"1": {true, true, false, true}, "2": {true, false, false, false}, "3": {true, true, true, true}, "4": {}} {
+		if g := [4]bool{tek.Uygulandi(s), cok.Uygulandi(s), tek.Yazili(s), cok.Yazili(s)}; g != bek {
+			t.Errorf("%s: %v", s, g)
+		}
+	}
+	kilitli := cok
+	kilitli.KilitTutan = 1
+	if !cok.AyniKayit(kilitli) || cok.AyniKayit(tek) || cok.AyniKayit(GocKaydi{Surum: "3", Uygulanan: []string{"2", "3"}}) || !cok.Temiz() || kilitli.Temiz() || (GocKaydi{Uygulanan: []string{}}).Temiz() {
+		t.Error("kayıtların karşılaştırması")
 	}
 }
 

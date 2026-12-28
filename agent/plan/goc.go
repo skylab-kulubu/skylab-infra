@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/skylab-kulubu/skylab-infra/agent/politika"
 )
 
 // Gocler bir yayının veritabanı göçleridir. Onaylayıcı onları onay ekranında görür; ajan yalnız bunları bekler.
@@ -26,6 +28,9 @@ type Gocler struct {
 	OncekiAcilir bool `json:"onceki_acilir,omitempty"`
 	// Yasak: bu yayında gitmemesi gereken göçler; yayından önce de sonra da veritabanında olmamalı.
 	Yasak []YasakGoc `json:"yasak,omitempty"`
+	// Onceki: veritabanında yayından önce de bulunması gereken göçlerin sürümleri, EnGeri dahil. Yalnız aracı göç başına satır
+	// tutan üründe yazılır: o araç kayıtta olmayan eski bir göçü de uygular.
+	Onceki []string `json:"onceki,omitempty"`
 }
 
 // Goc bir ileri göçtür.
@@ -79,15 +84,19 @@ func (g *Gocler) Son() string {
 	return son
 }
 
-// Kalan, kaydı surum'de duran veritabanına bu yayının uygulayacağı göçlerdir. Sürüm planda yoksa ya da yeni imaj o sürümde
-// açılamayacaksa hata döner.
-func (g *Gocler) Kalan(surum string) ([]Goc, error) {
-	bilinen, kaynaktaYok := surum == g.EnGeri(), false
+// Kalan, kaydında son sürüm olarak son duran veritabanına bu yayının uygulayacağı göçlerdir. uygulanan, göç başına satır tutan
+// araçta kayıttaki bütün sürümlerdir, golang-migrate'te nil. Kayıt plana uymuyorsa ya da yeni imaj o kayıtla açılamayacaksa
+// hata döner.
+func (g *Gocler) Kalan(son string, uygulanan []string) ([]Goc, error) {
+	if uygulanan != nil {
+		return g.kayittaOlmayan(uygulanan)
+	}
+	bilinen, kaynaktaYok := son == g.EnGeri(), false
 	var kalan []Goc
 	for _, x := range g.Liste() {
-		if x.Surum == surum {
+		if x.Surum == son {
 			bilinen, kaynaktaYok = true, x.KaynaktaYok
-		} else if x.Surum > surum && !x.KaynaktaYok {
+		} else if x.Surum > son && !x.KaynaktaYok {
 			kalan = append(kalan, x)
 		}
 	}
@@ -101,35 +110,66 @@ func (g *Gocler) Kalan(surum string) ([]Goc, error) {
 	return kalan, nil
 }
 
-// Tamam, kaydı surum'de duran veritabanında bu yayından geriye uygulanacak göç kalmadığını söyler.
-func (g *Gocler) Tamam(surum string) bool {
-	kalan, err := g.Kalan(surum)
+// kayittaOlmayan göç başına satır tutan aracın uygulayacağı göçlerdir: kaynakta olup kayıtta olmayan her göç, sırasına
+// bakılmadan. Planın bilmediği bir göç bu yüzden iki yönde de durdurur: kayıtta eksikse yeni imaj onaylayanın görmediği bir
+// göçü uygulardı, kayıtta fazlaysa veritabanı planın beklediği yerde değildir.
+func (g *Gocler) kayittaOlmayan(uygulanan []string) ([]Goc, error) {
+	bilinen := map[string]bool{}
+	for _, s := range g.Onceki {
+		if bilinen[s] = true; !slices.Contains(uygulanan, s) {
+			return nil, fmt.Errorf("göç %s kayıtta yok, planda da uygulanacak görünmüyor; yeni imaj onu uygulardı", s)
+		}
+	}
+	var kalan []Goc
+	for _, x := range g.Liste() {
+		if bilinen[x.Surum] = true; !x.KaynaktaYok && !slices.Contains(uygulanan, x.Surum) {
+			kalan = append(kalan, x)
+		}
+	}
+	for _, s := range uygulanan {
+		if !bilinen[s] {
+			return nil, fmt.Errorf("kayıttaki göç %s planda yok", s)
+		}
+	}
+	return kalan, nil
+}
+
+// Tamam, kaydı bu halde olan veritabanında yayından geriye uygulanacak göç kalmadığını söyler.
+func (g *Gocler) Tamam(son string, uygulanan []string) bool {
+	kalan, err := g.Kalan(son, uygulanan)
 	return err == nil && len(kalan) == 0
 }
 
-// enCokGoc bir yayındaki göçlerin üst sınırıdır.
-const enCokGoc = 50
+const (
+	// enCokGoc bir yayındaki göçlerin üst sınırıdır.
+	enCokGoc = 50
+	// enCokOnceki: kaynağın eski göçlerinin üst sınırı.
+	enCokOnceki = 5000
+)
 
 var (
-	reGocSurumu = regexp.MustCompile(`^[0-9]{14}$`)
+	reRakam     = regexp.MustCompile(`^[0-9]+$`)
 	reDosyaOzet = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	reTablo     = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}(\.[a-z_][a-z0-9_]{0,62})?$`)
 )
 
-func (g *Gocler) denetle() error {
+// denetle sürümlerin hane sayısını ürünün kayıt biçiminden alır: başka bir ürünün sürümü geçmez.
+func (g *Gocler) denetle(b politika.KayitBicimi) error {
 	if g == nil {
 		return nil
 	}
-	if !reGocSurumu.MatchString(g.ProductionSon) {
-		return errors.New("production'daki son göç 14 haneli sürüm değil")
+	surum := func(s string) bool { return len(s) == b.SurumHanesi() && reRakam.MatchString(s) }
+	if !surum(g.ProductionSon) {
+		return fmt.Errorf("production'daki son göç %d haneli sürüm değil", b.SurumHanesi())
 	}
 	if len(g.Yeni) > enCokGoc || len(g.Arada) > enCokGoc || len(g.Yasak) > enCokGoc {
 		return fmt.Errorf("%d'den çok göç", enCokGoc)
 	}
-	// Göç aracı yalnız son sürümü tutar: ondan küçük numaralı göçü sessizce atlar.
+	// golang-migrate yalnız son sürümü tutar: ondan küçük numaralı göçü sessizce atlar. Öbür araçlar uygular ama ortak göç
+	// denetimi orada da yeni göçün production'daki son göçten büyük numaralı olmasını ister.
 	sirali := func(l []Goc, son string) bool {
 		for _, x := range l {
-			if !reGocSurumu.MatchString(x.Surum) || x.Surum <= son {
+			if !surum(x.Surum) || x.Surum <= son {
 				return false
 			}
 			son = x.Surum
@@ -144,7 +184,7 @@ func (g *Gocler) denetle() error {
 	}
 	liste := map[string]bool{}
 	if g.Taban != "" {
-		if !reGocSurumu.MatchString(g.Taban) || !sirali(g.Arada, g.Taban) {
+		if !surum(g.Taban) || !sirali(g.Arada, g.Taban) {
 			return errors.New("aradaki göçler sürüm sırasında ve taban sürümden sonra olmalı")
 		}
 		for _, x := range g.Arada {
@@ -156,6 +196,12 @@ func (g *Gocler) denetle() error {
 		if g.ProductionSon != g.Taban && !liste[g.ProductionSon] {
 			return errors.New("production'daki son göç ne taban ne de aradaki göçlerden biri")
 		}
+	}
+	if err := g.oncekiDenetle(b, surum); err != nil {
+		return err
+	}
+	for _, s := range g.Onceki {
+		liste[s] = true
 	}
 	for _, x := range g.Yeni {
 		if liste[x.Surum] {
@@ -177,11 +223,29 @@ func (g *Gocler) denetle() error {
 		}
 	}
 	for _, x := range g.Yasak {
-		if !reGocSurumu.MatchString(x.Surum) || liste[x.Surum] || x.Surum == g.EnGeri() {
+		if !surum(x.Surum) || liste[x.Surum] || x.Surum == g.EnGeri() {
 			return errors.New("yasak göç biçimsiz, bu yayının ya da production'ın göçlerinden biri")
 		}
 		if err := DogrulamaDenetle(x.Dogrulama); err != nil {
 			return fmt.Errorf("yasak göç %s: %w", x.Surum, err)
+		}
+	}
+	return nil
+}
+
+func (g *Gocler) oncekiDenetle(b politika.KayitBicimi, surum func(string) bool) error {
+	if !b.SatirBasina() {
+		if len(g.Onceki) > 0 {
+			return errors.New("önceki göçlerin listesi yalnız göç başına satır tutan üründe yazılır")
+		}
+		return nil
+	}
+	if len(g.Onceki) == 0 || len(g.Onceki) > enCokOnceki || g.Onceki[len(g.Onceki)-1] != g.EnGeri() {
+		return errors.New("önceki göçlerin listesi veritabanının en geride durabileceği sürümle bitmeli")
+	}
+	for i, s := range g.Onceki {
+		if !surum(s) || i > 0 && s <= g.Onceki[i-1] {
+			return errors.New("önceki göçler sürüm sırasında ve tekil olmalı")
 		}
 	}
 	return nil
