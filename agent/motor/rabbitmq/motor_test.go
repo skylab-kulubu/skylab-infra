@@ -255,6 +255,15 @@ func TestBosBrokerdaUygulaSonraPlanBos(t *testing.T) {
 	}
 }
 
+func TestVhostKuyrukTuruUstAlanda(t *testing.T) {
+	d := uygulanmis(t)
+	v := sec(d.s.durum, "vhosts", "skylab")
+	v["metadata"], v["default_queue_type"] = m{}, "quorum"
+	if !d.planla(t).Bos {
+		t.Error("tür üst alanda da okunmalı")
+	}
+}
+
 func TestPlanAyniBaytlar(t *testing.T) {
 	d := kur(t, Production, depo(t), t.TempDir())
 	p := d.planla(t)
