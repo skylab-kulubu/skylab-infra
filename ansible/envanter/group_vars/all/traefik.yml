@@ -1,0 +1,44 @@
+---
+# Tarayıcıdan API'ye doğrudan istek atabilen kökenler, ortam başına.
+#
+# Listeler gözden geçirilip tamamlanana kadar cors.yml yalnız denetim kipinde karşılaştırılır, yazılmaz.
+traefik_cors_ice_aktarildi: false
+
+traefik_cors_production:
+  - https://yildizskylab.com
+  - https://admin.yildizskylab.com
+  - https://app.yildizskylab.com
+  - https://artlab.yildizskylab.com
+  - https://forms.yildizskylab.com
+  - https://guessr.yildizskylab.com
+  - https://iletisim.yildizskylab.com
+  - https://notify.yildizskylab.com
+  - https://place.yildizskylab.com
+  - https://skydays.yildizskylab.com
+  - https://yildizjam.yildizskylab.com
+
+traefik_cors_sandbox:
+  - https://sandbox.yildizskylab.com
+  - https://sandbox-arge.yildizskylab.com
+  - https://sandbox-artlab.yildizskylab.com
+  - https://sandbox-forms.yildizskylab.com
+  - https://sandbox-iletisim.yildizskylab.com
+  - https://sandbox-notify.yildizskylab.com
+  - https://sandbox-yildizjam.yildizskylab.com
+
+# Yerel geliştirme: her port. Yalnız sandbox'ta.
+traefik_cors_sandbox_desenleri:
+  - ^http://(localhost|127\.0\.0\.1)(:[0-9]{1,5})?$
+
+traefik_cors_yontemler: [GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS]
+traefik_cors_basliklar:
+  - Authorization
+  - Content-Type
+  - Accept
+  - Origin
+  - X-CMS-Client-Id
+  - X-Guest-Upload-Session
+  - X-Requested-With
+  - X-SignalR-User-Agent
+  - Idempotency-Key
+  - If-Match

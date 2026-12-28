@@ -116,7 +116,9 @@ func (s *Sunucu) isle(w http.ResponseWriter, r *http.Request) {
 		g, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 		s.Yazimlar = append(s.Yazimlar, r.Method+" "+yol)
 		s.YazimGovdeleri = append(s.YazimGovdeleri, string(g))
-		w.WriteHeader(http.StatusCreated)
+		if r.Method == http.MethodPost {
+			w.WriteHeader(http.StatusCreated)
+		}
 		_, _ = w.Write([]byte("{}"))
 		return
 	}

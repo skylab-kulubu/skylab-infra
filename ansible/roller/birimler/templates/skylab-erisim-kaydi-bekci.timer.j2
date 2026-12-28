@@ -1,0 +1,11 @@
+# Ansible yönetir: skylab-infra, ansible/roller/birimler. Elle değiştirilmez.
+[Unit]
+Description=SKY LAB: erişim kaydı bekçisi
+
+[Timer]
+OnCalendar=*-*-* *:23:00
+AccuracySec=1min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

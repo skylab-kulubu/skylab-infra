@@ -1,0 +1,11 @@
+# Ansible yönetir: skylab-infra, ansible/roller/birimler. Elle değiştirilmez.
+[Unit]
+Description=SKY LAB: erişim kaydı bekçisi
+After=docker.service
+
+[Service]
+Type=oneshot
+UMask=0077
+Nice=10
+TimeoutStartSec=1h
+ExecStart=/usr/local/sbin/skylab-erisim-kaydi bekci

@@ -1,0 +1,11 @@
+# Ansible yönetir: skylab-infra, ansible/roller/birimler. Elle değiştirilmez.
+[Unit]
+Description=SKY LAB: periyodik imha alarmı
+
+[Timer]
+OnCalendar=*-*-* *:47:00
+AccuracySec=1min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
