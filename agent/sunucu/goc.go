@@ -47,7 +47,7 @@ type GocKaynaklari struct {
 }
 
 const (
-	gocKipi, gocKipiAcik = "DATABASE_MIGRATIONS_MODE", "apply"
+	gocKipi, gocKipiAcik, gocKipiKapali = "DATABASE_MIGRATIONS_MODE", "apply", "off"
 	// enBuyukAgir: kilit kurallarından muaf bir göç bundan büyük tabloya dokunuyorsa ajan durur.
 	enBuyukAgir = 64 << 20
 	// enAzDisk: göç, indeks ve döküm için Docker'ın ve dökümlerin diskinde gereken boş yer.
@@ -97,6 +97,10 @@ func (d *Denetci) gocOncesi(ctx context.Context, u politika.Urun, p plan.Urun, a
 		t.bilgi("göç kaydı production dalındaki son göçten (%s) farklı; plan bu sürümü biliyor", p.Gocler.ProductionSon)
 	}
 	d.roller(ctx, t, vt)
+	if vt.Duzen == politika.GocAyriIs {
+		// Uygulama göç yapamayan bir rolle koşar: bekleyen göç olmasa da kipi kapalı olmalı.
+		d.gocKipi(ctx, t, u, gocKipiKapali)
+	}
 	d.gocDogrula(ctx, t, vt, p.Gocler, kayit.Surum)
 	if len(kalan) == 0 {
 		t.iyi("uygulanacak göç yok")
@@ -105,7 +109,9 @@ func (d *Denetci) gocOncesi(ctx context.Context, u politika.Urun, p plan.Urun, a
 	if !p.Gocler.OncekiAcilir {
 		t.kotu("önceki imajın yeni şemayla açıldığı doğrulanmamış; geri dönüş yolu bilinmeden göç uygulanmaz")
 	}
-	d.gocKipi(ctx, t, u)
+	if vt.Duzen != politika.GocAyriIs {
+		d.gocKipi(ctx, t, u, gocKipiAcik)
+	}
 	d.disk(ctx, t)
 	if err := d.Goc.DokumHazir(); err != nil {
 		t.kotu("yayın öncesi döküm alınamaz: şifreleme aracı ya da alıcısı hazır değil")
@@ -343,23 +349,24 @@ func (d *Denetci) roller(ctx context.Context, t *toplayici, vt politika.Veritaba
 	}
 }
 
-// gocKipi yeni imajın göçleri açılırken uygulayacağını doğrular: hem koşan serviste hem Dokploy'un dağıtacağı kayıtta.
-func (d *Denetci) gocKipi(ctx context.Context, t *toplayici, u politika.Urun) {
-	servis, err := d.Goc.Docker.OrtamdaMi(ctx, u.Uygulama, gocKipi, gocKipiAcik)
+// gocKipi yeni imajın göç kipini doğrular (açılırken uygular ya da hiç dokunmaz): hem koşan serviste hem Dokploy'un
+// dağıtacağı kayıtta.
+func (d *Denetci) gocKipi(ctx context.Context, t *toplayici, u politika.Urun, kip string) {
+	servis, err := d.Goc.Docker.OrtamdaMi(ctx, u.Uygulama, gocKipi, kip)
 	var a dokploy.Uygulama
 	kayitta := false
 	if err == nil {
 		if a, err = d.Dokploy.UygulamaBul(ctx, u.Uygulama); err == nil {
-			kayitta, err = d.Goc.Dokploy.OrtamdaMi(ctx, a.ID, gocKipi, gocKipiAcik)
+			kayitta, err = d.Goc.Dokploy.OrtamdaMi(ctx, a.ID, gocKipi, kip)
 		}
 	}
 	switch {
 	case err != nil:
 		t.okunamadi("göç kipi okunamadı (%s)", hataSinifi(err))
 	case !servis || !kayitta:
-		t.kotu("%s hem serviste hem Dokploy kaydında %s olmalı", gocKipi, gocKipiAcik)
+		t.kotu("%s hem serviste hem Dokploy kaydında %s olmalı", gocKipi, kip)
 	default:
-		t.iyi("göç kipi serviste ve Dokploy kaydında %s", gocKipiAcik)
+		t.iyi("göç kipi serviste ve Dokploy kaydında %s", kip)
 	}
 }
 
@@ -415,8 +422,9 @@ func (d *Denetci) gocTablolari(ctx context.Context, t *toplayici, vt politika.Ve
 	return tablolar, nil
 }
 
-// gocSuresi göçlerin, yeni görevin sağlık denetiminin tanıdığı sürede biteceğini tahmin eder: bitmezse Swarm görevi göçün
-// ortasında öldürür. Kilit kurallarından muaf bir göç büyük bir tabloya dokunuyorsa da durulur.
+// gocSuresi göçlerin kendilerine tanınan sürede biteceğini tahmin eder. Göçü açılışta uygulayan üründe bu, yeni görevin
+// sağlık denetiminin payıdır: bitmezse Swarm görevi göçün ortasında öldürür. Göçü ayrı işte uygulanan üründe işin en uzun
+// süresidir: bitmezse ajan kabı siler. Kilit kurallarından muaf bir göç büyük bir tabloya dokunuyorsa da durulur.
 func (d *Denetci) gocSuresi(ctx context.Context, t *toplayici, u politika.Urun, kalan []plan.Goc, tablolar []string) {
 	for _, x := range kalan {
 		if !x.Agir {
@@ -440,6 +448,14 @@ func (d *Denetci) gocSuresi(ctx context.Context, t *toplayici, u politika.Urun, 
 		return
 	}
 	tahmin := time.Duration(int64(len(kalan))+b.Toplam/gocHizi) * time.Second
+	if u.Veritabani.Duzen == politika.GocAyriIs {
+		if 2*tahmin > veritabani.EnUzunGoc {
+			t.kotu("%d göç yaklaşık %s sürer, göç işine %s tanınıyor; elle yayınlanır", len(kalan), tahmin, veritabani.EnUzunGoc)
+		} else {
+			t.iyi("%d göç yaklaşık %s sürer, göç işine %s tanınıyor", len(kalan), tahmin, veritabani.EnUzunGoc)
+		}
+		return
+	}
 	pay, err := d.Goc.Docker.SaglikPayi(ctx, u.Uygulama)
 	switch {
 	case err != nil:

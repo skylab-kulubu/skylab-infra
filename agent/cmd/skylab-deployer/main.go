@@ -32,6 +32,7 @@ import (
 	"github.com/skylab-kulubu/skylab-infra/agent/dokploy"
 	"github.com/skylab-kulubu/skylab-infra/agent/ghcr"
 	"github.com/skylab-kulubu/skylab-infra/agent/github"
+	"github.com/skylab-kulubu/skylab-infra/agent/gocisi"
 	"github.com/skylab-kulubu/skylab-infra/agent/gunluk"
 	"github.com/skylab-kulubu/skylab-infra/agent/icerik"
 	"github.com/skylab-kulubu/skylab-infra/agent/kayit"
@@ -265,7 +266,8 @@ func calistir(ctx context.Context, komut string, a ayar, cikti io.Writer) error 
 	basladi := "gölge kipte başladı (yazım yok)"
 	if canliUrunler != nil {
 		ag.Canli = &ajan.Canli{Urunler: canliUrunler, GitHub: gh, Dokploy: dp, Sureler: uygula.UrunSureleri,
-			Uyari: rapor.RotatorUyarisi{}, Dokum: dokum, SahipDosyasi: kilit.SahipDosyasi, Bekleme: kilit.VarsayilanBekleme()}
+			Uyari: rapor.RotatorUyarisi{}, Dokum: dokum, SahipDosyasi: kilit.SahipDosyasi, Bekleme: kilit.VarsayilanBekleme(),
+			GocIsi: &gocisi.Kosucu{Docker: dk, Ayrinti: func(f string, x ...any) { _ = tam.Yaz(f, x...) }}}
 		basladi = "canlı kipte başladı (yazılabilen ürünler: " + strings.Join(canliUrunler, ", ") + ")"
 	}
 	fmt.Fprintf(cikti, "skylab-deployer %s %s\n", surum, basladi)

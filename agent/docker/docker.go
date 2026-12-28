@@ -236,6 +236,46 @@ func (i *Istemci) YasayanKap(ctx context.Context, onek string) (bool, error) {
 	return len(l) > 0, err
 }
 
+// KapDurumu adı tam olarak verilen kabın halidir; sıfır değer kabın olmadığıdır.
+type KapDurumu struct {
+	Durum     string // created, running, paused, restarting, removing, exited, dead
+	Basladigi time.Time
+	CikisKodu int
+}
+
+// Var: kap duruyor (bitmiş de olabilir).
+func (k KapDurumu) Var() bool { return k.Durum != "" }
+
+// Basladi: kabın süreci en az bir kez koştu.
+func (k KapDurumu) Basladi() bool { return !k.Basladigi.IsZero() }
+
+// Kosuyor: kap ne bitmiş ne de hiç başlamadan kalmış. Tanınmayan bir hal koşuyor sayılır.
+func (k KapDurumu) Kosuyor() bool {
+	return k.Var() && !slices.Contains([]string{"created", "exited", "dead"}, k.Durum)
+}
+
+// KapDurumu kabın yalnız halini okur; ortamını taşımaz.
+func (i *Istemci) KapDurumu(ctx context.Context, ad string) (KapDurumu, error) {
+	var v struct {
+		Ad    string `json:"Name"`
+		State struct {
+			Status    string    `json:"Status"`
+			StartedAt time.Time `json:"StartedAt"`
+			ExitCode  int       `json:"ExitCode"`
+		} `json:"State"`
+	}
+	err := i.al(ctx, "/containers/"+url.PathEscape(ad)+"/json", &v)
+	switch {
+	case errors.Is(err, ErrYok):
+		return KapDurumu{}, nil
+	case err != nil:
+		return KapDurumu{}, err
+	case v.Ad != "/"+ad || v.State.Status == "": // Docker kimliğin başıyla da bulur
+		return KapDurumu{}, errors.New("docker: kabın hali beklenen biçimde değil")
+	}
+	return KapDurumu{Durum: v.State.Status, Basladigi: v.State.StartedAt, CikisKodu: v.State.ExitCode}, nil
+}
+
 // adliKaplar adı onek ile başlayan, bu durumlardan birindeki kapların kimlikleridir.
 func (i *Istemci) adliKaplar(ctx context.Context, onek string, durumlar ...string) ([]string, error) {
 	suzgec, _ := json.Marshal(map[string][]string{"name": {onek}, "status": durumlar})
@@ -281,6 +321,61 @@ func (i *Istemci) OrtamdaMi(ctx context.Context, servis, ad, beklenen string) (b
 		}
 	}
 	return var_ && deger == beklenen, nil
+}
+
+// GorevKabi bir servisin koşan görevinin kabıdır.
+type GorevKabi struct {
+	ID string
+	// Deger istenen ortam değişkeninin değeridir; sır olabilir, günlüğe ve hataya yazılmaz.
+	Deger string
+	// Baglar kaba dışarıdan bağlanan yollardır.
+	Baglar []Bag
+}
+
+// Bag kaba bağlanmış bir yoldur. Tur "bind" değilse Kaynak sunucudaki bir yol olmayabilir.
+type Bag struct {
+	Tur    string `json:"Type"`
+	Kaynak string `json:"Source"`
+	Hedef  string `json:"Destination"`
+}
+
+// GorevKabi servisin koşan ilk kabını, ortamdaki ad değişkeninin değeriyle verir. Koşan kap ya da değişken yoksa hatadır.
+func (i *Istemci) GorevKabi(ctx context.Context, servis, ad string) (GorevKabi, error) {
+	kaplar, err := i.kaplar(ctx, servis)
+	if err != nil {
+		return GorevKabi{}, err
+	}
+	for _, id := range kaplar {
+		if id == "" {
+			continue
+		}
+		var v struct {
+			State struct {
+				Running bool `json:"Running"`
+			} `json:"State"`
+			Config struct {
+				Env []string `json:"Env"`
+			} `json:"Config"`
+			Mounts []Bag `json:"Mounts"`
+		}
+		if err := i.al(ctx, "/containers/"+url.PathEscape(id)+"/json", &v); err != nil && !errors.Is(err, ErrYok) {
+			return GorevKabi{}, err
+		}
+		if !v.State.Running {
+			continue
+		}
+		k := GorevKabi{ID: id, Baglar: v.Mounts}
+		for _, x := range v.Config.Env {
+			if d, ok := strings.CutPrefix(x, ad+"="); ok {
+				k.Deger = d
+			}
+		}
+		if k.Deger == "" {
+			return GorevKabi{}, fmt.Errorf("docker: görevin ortamında %s yok", ad)
+		}
+		return k, nil
+	}
+	return GorevKabi{}, errors.New("docker: servisin koşan kabı yok")
 }
 
 // SaglikPayi servisin koşan kabının sağlık denetiminin yeni açılan göreve tanıdığı süredir: başlangıç süresi ve yeniden

@@ -164,7 +164,7 @@ func Ayristir(ham []byte) (*Plan, error) {
 		if k.Goc != (u.Gocler != nil) {
 			return nil, hata("göç bilgisi yalnız veritabanı olan üründe ve onda her zaman bulunur")
 		}
-		if k.Goc && k.Veritabani.Duzen != politika.GocAcilista {
+		if k.Goc && k.Veritabani.DuzenHatasi() != nil {
 			return nil, &Hata{Urun: true, Ileti: "ajan ürünün göç düzenini koşturamıyor"}
 		}
 		if err := u.Gocler.denetle(); err != nil {

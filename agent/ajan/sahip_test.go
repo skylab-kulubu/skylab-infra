@@ -339,6 +339,28 @@ func TestSahipGolgeGocKosarken(t *testing.T) {
 	}
 }
 
+// Altı saatlik susma nedene göredir: "göç işi koşuyor" uyarısından sonra gelen "elle kapatılmalı" beklemez. Gidip gelen
+// nedenler yine de her turda posta atmaz.
+func TestSahipUyariNedeni(t *testing.T) {
+	s := yeniSahip(t)
+	s.a.Canli.Urunler, s.durum.Giris, s.kap = []string{"skymail-frontend"}, true, true
+	for range 60 {
+		s.tur()
+	}
+	s.bek("göç işi uzadı", 0, 1, "KALDI — sahip girişi açık; göç işi koşuyor")
+	s.kap = false
+	s.tur()
+	s.bek("neden değişti", 0, 2, "elle kapatılmalı")
+	for range 40 {
+		s.kap = !s.kap
+		s.tur()
+	}
+	s.bek("gidip gelen nedenler", 0, 2)
+	s.kap, s.simdi = false, s.simdi.Add(6*time.Hour)
+	s.tur()
+	s.bek("altı saat sonra", 0, 3)
+}
+
 // kilitSatiri dosyanın tutulduğunu söyleyen /proc/locks satırıdır.
 func kilitSatiri(t *testing.T, yol string) string {
 	t.Helper()

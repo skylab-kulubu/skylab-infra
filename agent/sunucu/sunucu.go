@@ -677,6 +677,8 @@ const (
 	DonusAyniOzet
 	DonusDuzeltme
 	DonusUlasilmaz
+	// DonusGoc: göç işi tutmadı, yeni imaj hiç dağıtılmadı; önceki imaj zaten koşuyor.
+	DonusGoc
 )
 
 func (d Donus) String() string {
@@ -689,6 +691,8 @@ func (d Donus) String() string {
 		return "düzeltme yayını; site yayından önce de sağlıksızdı, eski imaja dönmek onu düzeltmez"
 	case DonusUlasilmaz:
 		return "görevler sağlıklı ama siteye dışarıdan bağlanılamıyor; eski imaj da aynı kesintinin arkasında kalırdı"
+	case DonusGoc:
+		return "göç işi tamamlanmadı; yeni imaj dağıtılmadı, önceki imaj koşuyor"
 	}
 	return "ajan yayını nerede bıraktığını okuyamadı"
 }
@@ -709,6 +713,10 @@ func DonusKarari(p plan.Urun) Donus {
 // adımın gerektiğine veritabanına bakan bir kişi karar verir. Göçler hiçbir durumda geri alınmaz: her göç bir önceki imajı
 // çalışır bırakmak zorundadır ve önceki imaj kendisinden yeni şemayla açılır.
 //
+// Göçü ayrı işte uygulanan üründe göçler dağıtımdan önce bitmiş ve doğrulanmıştır, uygulama şemaya dokunamaz: kayıt hâlâ
+// temiz ve hedefteyse, yayının göçleri yalnız genişletiyorsa (hiçbiri kilit kurallarından muaf değil) ve önceki imajın yeni
+// şemayla açıldığı doğrulanmışsa ajan o yayında da kendisi döner.
+//
 // kayit, veritabanı olan üründe dönüşten hemen önce okunan göç kaydıdır; nil okunmadı demektir. Planda göç olmaması yetmez:
 // önceki bir yayının yarıda kalmış göçünü de yeni imaj başlatmış olabilir.
 func GeriAlma(u politika.Urun, p plan.Urun, kayit *veritabani.GocKaydi) (otomatik bool, satirlar []rapor.Satir) {
@@ -720,6 +728,9 @@ func GeriAlma(u politika.Urun, p plan.Urun, kayit *veritabani.GocKaydi) (otomati
 	switch {
 	case donus != DonusVar:
 		satir("elle: %s", donus)
+	case genisledi(u, p, kayit):
+		satir("otomatik: göçler uygulanmış kalır; imaj alanı yayın öncesi özete (%s), dağıtım, doğrulama", rapor.KisaOzet(p.OncekiOzet))
+		return true, satirlar
 	case semaAyni:
 		satir("otomatik: imaj alanı yayın öncesi özete (%s), dağıtım, doğrulama", rapor.KisaOzet(p.OncekiOzet))
 		return true, satirlar
@@ -745,6 +756,25 @@ func GeriAlma(u politika.Urun, p plan.Urun, kayit *veritabani.GocKaydi) (otomati
 		satir("ürün düzelince production dalı için toplu yayın geri_al ile çalıştırılır")
 	}
 	return false, satirlar
+}
+
+// genisledi göçü ayrı işte uygulanan üründe veritabanının önceki imajı da taşıdığını söyler.
+func genisledi(u politika.Urun, p plan.Urun, kayit *veritabani.GocKaydi) bool {
+	return u.Veritabani.Duzen == politika.GocAyriIs && p.Gocler.Var() && p.Gocler.OncekiAcilir &&
+		kayit != nil && kayit.Temiz() && p.Gocler.Tamam(kayit.Surum) &&
+		!slices.ContainsFunc(p.Gocler.Liste(), func(x plan.Goc) bool { return x.Agir })
+}
+
+// GocDurdu göç işi tutmayan yayının raporundaki adımlardır: dağıtım yapılmadığı için dönülecek bir şey yoktur.
+func GocDurdu(u politika.Urun, kayit *veritabani.GocKaydi) (satirlar []rapor.Satir) {
+	satir := func(ileti string, a ...any) {
+		satirlar = append(satirlar, rapor.Yeni("geri-alma", u.Ad, rapor.Bilgi, fmt.Sprintf(ileti, a...)))
+	}
+	satir("elle: %s", DonusGoc)
+	satir("göç kaydı (%s) son okumada: %s", u.Veritabani.GocTablosu, gocOzeti(kayit))
+	satir("dirty ise kayıt ürün deposundaki göç belgesine göre onarılır; onarım aynı gün, gece sır yenilemesinden önce biter")
+	satir("Dokploy imaj alanı yayın öncesi özette kalır, dağıtım istenmez; göçler geri alınmaz, down koşulmaz")
+	return satirlar
 }
 
 // GitHubIz ürün deposunun production dalının başındaki commit'in konusunu GitHub'dan kimliksiz okur (ürün depoları

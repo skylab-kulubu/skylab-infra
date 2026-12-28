@@ -42,7 +42,8 @@ func (d *Denetci) GeriAlmaKomutlari(ctx context.Context, u politika.Urun, p plan
 		yaz("     curl -sS -o /dev/null -w '%%{http_code}\\n' '%s'", u.Saglik)
 	}
 	const kapanma = "3) KAYDIN KAPANMASI (kapanmadan yeni bir yayın başlamaz)"
-	if donus == DonusVar {
+	switch donus {
+	case DonusVar:
 		yaz("2) ÖNCEKİ İMAJ")
 		yaz("   Dokploy, %s, Docker Image alanı tam olarak şu olur (production etiketi yazılmaz, o yeni imajı gösterir):", u.Ad)
 		yaz("     %s@%s", u.Imaj, p.OncekiOzet)
@@ -57,10 +58,26 @@ func (d *Denetci) GeriAlmaKomutlari(ctx context.Context, u politika.Urun, p plan
 		yaz("")
 		yaz(kapanma)
 		kapan("geri-donuldu")
-		yaz("   Onarımdan sonra yeni imaj kendiliğinden açıldıysa (koşan görevlerin hepsi %s, site beklenen yanıtta) 2. adım atlanır,", rapor.KisaOzet(p.HedefOzet))
-		yaz("   geri-donuldu yerine tamamlandi yazılır.")
+		if u.Veritabani.Duzen != politika.GocAyriIs {
+			yaz("   Onarımdan sonra yeni imaj kendiliğinden açıldıysa (koşan görevlerin hepsi %s, site beklenen yanıtta) 2. adım atlanır,", rapor.KisaOzet(p.HedefOzet))
+			yaz("   geri-donuldu yerine tamamlandi yazılır.")
+		}
 		yaz("   Geri dönüldüyse production dalı için toplu yayın geri_al ile çalıştırılır.")
-	} else {
+	case DonusGoc:
+		yaz("2) ÖNCEKİ İMAJ KOŞUYOR, DAĞITIM YOK")
+		yaz("   Göçler dağıtımdan önce, yeni imajın tek seferlik kabında uygulanıyordu; yeni imaj servise hiç verilmedi.")
+		yaz("   Dokploy, %s, Docker Image alanı bu olmalı, Deploy'a basılmaz:", u.Ad)
+		yaz("     %s@%s", u.Imaj, p.OncekiOzet)
+		denetim(p.OncekiOzet)
+		yaz("   Göç kabı koşmuyor olmalı (beklenen: boş yanıt):")
+		yaz("     docker ps -q --filter 'name=^/%s$'", politika.GocKabi(u.Ad))
+		yaz("   Sahip girişini ajan kapatır ve kapatamazsa ayrıca haber verir. Kapalı olmalı (yanıtta: Cannot login):")
+		yaz("   %s", sqlKomutu(u.Veritabani.Ad, `\du `+u.Veritabani.SahipRolu))
+		yaz("")
+		yaz(kapanma)
+		kapan("geri-donuldu")
+		yaz("   Göçler geri alınmaz. Düzeltme main'e girer ve yeni bir toplu yayınla çıkar; kalan göçleri o yayın uygular.")
+	default:
 		yaz("2) İMAJ ALANINA DOKUNULMAZ")
 		yaz("   Neden: %s.", donus)
 		denetim(p.HedefOzet)
@@ -154,8 +171,11 @@ func (d *Denetci) onarim(ctx context.Context, u politika.Urun, p plan.Urun) []st
 		}
 	}
 	l = append(l, "Kayıt onarılır (beklenen yanıt: UPDATE 1):",
-		sqlKomutu(vt.Ad, fmt.Sprintf("UPDATE schema_migrations SET version = %s, dirty = false WHERE version = %s AND dirty;", hedef, k.Surum)),
-		"Kayıt temizlenince Docker yeni imajı kendiliğinden yeniden açıp göçü bir daha deneyebilir. 2. adımdan önce yeniden bakılır,",
+		sqlKomutu(vt.Ad, fmt.Sprintf("UPDATE schema_migrations SET version = %s, dirty = false WHERE version = %s AND dirty;", hedef, k.Surum)))
+	if vt.Duzen == politika.GocAyriIs { // hiçbir imaj göçü kendiliğinden yeniden denemez
+		return append(l, "Yeniden bakılır, dirty yanıtı f olmalı:", bak[1])
+	}
+	l = append(l, "Kayıt temizlenince Docker yeni imajı kendiliğinden yeniden açıp göçü bir daha deneyebilir. 2. adımdan önce yeniden bakılır,",
 		"dirty yanıtı f olmalı:", bak[1])
 	return l
 }

@@ -253,7 +253,10 @@ func onayMetni(c Cikti, p plan.Plan, g Girdi, kanitlar []Kanit) string {
 	}
 	if g.Gercek {
 		if slices.ContainsFunc(kanitlar, func(k Kanit) bool { return k.Urun.Gocler.Var() }) {
-			b.WriteString(gocluGeriAlma)
+			b.WriteString(gocluSon(kanitlar, func(ad string) bool {
+				u, _ := politika.UrunBul(ad)
+				return u.Veritabani.Duzen == politika.GocAyriIs
+			}))
 			return b.String()
 		}
 		b.WriteString("**Beklenen kesinti** · Yeni kopya sağlıklı olunca eskisi kapanır, kesinti beklenmez.\n\n")
@@ -272,6 +275,37 @@ const gocluGeriAlma = "**Beklenen kesinti** · Eski kopya, göçler bitip yeni k
 	"Önceki imajın yeni şemayla **açıldığı** kendi kaynağından doğrulandı, sorgularının çalıştığı doğrulanmadı: " +
 	"sütun, tablo ya da işlev kaldıran bir göçten sonra önceki imaj açılsa da hata verebilir. Yayından önce veritabanının şifreli dökümü alınır. " +
 	"Sonradan geri almak için iş akışı `geri_al` ile çalıştırılır.\n"
+
+const ayriIsGeriAlma = "**Beklenen kesinti** · Göçler dağıtımdan önce ayrı bir işte uygulanır, o sırada eski kopya çalışır. " +
+	"Göç, dokunduğu tabloyu kilitlediği sürece o tabloyu kullanan istekler bekler. Yeni kopya sağlıklı olunca eskisi kapanır.\n\n" +
+	"**Geri alma planı** · Göç işi tutmazsa yeni imaj **hiç dağıtılmaz**, eski kopya çalışmayı sürdürür. Göç yarıda kaldıysa ajan durur, " +
+	"adımları dağıtım kaydına, komutların tamamını sunucuya yazar, bir kişi oradan sürdürür. Göçler bittikten sonra yeni imaj tutmazsa ajan " +
+	"önceki imaja kendiliğinden döner. Ağır göç taşıyan yayında ve düzeltme yayınında dönmez. Göçler geri alınmaz. " +
+	"Önceki imajın yeni şemayla **açıldığı** kendi kaynağından doğrulandı, sorgularının çalıştığı doğrulanmadı: " +
+	"sütun, tablo ya da işlev kaldıran bir göçten sonra önceki imaj açılsa da hata verebilir. Yayından önce veritabanının şifreli dökümü alınır. " +
+	"Sonradan geri almak için iş akışı `geri_al` ile çalıştırılır.\n"
+
+// gocluSon göç taşıyan yayının onay metninin sonudur. Yalnız iki düzen aynı yayında birleşirse ürünler ayrı ayrı yazılır.
+func gocluSon(kanitlar []Kanit, ayri func(ad string) bool) string {
+	var acilista, ayriIs []string
+	for _, k := range kanitlar {
+		switch {
+		case !k.Urun.Gocler.Var():
+		case ayri(k.Urun.Ad):
+			ayriIs = append(ayriIs, kod(k.Urun.Ad))
+		default:
+			acilista = append(acilista, kod(k.Urun.Ad))
+		}
+	}
+	switch {
+	case len(ayriIs) == 0:
+		return gocluGeriAlma
+	case len(acilista) == 0:
+		return ayriIsGeriAlma
+	}
+	return "**Göçünü açılırken uygulayanlar** · " + strings.Join(acilista, ", ") + "\n\n" + gocluGeriAlma +
+		"\n**Göçü ayrı işte uygulananlar** · " + strings.Join(ayriIs, ", ") + "\n\n" + ayriIsGeriAlma
+}
 
 // gocMetni ürünün göçlerini ve göç denetiminin sonuçlarını listeler. Gerekçeler göç dosyasından gelir.
 func gocMetni(k Kanit) string {

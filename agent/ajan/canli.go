@@ -31,6 +31,8 @@ type Canli struct {
 	Uyari   rapor.Uyari
 	// Dokum göç taşıyan yayının dökümünü alır. Yalnız canlı kipte vardır: gölge kipte döküm alınmaz.
 	Dokum Dokumcu
+	// GocIsi göçü ayrı işte uygulanan ürünlerin göç kabını koşar.
+	GocIsi GocKosucu
 	// SahipDosyasi ve Bekleme ortak yayın kilidinin sahip satırı ve bekleme sınırlarıdır.
 	SahipDosyasi string
 	Bekleme      kilit.Bekleme
@@ -449,6 +451,9 @@ func (i kayitIsareti) YarimSil() error {
 			sonuc, kanit = gunluk.SonucKaldi, urunGeriAlindi
 		case gunluk.YonIptal: // ürünün sonucu değil; yalnız denemeler sayılır
 			ad, sonuc, kanit = adimIptal, gunluk.SonucAtlandi, "Dokploy dağıtımı başlatmadı; koşan görevler değişmedi"
+			if y.Goc == gunluk.GocBasladi {
+				kanit = "göç işi tamamlanmadı; dağıtım istenmedi, koşan görevler değişmedi"
+			}
 		}
 		if err := i.AdimYaz(ad+i.urun, sonuc, kanit); err != nil {
 			return err
@@ -498,6 +503,9 @@ func (a *Ajan) urunuUygula(ctx context.Context, k *gunluk.Kayit, b gunluk.Bilgi,
 				}
 			},
 			Ayrinti: func(f string, x ...any) { a.tam("[%d] %s: %s", k.ID, u.Ad, fmt.Sprintf(f, x...)) }}
+		if a.Canli.GocIsi != nil {
+			y.GocIsi = gocIsi{a, a.Canli.GocIsi}
+		}
 		var err error
 		if s, err = y.Kos(ctx, isaret, u, pu, p.Kosu); err == nil && s.Tur == uygula.Yarim {
 			a.geriAlmaYaz(ctx, k, u, pu, s, geriAlma)
@@ -516,6 +524,9 @@ func (a *Ajan) urunuUygula(ctx context.Context, k *gunluk.Kayit, b gunluk.Bilgi,
 		return s.Neden, nil
 	case uygula.Baslamadi:
 		if n, err := denemeler(k, adimIptal+u.Ad); err != nil || n >= baslamaDenemesi {
+			if u.Veritabani.Duzen == politika.GocAyriIs {
+				return "", &durma{fmt.Sprintf("yayın %d denemede başlamadı: %s", n, s.Neden)}
+			}
 			return "", &durma{fmt.Sprintf("Dokploy istenen dağıtımı %d denemede başlatmadı", n)}
 		}
 		return "", &adim.Bekle{Neden: s.Neden + "; yeniden denenecek"}

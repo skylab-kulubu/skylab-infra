@@ -3,6 +3,7 @@ package akis
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"strings"
@@ -387,5 +388,43 @@ func TestOkuyucuTutarsizKanitDondurursePlanOlusmaz(t *testing.T) {
 				t.Fatalf("güvenilmeyen kanıt dışarı çıktı: %v", err)
 			}
 		})
+	}
+}
+
+// Göçünü açılırken uygulayan üründe onay metninin sonu değişmez; göçü ayrı işte uygulanan ürünün geri dönüşü başkadır.
+func TestGocluSon(t *testing.T) {
+	kanit := func(ad string, goc bool) Kanit {
+		k := Kanit{Urun: plan.Urun{Ad: ad, Gocler: &plan.Gocler{}}}
+		if goc {
+			k.Urun.Gocler.Yeni = []plan.Goc{{Surum: "20261228100000"}}
+		}
+		return k
+	}
+	ayri := func(ad string) bool { return ad == "ayri" }
+	const bugun = "2c43b2628c7917eaa3f44ce5a9513cf7df961fe87c8550ceb1caa343847a90e0"
+	for ad, d := range map[string]struct {
+		kanitlar  []Kanit
+		var_, yok []string
+	}{
+		"açılırken":               {[]Kanit{kanit("acilista", true)}, nil, nil},
+		"ayrı ürün göç taşımıyor": {[]Kanit{kanit("acilista", true), kanit("ayri", false)}, nil, nil},
+		"ayrı iş":                 {[]Kanit{kanit("ayri", true)}, []string{"**hiç dağıtılmaz**", "önceki imaja kendiliğinden döner"}, []string{"`ayri`"}},
+		"ayrı iş, öbürü göçsüz":   {[]Kanit{kanit("ayri", true), kanit("acilista", false)}, []string{"**hiç dağıtılmaz**"}, []string{"**kendiliğinden dönmez**"}},
+		"iki düzen aynı yayında":  {[]Kanit{kanit("ayri", true), kanit("acilista", true)}, []string{"uygulayanlar** · `acilista`", "uygulananlar** · `ayri`", gocluGeriAlma, ayriIsGeriAlma}, nil},
+	} {
+		m := gocluSon(d.kanitlar, ayri)
+		if o := fmt.Sprintf("%x", sha256.Sum256([]byte(m))); d.var_ == nil && o != bugun {
+			t.Errorf("%s: metin değişti (%s)\n%s", ad, o, m)
+		}
+		for _, x := range d.var_ {
+			if !strings.Contains(m, x) {
+				t.Errorf("%s: %q yok\n%s", ad, x, m)
+			}
+		}
+		for _, x := range d.yok {
+			if strings.Contains(m, x) {
+				t.Errorf("%s: %q var\n%s", ad, x, m)
+			}
+		}
 	}
 }

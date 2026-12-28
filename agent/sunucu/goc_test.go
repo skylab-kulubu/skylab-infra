@@ -1,6 +1,7 @@
 package sunucu
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -29,6 +30,7 @@ type sahteGoc struct {
 	eksik           int
 	indeks          veritabani.Indeksler
 	servis, dokploy bool
+	kip             string // koşan göç kipi; boşsa apply
 	pay             time.Duration
 	bos, dokumBos   int64
 	dolu            bool // ortak kilit
@@ -87,13 +89,13 @@ func (s *sahteGoc) RolDenetimi(_ context.Context, v politika.Veritabani) error {
 type sahteGocDokploy struct{ *sahteGoc }
 
 func (s sahteGocDokploy) OrtamdaMi(_ context.Context, _, ad, deger string) (bool, error) {
-	return s.dokploy && ad == "DATABASE_MIGRATIONS_MODE" && deger == "apply", s.hata["dokploy"]
+	return s.dokploy && ad == "DATABASE_MIGRATIONS_MODE" && deger == cmp.Or(s.kip, "apply"), s.hata["dokploy"]
 }
 
 type sahteGocDocker struct{ *sahteGoc }
 
 func (s sahteGocDocker) OrtamdaMi(_ context.Context, _, ad, deger string) (bool, error) {
-	return s.servis && ad == "DATABASE_MIGRATIONS_MODE" && deger == "apply", s.hata["docker"]
+	return s.servis && ad == "DATABASE_MIGRATIONS_MODE" && deger == cmp.Or(s.kip, "apply"), s.hata["docker"]
 }
 
 func (s sahteGocDocker) SaglikPayi(context.Context, string) (time.Duration, error) {
@@ -406,7 +408,7 @@ func TestRolDenetimiKapisi(t *testing.T) {
 	} {
 		t.Run(ad, func(t *testing.T) {
 			s, p := iyiGoc(), gocPlani()
-			s.hata["rol"] = d.hata
+			s.hata["rol"], s.kip = d.hata, "off"
 			den := &Denetci{Dokploy: &sahte{}, Goc: s.kaynaklar()}
 			bak := func(r Sonuc) {
 				t.Helper()
@@ -428,6 +430,35 @@ func TestRolDenetimiKapisi(t *testing.T) {
 	s.sorgu = func() { s.dolu = true }
 	if r := (&Denetci{Dokploy: &sahte{}, Goc: s.kaynaklar()}).GocOncesi(t.Context(), u, gocPlani(), "hazirlik", true); !r.Gecti || len(s.roller) != 0 {
 		t.Fatalf("%+v\n%s", s.roller, metin(r))
+	}
+}
+
+// Göçü ayrı işte uygulanan üründe uygulama göç uygulamamalı: kip bekleyen göç olmasa da serviste ve Dokploy kaydında kapalı
+// olmalıdır. Göç işinin süresi sağlık denetiminin payıyla değil kendi sınırıyla ölçülür.
+func TestAyriIsKapilari(t *testing.T) {
+	for ad, d := range map[string]struct {
+		boz   func(s *sahteGoc)
+		gecti bool
+		metin string
+	}{
+		"kapalı":                     {func(*sahteGoc) {}, true, "göç kipi serviste ve Dokploy kaydında off"},
+		"kapalı, göç yok":            {func(s *sahteGoc) { s.kayitlar[0].Surum, s.var_[goc1], s.var_[goc2] = goc2, true, true }, true, "uygulanacak göç yok"},
+		"açık":                       {func(s *sahteGoc) { s.kip = "apply" }, false, "off olmalı"},
+		"açık, göç yok":              {func(s *sahteGoc) { s.kip, s.kayitlar[0].Surum, s.var_[goc1], s.var_[goc2] = "apply", goc2, true, true }, false, "off olmalı"},
+		"serviste açık":              {func(s *sahteGoc) { s.servis = false }, false, "off olmalı"},
+		"sağlık payı kısa, göç uzun": {func(s *sahteGoc) { s.pay, s.boylar["mail_queue"] = time.Second, 8*gb }, true, "göç işine 15m0s tanınıyor"},
+		"göç işine sığmaz":           {func(s *sahteGoc) { s.boylar["mail_queue"] = 40 * gb }, false, "elle yayınlanır"},
+	} {
+		t.Run(ad, func(t *testing.T) {
+			s := iyiGoc()
+			s.kip = "off"
+			d.boz(s)
+			r := (&Denetci{Dokploy: &sahte{}, Goc: s.kaynaklar()}).GocOncesi(t.Context(), ayriIs(), gocPlani(), "hazirlik", false)
+			if r.Gecti != d.gecti || r.Gecici || !strings.Contains(metin(r), d.metin) {
+				t.Errorf("geçti %v geçici %v\n%s", r.Gecti, r.Gecici, metin(r))
+			}
+			temizMi(t, r)
+		})
 	}
 }
 
