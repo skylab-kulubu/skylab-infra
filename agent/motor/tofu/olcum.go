@@ -19,6 +19,7 @@ import (
 	"github.com/skylab-kulubu/skylab-infra/agent/kilit"
 	"github.com/skylab-kulubu/skylab-infra/agent/motor/tofu/arac"
 	"github.com/skylab-kulubu/skylab-infra/agent/motor/tofu/sabitler"
+	"github.com/skylab-kulubu/skylab-infra/agent/motor/tofu/sir"
 )
 
 // Olcum, Dokploy topluluk sağlayıcısının bizim kurulumumuzu karşılayıp karşılamadığını canlıda, SALT OKUR ölçer
@@ -28,7 +29,7 @@ import (
 //     kendisi üretir (-generate-config-out) ve aynı koşuda planlar. Sağlayıcı okuduğunu doğru geri yazabiliyorsa her
 //     kaynağın planı "yalnız içe aktar" olmalı (sıfır fark). Fark veren her öznitelik sayılır.
 //   - Dokploy'daki alanlardan sağlayıcının şemasında karşılığı olmayanlar sayılır (değer basılmadan).
-//   - Ortam metinlerinde OpenBao referansı olmayan PASSWORD/SECRET/TOKEN satırları sayılır (değer basılmadan).
+//   - Ortam metinlerinde OpenBao referansı olmayan sırlar ve biçimi tanınmayan satırlar sayılır (değer basılmadan).
 //
 // Sağlayıcı yalnız ajanın vekilinden geçer ve vekil yalnız okuma uçlarına GET'i geçirir: plan sırasında Dokploy'a
 // yazma isteği teknik olarak gidemez; reddedilen istek sayısı raporda. Plan dosyası koşuya özgü rastgele bir
@@ -85,18 +86,25 @@ type OlcumRaporu struct {
 	KarsiliksizAlan map[string]map[string]int `json:"saglayicida_karsiligi_olmayan_alanlar"`
 	DuzSir          map[string]int            `json:"duz_sir_satirlari"`
 	// SirAdlari: OpenBao referansı olmayan, adı ya da biçimi sır gibi görünen satırların yeri ve değişken adı (değer yok).
-	SirAdlari        []SirAdi          `json:"sir_adlari"`
+	SirAdlari []SirAdi `json:"sir_adlari"`
+	// Taninmayan: ne sır ne ayar biçimi tanınan satırların yeri ve değişken adı (değer yok). Boş değilse "düz sır yok"
+	// sonucu bu satırlar için kanıt değildir.
+	Taninmayan []SirAdi `json:"taninmayan"`
+	// AtlananYorum: düz sır görünmediği için listelere girmeyen yorum satırlarının sayısı.
+	AtlananYorum     int               `json:"atlanan_yorum"`
 	ReddedilenIstek  int64             `json:"reddedilen_istek"`
 	KaynakUygulamasi map[string]string `json:"kaynak_uygulama"`
 }
 
 // SirAdi sır gibi görünen bir ortam satırıdır. Durum "ayar" ise değer bilinen bir ayar biçimindedir (yanlış alarm,
-// DuzSir'de sayılmaz); "bak" ise düz sır olabilir. Değer rapora girmez.
+// DuzSir'de sayılmaz); "bak" ise düz sır olabilir; "taninmadi" ise biçimi bilinmiyor. Değer rapora girmez.
 type SirAdi struct {
 	Yer   string `json:"yer"`
 	Alan  string `json:"alan"`
 	Ad    string `json:"ad"`
 	Durum string `json:"durum"`
+	// Yorum: satır "#" ile kapatılmış; değer yine de Dokploy'da açık durur.
+	Yorum bool `json:"yorum,omitempty"`
 }
 
 type hedef struct {
@@ -731,61 +739,35 @@ func hataBloklari(hata string) []hataBlogu {
 	return l
 }
 
-var (
-	reSirAdi = regexp.MustCompile(`(?i)(PASSWORD|PASSWD|PASS$|_PASS_|SECRET|TOKEN|API_?KEY|PRIVATE_?KEY|CREDENTIAL)`)
-	// Kullanıcı adı boş olabilir (redis://:parola@…), parolada "/" bulunabilir.
-	reKimlikliURL = regexp.MustCompile(`(?i)[a-z][a-z0-9+.-]*://[^/\s:@]*:[^\s@]+@`)
-	// reDegiskenAdi: çok satırlı bir değerin "=" içeren parçası ad sanılıp basılmasın.
-	reDegiskenAdi = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,63}$`)
-	reKipAdi      = regexp.MustCompile(`_(MODE|ENABLED|DISABLED|REQUIRED)$`)
-	reKipDegeri   = regexp.MustCompile(`(?i)^(true|false|on|off|yes|no|0|1|log|enforce)$`)
-	reDosyaAdi    = regexp.MustCompile(`_FILE$`)
-	// Yalnız bilinen kökler: base64 bir değer de "/" ile başlayabilir.
-	reDosyaYolu = regexp.MustCompile(`^/(run|etc)/[A-Za-z0-9._/-]+$`)
-	// Yalnız token ucu, yolu da "/token" ile biter: başka adreslerin yolu sır taşıyabilir (ör. web kancası).
-	reAdresAdi = regexp.MustCompile(`(^|_)TOKEN_(URL|URI|ENDPOINT)$`)
-	reDuzAdres = regexp.MustCompile(`^https?://[^\s@?#]+/token$`)
-)
-
-// sirDegil, adı sır gibi görünen bir satırın bilinen bir ayar olup olmadığını söyler. İkisi birden aranır: adın eki ve
-// değerin o eke uyan biçimi. Yalnız ada ya da yalnız değere bakmak gerçek bir sırrı gözden kaçırabilirdi.
-func sirDegil(ad, deger string) bool {
-	return reKipAdi.MatchString(ad) && reKipDegeri.MatchString(deger) ||
-		reDosyaAdi.MatchString(ad) && reDosyaYolu.MatchString(deger) ||
-		reAdresAdi.MatchString(ad) && reDuzAdres.MatchString(deger)
-}
-
-// duzSirSay ortam metinlerindeki düz sırları sayar (değer basılmaz): adı PASSWORD/SECRET/TOKEN/API_KEY gibi olup
-// değeri OpenBao referansı (${{vault.…}}) olmayan satırlar ve kullanıcı adı/parola taşıyan adresler.
-// Bilinen ayarlar (sirDegil) sayılmaz. Hepsinin yalnız adı SirAdlari'na girer.
+// duzSirSay ortam metinlerindeki satırları sınıflar (sir paketi). Rapora yalnız satırın yeri ve değişkenin adı girer;
+// ne değer ne de OpenBao başvurusunun yolu yazılır. Düz sırlar DuzSir'de sayılır, bilinen ayarlar sayılmaz; ikisinin de
+// adı SirAdlari'ndadır. Biçimi tanınmayan satırlar Taninmayan'dadır: süzgecin bilmediği bir sır biçimi de olabilir.
 func (o *Olcum) duzSirSay(uygulama string, tam map[string]any, r *OlcumRaporu) {
 	for _, alan := range []string{"env", "buildArgs", "buildSecrets", "previewEnv", "previewBuildArgs", "previewBuildSecrets"} {
 		metin, _ := tam[alan].(string)
-		for _, satir := range strings.Split(metin, "\n") {
-			satir = strings.TrimSpace(satir)
-			if satir == "" || strings.HasPrefix(satir, "#") {
+		for _, satir := range sir.Satirlar(metin) {
+			x := SirAdi{Yer: uygulama, Alan: alan, Ad: "(ad basılmadı)", Yorum: satir.Yorum}
+			if sir.AdYazilir(satir.Ad) {
+				x.Ad = satir.Ad
+			}
+			sinif := satir.Sinif()
+			if satir.Yorum && sinif != sir.Duz {
+				r.AtlananYorum++
 				continue
 			}
-			ad, deger, ok := strings.Cut(satir, "=")
-			deger = strings.Trim(strings.TrimSpace(deger), `"'`)
-			if !ok || deger == "" || strings.Contains(deger, "${{vault.") {
-				continue
-			}
-			ad = strings.TrimSpace(ad)
-			kimlikli := reKimlikliURL.MatchString(deger)
-			if !kimlikli && !reSirAdi.MatchString(ad) {
-				continue
-			}
-			durum := "bak"
-			if !kimlikli && sirDegil(ad, deger) {
-				durum = "ayar"
-			} else {
+			switch sinif {
+			case sir.Temiz, sir.Basvuru:
+			case sir.Ayar:
+				x.Durum = "ayar"
+				r.SirAdlari = append(r.SirAdlari, x)
+			case sir.Taninmadi:
+				x.Durum = "taninmadi"
+				r.Taninmayan = append(r.Taninmayan, x)
+			default:
+				x.Durum = "bak"
 				r.DuzSir[uygulama+" "+alan]++
+				r.SirAdlari = append(r.SirAdlari, x)
 			}
-			if !reDegiskenAdi.MatchString(ad) {
-				ad = "(ad basılmadı)"
-			}
-			r.SirAdlari = append(r.SirAdlari, SirAdi{Yer: uygulama, Alan: alan, Ad: ad, Durum: durum})
 		}
 	}
 }
@@ -850,9 +832,18 @@ func (o *Olcum) yaz(r OlcumRaporu) error {
 		fmt.Fprintf(w, "DÜZ SIR %s: %d satır\n", a, r.DuzSir[a])
 	}
 	for _, x := range r.SirAdlari {
-		fmt.Fprintf(w, "SIR GİBİ AD %s %s: %s (%s)\n", x.Yer, x.Alan, x.Ad, x.Durum)
+		yorum := ""
+		if x.Yorum {
+			yorum = ", yorum satırı"
+		}
+		fmt.Fprintf(w, "SIR GİBİ AD %s %s: %s (%s%s)\n", x.Yer, x.Alan, x.Ad, x.Durum, yorum)
 	}
 	fmt.Fprintf(w, "DÜZ SIR TOPLAM: %d satır (değer basılmadı)\n", duz)
+	for _, x := range r.Taninmayan {
+		fmt.Fprintf(w, "TANINMADI %s %s: %s\n", x.Yer, x.Alan, x.Ad)
+	}
+	fmt.Fprintf(w, "TANINMAYAN TOPLAM: %d satır (sır olup olmadığı biçiminden anlaşılmadı, değer basılmadı)\n", len(r.Taninmayan))
+	fmt.Fprintf(w, "ATLANAN YORUM: %d satır (düz sır görünmedi)\n", r.AtlananYorum)
 	fmt.Fprintf(w, "VEKİL REDDETTİ: %d istek (planda yazma ya da izinsiz okuma)\n", r.ReddedilenIstek)
 	for _, h := range r.Haric {
 		fmt.Fprintf(w, "DIŞARIDA %s\n", h)

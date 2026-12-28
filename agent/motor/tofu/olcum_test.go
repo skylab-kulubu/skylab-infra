@@ -58,36 +58,63 @@ func TestOlcumYonetilmeyenServisler(t *testing.T) {
 	}
 }
 
+// Sınıflamanın kendisi sir paketinde sınanır; burada raporun hangi satırı nereye yazdığı ve hiçbir değerin, başvuru
+// yolunun ya da ad sanılan değer parçasının rapora girmediği sınanır.
 func TestDuzSirSay(t *testing.T) {
 	r := yeniOlcumRaporu()
 	(&Olcum{}).duzSirSay("uyg", map[string]any{
 		"env": strings.Join([]string{
-			"DB_PASSWORD=duz-deger", "API_TOKEN=${{vault.kv/x#y}}", "# SECRET=yorum", "NORMAL=1", "JWT_SECRET='baska'", "BOS_TOKEN=",
-			// Bilinen ayarlar: adın eki ve değerin biçimi birlikte uyar.
-			"V1_TOKEN_AUDIENCE_MODE=log", "TOKEN_URL=https://kimlik.example.org/token", "CLIENT_SECRET_FILE=/run/secrets/x",
-			// Biri uymazsa bakılır.
-			"SMTP_PASSWORD=log", "SECRET_MODE=gizli-deger", "HOOK_SECRET_URL=https://x.example.org/gizli-deger", "KC_TOKEN_URL=https://x.example.org/?k=gizli-deger", "PASSWORD_FILE=gizli-deger",
-			"DATABASE_URL=postgres://u:gizli-deger@db/x", "CACHE_URL=redis://:gizli-deger@db", "QUEUE_URL=amqp://u:gizli/deger@db",
-			"WEBHOOK_SECRET_PATH=/hooks/gizli-deger", "SLACK_TOKEN_URL=https://x.example.org/services/T0/B0/gizli-deger",
-			"PRIVATE_KEY_FILE=/9j4AAQgizlideger",
+			"DB_PASSWORD=gizli-deger", "API_TOKEN=${{vault.kv/gizli-yol#gizli-alan}}", "# SECRET=gizli-deger", "#DB_PASSWORD=gizli-deger", "# olagan aciklama", "NORMAL=1", "JWT_SECRET='gizli-deger'", "BOS_TOKEN=",
+			"V1_TOKEN_AUDIENCE_MODE=log", "ENCRYPTION_KEY=gizli-deger", "S3_ACCESS_KEY=gizli-deger",
+			"DEPO_URL=https://gizlideger@example.org/y", "KANCA_URL=https://x.example.org/y?token=gizli-deger", "BAGLANTI_METNI=Server=db;Password=gizli-deger",
+			"OZEL_AYAR=x7Kp9QzR4vLm",
 			// Çok satırlı bir değerin parçası ad olarak basılmaz.
-			"gizliTokenparcasi==",
+			"gizliTokenparcasi==", "JBSWY3DPEHPK3PXPGIZLI==",
 		}, "\n"),
 		"buildArgs": "NPM_TOKEN=x",
 	}, &r)
-	if r.DuzSir["uyg env"] != 14 || r.DuzSir["uyg buildArgs"] != 1 {
+	if r.DuzSir["uyg env"] != 10 || r.AtlananYorum != 1 || r.DuzSir["uyg buildArgs"] != 1 || len(r.DuzSir) != 2 {
 		t.Fatalf("%v", r.DuzSir)
 	}
-	var adlar []string
-	for _, x := range r.SirAdlari {
-		adlar = append(adlar, x.Alan+" "+x.Ad+" "+x.Durum)
+	yaz := func(l []SirAdi) (adlar []string) {
+		for _, x := range l {
+			ek := ""
+			if x.Yorum {
+				ek = " yorum"
+			}
+			adlar = append(adlar, x.Yer+" "+x.Alan+" "+x.Ad+" "+x.Durum+ek)
+		}
+		return adlar
 	}
-	want := []string{"env DB_PASSWORD bak", "env JWT_SECRET bak", "env V1_TOKEN_AUDIENCE_MODE ayar", "env TOKEN_URL ayar",
-		"env CLIENT_SECRET_FILE ayar", "env SMTP_PASSWORD bak", "env SECRET_MODE bak", "env HOOK_SECRET_URL bak", "env KC_TOKEN_URL bak", "env PASSWORD_FILE bak",
-		"env DATABASE_URL bak", "env CACHE_URL bak", "env QUEUE_URL bak",
-		"env WEBHOOK_SECRET_PATH bak", "env SLACK_TOKEN_URL bak", "env PRIVATE_KEY_FILE bak", "env (ad basılmadı) bak", "buildArgs NPM_TOKEN bak"}
-	if !slices.Equal(adlar, want) {
+	want := []string{"uyg env DB_PASSWORD bak", "uyg env SECRET bak yorum", "uyg env DB_PASSWORD bak yorum", "uyg env JWT_SECRET bak", "uyg env V1_TOKEN_AUDIENCE_MODE ayar", "uyg env ENCRYPTION_KEY bak",
+		"uyg env S3_ACCESS_KEY bak", "uyg env DEPO_URL bak", "uyg env KANCA_URL bak", "uyg env BAGLANTI_METNI bak", "uyg env (ad basılmadı) bak", "uyg buildArgs NPM_TOKEN bak"}
+	if adlar := yaz(r.SirAdlari); !slices.Equal(adlar, want) {
 		t.Fatalf("adlar %v, beklenen %v", adlar, want)
+	}
+	if adlar := yaz(r.Taninmayan); !slices.Equal(adlar, []string{"uyg env OZEL_AYAR taninmadi", "uyg env (ad basılmadı) taninmadi"}) {
+		t.Fatalf("tanınmayanlar %v", adlar)
+	}
+
+	var cikti strings.Builder
+	dosya := filepath.Join(t.TempDir(), "rapor.json")
+	if err := (&Olcum{Cikti: &cikti, Rapor: dosya}).yaz(r); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(dosya)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, metin := range []string{cikti.String(), string(b)} {
+		for _, x := range []string{"gizli", "vault.", "x7Kp9QzR4vLm", "JBSWY3DP", "example.org"} {
+			if strings.Contains(strings.ToLower(metin), strings.ToLower(x)) {
+				t.Errorf("raporda %q var", x)
+			}
+		}
+	}
+	for _, x := range []string{"DÜZ SIR TOPLAM: 11 satır", "DB_PASSWORD (bak, yorum satırı)", "ATLANAN YORUM: 1 satır", "TANINMADI uyg env: OZEL_AYAR", "TANINMAYAN TOPLAM: 2 satır"} {
+		if !strings.Contains(cikti.String(), x) {
+			t.Errorf("çıktıda %q yok:\n%s", x, cikti.String())
+		}
 	}
 }
 
