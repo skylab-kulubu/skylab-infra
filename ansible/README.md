@@ -75,14 +75,17 @@ ileride yazılacak uygulama şunlara uyar:
 - **Komut.** Commit'in `ansible/` dizininde, temizlenmiş ortamla:
 
   ```sh
-  env -i PATH=/usr/bin:/bin LC_ALL=C.UTF-8 HOME=/var/lib/skylab-deployer/ansible/ev \
-    ANSIBLE_HOME=/var/lib/skylab-deployer/ansible/ev \
+  ev=$(mktemp -d)
+  env -i PATH=/usr/bin:/bin LC_ALL=C.UTF-8 HOME="$ev" ANSIBLE_HOME="$ev" \
     ANSIBLE_COLLECTIONS_PATH=/var/lib/skylab-deployer/ansible/koleksiyonlar \
     /var/lib/skylab-deployer/ansible/venv/bin/ansible-playbook --check --diff sunucu.yml
   ```
 
-  `HOME` gerekir: Ansible geçici dosyalarını orada açar ve ajanın biriminde root'un ev dizini kapalıdır. Uygularken
-  `--check` kalkar. Başka bağımsız değişken ya da ortam değişkeni verilmez.
+  `HOME` gerekir: Ansible geçici dosyalarını orada açar ve ajanın biriminde root'un ev dizini kapalıdır. Dizin her koşuda
+  ayrıdır ve sonunda silinir; yarıda kesilen koşunun dosyalarında depo dışı değer kalabilir. Uygularken `--check` kalkar.
+  Başka bağımsız değişken ya da ortam değişkeni verilmez.
+- **Süre dolunca** ana sürece SIGTERM gönderilir, SIGKILL değil: Ansible'ın işçileri kendi oturumlarında koşar ve sinyali
+  onlara ana süreç iletir.
 - **Denetim önce.** Güvenlik denetimi ajana gömülü sürümden koşar, denetlenen commit'inkinden değil: commit kendi
   kurallarını gevşetemez. İzin listesi genişleyince yeni liste ancak ajanın yeni sürümüyle geçerli olur.
 - **Düşen görev plan hatasıdır.** Çıkış kodu 0 değilse ya da bir görev düştüyse plan yoktur; o ana kadarki farklar plan
@@ -96,4 +99,7 @@ ileride yazılacak uygulama şunlara uyar:
 - **Plan özeti.** Plana `depo-disi.yml` dosyasının SHA-256'sı ve kurulu araçların sürümü (`gereksinimler.txt` ve
   `koleksiyonlar.liste` özetleri) de girer. `no_log` depo dışı değerin değişimini çıktıda göstermez; araç sürümü de aynı
   girdiden başka sonuç çıkarabilir.
+- **Görünmeyen fark.** `depo-disi.yml`'de köken kilidinin aralıkları yoksa kilit dosyasına hiç bakılmaz; dosya silinmiş olsa da
+  fark çıkmaz. `no_log` yüzünden kilit dosyasındaki farkın kendisi değil, yalnız varlığı görünür: süren bir farkın üstüne
+  gelen ikinci değişiklik ayrı haber olmaz.
 - **Yedek.** Uygulamadan önce değişecek dosyaların kopyası ajanın kendi dizinine 0600 kipiyle alınır.

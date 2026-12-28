@@ -14,6 +14,7 @@ depo=$PWD
 kur() {
   local dizin=$1 gereksinim=$depo/ansible/gereksinimler.txt ad='' surum='' kaynak='' commit='' n=0
   [[ ${2:-} != lint ]] || gereksinim=$depo/ansible/lint/gereksinimler.txt
+  rm -f "$dizin/surum" # yarıda kalan kurulum eski özetle geçerli görünmesin
   /usr/bin/python3 -m venv "$dizin/venv"
   "$dizin/venv/bin/pip" install --quiet --disable-pip-version-check --require-hashes --only-binary :all: -r "$gereksinim"
   while read -r ad surum kaynak commit; do

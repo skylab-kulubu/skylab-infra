@@ -11,6 +11,7 @@ import (
 	"github.com/skylab-kulubu/skylab-infra/agent/motor"
 	"github.com/skylab-kulubu/skylab-infra/agent/motor/ansible"
 	"github.com/skylab-kulubu/skylab-infra/agent/motor/rabbitmq"
+	"github.com/skylab-kulubu/skylab-infra/agent/rapor"
 )
 
 // sahteDepo sorulan yerleri sayar ve hiçbirine yanıt vermez.
@@ -58,4 +59,34 @@ func TestFarkKaynaklari(t *testing.T) {
 			t.Errorf("kaynaklar %q", adlar)
 		}
 	}
+}
+
+type hazirDepo struct{ sahteDepo }
+
+func (*hazirDepo) DalBasi(context.Context, string) (string, error) { return "abc", nil }
+
+type hazirIcerik struct{}
+
+func (hazirIcerik) Hazirla(context.Context, string) (string, error) { return "dizin", nil }
+
+type farkliSunucu struct{}
+
+func (farkliSunucu) Ad() string { return "ansible" }
+func (farkliSunucu) Drift(context.Context, motor.Girdi) (motor.Plan, error) {
+	return motor.Plan{Satirlar: []rapor.Satir{rapor.Yeni("plan", "ansible", rapor.Bilgi, "kuyruk eklenir: 1 fark")}}, nil
+}
+
+// Görev adı bir korumanın eksikliğini anlatabilir: postaya gider, herkese açık issue'ya gitmez.
+func TestSunucuAyarlariIssueda(t *testing.T) {
+	for _, k := range farkKaynaklari(nil, farkliSunucu{}, &hazirDepo{}, hazirIcerik{}) {
+		if k.Ad != "ansible" {
+			continue
+		}
+		s, err := k.Bak(t.Context())
+		if err != nil || s.Durum != fark.Fark || len(s.Satirlar) != 1 || len(s.Acik) != 0 {
+			t.Fatalf("%+v %v", s, err)
+		}
+		return
+	}
+	t.Fatal("ansible kaynağı yok")
 }

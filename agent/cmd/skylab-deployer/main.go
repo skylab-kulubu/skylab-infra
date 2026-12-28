@@ -407,6 +407,8 @@ func kipDenetle(komut string, a ayar) ([]string, error) {
 		return nil, errors.New("-gece-farki-issue yalnız -kip canli ve -gece-farki ile verilir; gölge kipte ajan hiçbir şeye yazmaz")
 	case a.geceFarkiAnsible && komut != "gece-farki" && !a.geceFarki:
 		return nil, errors.New("-gece-farki-ansible yalnız -gece-farki ile verilir")
+	case a.geceFarkiAnsible && !a.tofu:
+		return nil, errors.New("-gece-farki-ansible, -tofu kapalıyken çalışmaz")
 	case a.canliAyar && !a.tofu:
 		return nil, errors.New("-canli-ayar, -tofu kapalıyken çalışmaz")
 	case a.canliAyar && !tofu.HedefGecerli(a.tofuYedekHedefi):
