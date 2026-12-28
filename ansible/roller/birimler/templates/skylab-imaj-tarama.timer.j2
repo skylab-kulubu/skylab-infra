@@ -1,0 +1,11 @@
+# Ansible yönetir: skylab-infra, ansible/roller/birimler. Elle değiştirilmez.
+[Unit]
+Description=SKY LAB: çalışan imajların açık taraması
+
+[Timer]
+OnCalendar=*-*-* 08:10:00 Europe/Istanbul
+AccuracySec=1min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,5 @@
+---
+# Yalnız CI'ın deneme kabı için; belge örneği aralıklar. Gerçek değerler sunucuda, depo dışındadır.
+traefik_koken_araliklari:
+  - 192.0.2.0/24
+  - 2001:db8::/32

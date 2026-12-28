@@ -4,6 +4,7 @@ name: CI-5
 # (yayın hattının CI-5 denetimi, ADR 0105):
 #   tarama  gitleaks (koşunun HEAD geçmişi), IP ve kişisel e-posta taraması (ci/tara.sh)
 #   yapi    iş akışı kuralları (pull_request_target yok, her uses tam SHA), Forms kaynağı yasağı, actionlint, shellcheck,
+#           Ansible güvenlik kuralları (ansible/denetim),
 #           OpenTofu yapılandırması (güvenlik kuralları, sabit sürümlerin imzası, kilit dosyası, fmt, validate, tflint)
 # İkisi de main'in zorunlu denetimidir (ruleset "main").
 on:
@@ -87,6 +88,10 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+
+      - name: Ansible güvenlik kuralları (izinli modüller ve yollar, no_log, açık değer yasağı)
+        if: ${{ !cancelled() }}
+        run: go run ./ansible/denetim/komut .
 
       - name: OpenTofu ve sağlayıcı sabitlerinin imzası
         if: ${{ !cancelled() }}
