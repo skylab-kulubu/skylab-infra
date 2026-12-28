@@ -313,7 +313,7 @@ ALTER TABLE mail_queue OWNER TO skynotify;`)
 	topluPlan(t, w.gh, func(x map[string]any) {
 		x["ad"] = u.Ad
 		x["gocler"] = map[string]any{"production_son": eskiGoc, "onceki_acilir": true, "yeni": []any{map[string]any{"surum": yeniGoc,
-			"sha256": strings.Repeat("7", 64), "kilit": []string{"mail_queue"}, "dogrulama": "SELECT CASE WHEN to_regclass('public.yeni_tablo') IS NULL THEN 0 ELSE 1 END"}}}
+			"sha256": strings.Repeat("7", 64), "kilit": []string{"mail_queue"}, "dogrulama": "SELECT CASE WHEN to_regclass('public.yeni_tablo') IS NOT NULL THEN 1 ELSE 0 END"}}}
 	})
 	w.a.Denetci.Goc.Veritabani = g.vt
 	w.a.Sahip, w.a.GocKabi = olenSahip{g.vt, g}, g.dk.YasayanKap
