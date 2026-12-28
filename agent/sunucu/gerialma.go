@@ -89,14 +89,32 @@ func (d *Denetci) GeriAlmaKomutlari(ctx context.Context, u politika.Urun, p plan
 		yaz("   Göçler geri alınmaz. Düzeltme main'e girer ve yeni bir toplu yayınla çıkar; kalan göçleri o yayın uygular.")
 	case DonusAraya:
 		yaz("2) ARAYA BAŞKA BİR YAYIN GİRMİŞ OLABİLİR, DAĞITIM YOK")
-		yaz("   Göçler dağıtımdan önce uygulanıyordu. Ajan yeni imajı dağıtmadı, imaj alanının üstüne yazmadı. Bıraktığı değer:")
+		yaz("   Göçler dağıtımdan önce uygulanıyordu. Ajan yeni imajı dağıtmadı, başkasının yazdığı imaj alanının üstüne yazmadı.")
+		yaz("   Kendi bıraktığı değer:")
 		yaz("     %s@%s", u.Imaj, p.OncekiOzet)
 		yaz("   Dokploy, %s, Docker Image alanı başkaysa onu yapan yayınını bitirir, üstüne yazılmaz. Aynıysa Deploy'a basılmaz.", u.Ad)
 		denetim("o yayının özeti, alan değişmediyse " + p.OncekiOzet)
+		yaz("   Alan aynıysa ve görevler sağlıklı değilse önceki imajın günlüğüne bakılır; bu yayının imajı sunucuda hiç açılmadı:")
+		yaz("     docker service logs --tail 100 '%s'", u.Uygulama)
 		yaz("")
 		yaz(kapanma)
 		kapan("geri-donuldu")
 		yaz("   Göçler geri alınmaz. Bu yayın hâlâ gerekiyorsa toplu yayın baştan çalıştırılır; uygulanmış göç yeniden koşmaz.")
+	case DonusBaskaAlan:
+		yaz("2) ARAYA BAŞKA BİR YAYIN GİRMİŞ")
+		yaz("   Dokploy, %s, Docker Image alanında ajan şu ikisinden başka bir değer gördü:", u.Ad)
+		yaz("     %s@%s", u.Imaj, p.OncekiOzet)
+		yaz("     %s@%s", u.Imaj, p.HedefOzet)
+		yaz("   Üstüne yazmadı, sıradaki dağıtımı silmedi. O yayını yapan bitirir.")
+		denetim("o yayının özeti")
+		yaz("   O yayın bitirilmeyecekse alana yukarıdaki ilk değer yazılır, kaydedilir, sonra Deploy. Göçler geri alınmaz.")
+		if p.Gocler.Var() && !p.Gocler.OncekiAcilir {
+			yaz("   Önceki imajın yeni şemayla açılıp açılmadığı doğrulanmadı: önce ürün deposundaki göç belgesine bakılır.")
+		}
+		yaz("")
+		yaz(kapanma)
+		kapan("geri-donuldu")
+		yaz("   Bu yayın hâlâ gerekiyorsa toplu yayın baştan çalıştırılır.")
 	default:
 		yaz("2) İMAJ ALANINA DOKUNULMAZ")
 		yaz("   Neden: %s.", donus)

@@ -153,6 +153,9 @@ func Denetle(ctx context.Context, o Okuyucu, u urun.Urun, kaynakSHA string, geri
 		return Sonuc{}, kapi.Imaj.Hata(err)
 	}
 	for _, k := range []Kosu{test, derleme} {
+		if slices.ContainsFunc(k.Isler, func(i Is) bool { return i.Ad != "" && i.Ad == u.Hat.KendiDagitimi }) {
+			return Sonuc{}, kapi.Imaj.Hata(kapi.Acik("Ürünün kendi iş akışında dağıtım isteyen bir iş duruyor. Production dalı ilerleyince ikinci bir dağıtım isterdi. İş kaldırılmadan ürün bu hatla yayınlanmaz.", nil))
+		}
 		for _, ad := range k.GerekliIsler(u) {
 			if !basariliIs(k, ad) {
 				return Sonuc{}, isKapisi(u.Hat, ad).Hata(fmt.Errorf("main koşusunda %s işi doğrulanamadı", ad))

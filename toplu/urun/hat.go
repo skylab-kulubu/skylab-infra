@@ -22,6 +22,9 @@ type Hat struct {
 	Derleme []string
 	// Matris, aynı akışta başka imajlar da derleniyorsa bütün imaj işlerinin ortak ön ekidir. Bu ürününkiler Is ile başlar.
 	Matris, Is string
+	// KendiDagitimi ürünün kendi akışında dağıtım isteyen iştir. Yayınlanan kaynağın main koşusunda duruyorsa plan durur:
+	// production dalı ilerleyince ajandan önce ikinci bir dağıtım isterdi.
+	KendiDagitimi string
 	// Imzalayan derleme kanıtını imzalayan iş akışıdır (<sahip>/<depo>/<yol>).
 	Imzalayan string
 	// TekPlatform: GHCR etiketi imaj dizinini değil tek imajı gösterir.
@@ -55,11 +58,12 @@ func ortakHat(is string) Hat {
 // hesapMerkeziHatti: test, derleme ve terfi tek akıştadır, kanıtı da o akış imzalar.
 var hesapMerkeziHatti = Hat{
 	Test: Akis{"CI", ".github/workflows/ci.yml"}, Imaj: Akis{"CI", ".github/workflows/ci.yml"},
-	Kanit:       "publish",
-	Terfi:       "promote",
-	KanitAdimi:  "Verify the tested image's attestation",
-	TerfiAdimi:  "Promote the tested main image to production",
-	Derleme:     []string{"image", "publish"},
-	Imzalayan:   politika.Sahip + "/account-center/.github/workflows/ci.yml",
-	TekPlatform: true,
+	Kanit:         "publish",
+	Terfi:         "promote",
+	KanitAdimi:    "Verify the tested image's attestation",
+	TerfiAdimi:    "Promote the tested main image to production",
+	Derleme:       []string{"image", "publish"},
+	KendiDagitimi: "deploy",
+	Imzalayan:     politika.Sahip + "/account-center/.github/workflows/ci.yml",
+	TekPlatform:   true,
 }

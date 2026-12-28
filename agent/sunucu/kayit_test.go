@@ -219,6 +219,13 @@ func TestSatirKaydiOnarimi(t *testing.T) {
 						t.Errorf("%q var", v)
 					}
 				}
+				// Yarım indeksi yalnız sürüm satırı tutan araç kendisi yeniden kurar; dosya adı tutanınkine dokunulmaz.
+				kurar := u.Veritabani.Kayit == politika.KayitSurumSatiri
+				for v, bek := range map[string]bool{"kendisi düşürüp yeniden kurar": kurar, "kimin bıraktığı anlaşılmadan dokunulmaz": !kurar} {
+					if strings.Contains(m, v) != (bek && strings.HasPrefix(ad, "indeks yarım")) {
+						t.Errorf("%q: yanlış yerde ya da eksik", v)
+					}
+				}
 				// Silme komutu yalnız göçü yeniden deneyen kalmayınca, indeksin hâlâ geçersiz olduğu sorulduktan sonra verilir.
 				once, sonra, var_ := strings.Cut(m, drop)
 				if donme := strings.Index(once, "2) ÖNCEKİ İMAJ\n"); var_ && (donme < 0 || !strings.Contains(once[donme:], "önceki özetteyken yeniden sorulur") || !strings.Contains(once[donme:], yarimIndeksSorgusu)) ||

@@ -157,7 +157,7 @@ Göç bilgisi taşıyan planı yalnız onu tanıyan ajan sürümü kabul eder. B
 
 - Tablodaki `Cumle` ürünün `Belge` dosyasına girmiş ve göç taşımayan bir yayınla production'a çıkmış olmalı.
 - `account-center`da veritabanı rolleri ayrılmış, ürünün `ci.yml` akışındaki `deploy` işi kaldırılmış olmalı: o iş production
-  dalı ilerler ilerlemez, göçler uygulanmadan dağıtım ister.
+  dalı ilerler ilerlemez, göçler uygulanmadan dağıtım ister. Yayınlanan kaynağın main koşusunda bu iş duruyorsa plan durur.
 - Kurtarma aracı iki ürünü de tanımalı; kataloğu satır satır okur.
 
 ### Yarıda kalan yayın
