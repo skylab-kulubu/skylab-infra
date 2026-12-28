@@ -21,7 +21,8 @@ const teshisRolu = `SELECT concat_ws(' ', 'rol',
   CASE WHEN EXISTS (SELECT FROM pg_shdepend d WHERE d.refclassid = 'pg_authid'::regclass AND d.refobjid = r.oid AND d.deptype = 'o') THEN 'sahiplik' END,
   CASE WHEN EXISTS (SELECT FROM pg_shdepend d WHERE d.refclassid = 'pg_authid'::regclass AND d.refobjid = r.oid AND d.deptype = 'a'
     AND d.dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
-    AND (d.classid = 'pg_proc'::regclass OR d.classid = 'pg_class'::regclass AND d.objid < 16384)) THEN 'sistem' END,
+    AND (d.classid = 'pg_proc'::regclass OR d.classid = 'pg_class'::regclass AND d.objid < 16384))
+    OR has_table_privilege(r.oid, 'pg_authid', 'SELECT') THEN 'sistem' END,
   CASE WHEN EXISTS (SELECT FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND n.nspname !~ '^pg_'
     AND has_table_privilege(r.oid, c.oid, 'INSERT, UPDATE, DELETE')) THEN 'yazma' END,

@@ -508,7 +508,8 @@ onaylananla karşılaştırır. Yarım kalmış bir ürün yayını varsa en ço
   - Sorgu kendi giriş rolüyle koşar (`skylab_teshis`, `veritabani/teshis-rolu.sql`): yalnız ürünün şemasını okur, parolası
     yoktur, hiçbir role üye değildir. Ajan rolü kurmaz; her sorgudan önce ona bakar, fazla yetkisi varsa sorguyu koşmaz.
   - Tanımın denetimi izin listesidir: ürünün tabloları, birkaç sistem tablosu ve istatistik görünümü, sayılı işlevler. Başka
-    bir sistem adı ya da işlev içeren görev onaya çıkmadan düşer.
+    bir sistem adı ya da işlev çağrısı içeren görev onaya çıkmadan düşer. Ayraçsız işlev çağrısını (`x.ad`) sütundan
+    ayıramaz; onu rol durdurur.
 - **Betik** (`betik.sh`): systemd'nin o koşu için açtığı, root olmayan bir kullanıcıyla geçici bir birimde koşar
   (`skylab-deployer-gorev-<kayıt>.service`). Dosya sistemi salt okurdur; ajanın durum dizini, sunucunun sır dizinleri ve
   Docker görünmez. İnternete çıkar, sunucunun kendi adreslerine ve özel ağlara bağlanamaz.

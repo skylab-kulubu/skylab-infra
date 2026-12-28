@@ -32,8 +32,12 @@ func urunVeritabani(ad string) bool {
 	return slices.ContainsFunc(politika.Urunler(), func(u politika.Urun) bool { return u.Goc && u.Veritabani.Ad == ad })
 }
 
-// sorguDenetle sorgunun tek bir SELECT olduğunu ve yalnız izinli adları kullandığını denetler. Postgres'in başka türlü
-// okuyabileceği her yazım (tırnaklı ad, kaçışlı ya da dolarlı dize, ASCII dışı ad) reddedilir.
+// sorguDenetle sorgunun tek deyim olduğunu, SELECT ya da WITH ile başladığını, izinli olmayan bir sistem adı kullanmadığını
+// ve izinli olmayan bir işlevi ayraçla çağırmadığını denetler. Postgres'in başka türlü okuyabileceği her yazım (/* */
+// açıklaması, tırnaklı ad, kaçışlı ya da dolarlı dize, ASCII dışı ad) reddedilir.
+//
+// Göremedikleri: ayraçsız işlev çağrısı (Postgres "x.ad"ı, x'in öyle bir sütunu yoksa ad(x) diye okur) ve WITH içinde yazan
+// deyim. Onları rolün yetkisi ve salt okur işlem durdurur.
 func sorguDenetle(metin string) error {
 	l, err := parcala(metin)
 	if err != nil {
@@ -81,13 +85,8 @@ func parcala(s string) (l []string, err error) {
 				i++
 			}
 			continue
-		case strings.HasPrefix(s[i:], "/*"): // iç içe açıklamayı araçlar farklı okur
-			son := strings.Index(s[i+2:], "*/")
-			if son < 0 || strings.Contains(s[i+2:i+2+son], "/*") {
-				return yasak(i)
-			}
-			i += son + 4
-			continue
+		case strings.HasPrefix(s[i:], "/*"): // Postgres iç içe açıklamayı sayar; bittiği yeri yanlış bulmaktansa hiç almayız
+			return yasak(i)
 		case c == '\'':
 			for i++; ; i++ {
 				if i >= len(s) || s[i] == '\\' {

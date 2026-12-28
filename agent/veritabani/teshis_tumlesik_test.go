@@ -84,14 +84,15 @@ SELECT lo_from_bytea(424242, 'x') WHERE NOT EXISTS (SELECT FROM pg_largeobject_m
 
 	// Fazla yetkili rolle hiçbir sorgu koşmaz.
 	for ad, d := range map[string][2]string{
-		"nitelik":        {"ALTER ROLE skylab_teshis SUPERUSER", "ALTER ROLE skylab_teshis NOSUPERUSER"},
-		"parola":         {"ALTER ROLE skylab_teshis PASSWORD 'x'", "ALTER ROLE skylab_teshis PASSWORD NULL"},
-		"uyelik":         {"GRANT pg_read_all_data TO skylab_teshis", "REVOKE pg_read_all_data FROM skylab_teshis"},
-		"sahiplik":       {"ALTER TABLE sonradan OWNER TO skylab_teshis", "ALTER TABLE sonradan OWNER TO postgres"},
-		"sistem":         {"GRANT SELECT ON pg_authid TO skylab_teshis", "REVOKE SELECT ON pg_authid FROM skylab_teshis"},
-		"yazma":          {"GRANT INSERT ON mail_queue TO skylab_teshis", "REVOKE INSERT ON mail_queue FROM skylab_teshis"},
-		"islev":          {"CREATE FUNCTION sahibiyle() RETURNS bigint LANGUAGE sql SECURITY DEFINER AS 'SELECT 1::bigint'", "DROP FUNCTION sahibiyle()"},
-		"her şeyi yazar": {"GRANT UPDATE ON mail_queue TO PUBLIC", "REVOKE UPDATE ON mail_queue FROM PUBLIC"},
+		"nitelik":         {"ALTER ROLE skylab_teshis SUPERUSER", "ALTER ROLE skylab_teshis NOSUPERUSER"},
+		"parola":          {"ALTER ROLE skylab_teshis PASSWORD 'x'", "ALTER ROLE skylab_teshis PASSWORD NULL"},
+		"uyelik":          {"GRANT pg_read_all_data TO skylab_teshis", "REVOKE pg_read_all_data FROM skylab_teshis"},
+		"sahiplik":        {"ALTER TABLE sonradan OWNER TO skylab_teshis", "ALTER TABLE sonradan OWNER TO postgres"},
+		"sistem":          {"GRANT SELECT ON pg_authid TO skylab_teshis", "REVOKE SELECT ON pg_authid FROM skylab_teshis"},
+		"sistem, herkese": {"GRANT SELECT ON pg_authid TO PUBLIC", "REVOKE SELECT ON pg_authid FROM PUBLIC"},
+		"yazma":           {"GRANT INSERT ON mail_queue TO skylab_teshis", "REVOKE INSERT ON mail_queue FROM skylab_teshis"},
+		"islev":           {"CREATE FUNCTION sahibiyle() RETURNS bigint LANGUAGE sql SECURITY DEFINER AS 'SELECT 1::bigint'", "DROP FUNCTION sahibiyle()"},
+		"her şeyi yazar":  {"GRANT UPDATE ON mail_queue TO PUBLIC", "REVOKE UPDATE ON mail_queue FROM PUBLIC"},
 	} {
 		yaz(t, i, d[0]+";")
 		if _, err := i.Teshis(t.Context(), db, "SELECT 'a', 1"); !errors.Is(err, ErrTeshisRolu) {

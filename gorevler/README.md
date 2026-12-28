@@ -46,7 +46,8 @@ Adını `.github/workflows/gorev.yml`'deki seçeneklere de ekleyin; ikisi tutmaz
   ([`teshis-rolu.sql`](../agent/veritabani/teshis-rolu.sql)). Sonradan eklenen tablo için dosya yeniden koşulur.
 - Sistem tablolarından yalnız `pg_class`, `pg_namespace`, `pg_index`, `pg_stat_user_tables`, `pg_stat_user_indexes`
   kullanılır. İzinli işlevler `agent/gorev/sorgu.go`'da yazılıdır.
-- Çift tırnaklı ad, `$$` ya da `E''` ile dize, ters bölü, noktalı virgül ve `AS x(a, b)` biçimi kabul edilmez.
+- Çift tırnaklı ad, `$$` ya da `E''` ile dize, ters bölü, noktalı virgül, `/* */` açıklaması ve `AS x(a, b)` biçimi kabul
+  edilmez. Açıklamayı `--` ile yazın.
 - GitHub'da görünmesini istediğiniz sonucu sınıfa çevirin: `CASE WHEN count(*) = 0 THEN 'temiz' ELSE 'bozuk' END`.
 
 **`betik`**: `bash -euo pipefail` ile, yetkisiz bir kullanıcıyla, yalıtılmış koşar.
