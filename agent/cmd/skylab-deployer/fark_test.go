@@ -9,6 +9,7 @@ import (
 	"github.com/skylab-kulubu/skylab-infra/agent/ajan"
 	"github.com/skylab-kulubu/skylab-infra/agent/fark"
 	"github.com/skylab-kulubu/skylab-infra/agent/motor"
+	"github.com/skylab-kulubu/skylab-infra/agent/motor/ansible"
 	"github.com/skylab-kulubu/skylab-infra/agent/motor/rabbitmq"
 )
 
@@ -31,16 +32,18 @@ func TestFarkKaynaklari(t *testing.T) {
 		"tofu-cloudflare", "tofu-dokploy"}
 	for _, o := range []struct {
 		motorlar []motor.Motor
+		sunucu   fark.Olcer
 		icerik   ajan.Icerik
 		acik     []string
 	}{
-		{nil, nil, nil},
-		{[]motor.Motor{&rabbitmq.Kapali{Ortam: rabbitmq.Production}}, sahteIcerik{}, []string{"github-ayarlari"}},
-		{[]motor.Motor{rabbitmq.Yeni(rabbitmq.Sandbox)}, sahteIcerik{}, []string{"rabbitmq-sandbox", "github-ayarlari"}},
+		{nil, &ansible.Motor{}, nil, nil},
+		{nil, &ansible.Motor{}, sahteIcerik{}, []string{"github-ayarlari", "ansible"}},
+		{[]motor.Motor{&rabbitmq.Kapali{Ortam: rabbitmq.Production}}, nil, sahteIcerik{}, []string{"github-ayarlari"}},
+		{[]motor.Motor{rabbitmq.Yeni(rabbitmq.Sandbox)}, nil, sahteIcerik{}, []string{"rabbitmq-sandbox", "github-ayarlari"}},
 	} {
 		d := &sahteDepo{}
 		var adlar []string
-		for _, k := range farkKaynaklari(o.motorlar, d, o.icerik) {
+		for _, k := range farkKaynaklari(o.motorlar, o.sunucu, d, o.icerik) {
 			adlar = append(adlar, k.Ad)
 			s, err := k.Bak(t.Context())
 			if acik := slices.Contains(o.acik, k.Ad); !k.KendiPostasi && (s.Durum == fark.Kapali) == acik || acik && err == nil {

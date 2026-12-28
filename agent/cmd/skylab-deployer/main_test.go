@@ -104,18 +104,23 @@ func TestGeceFarkiAnahtari(t *testing.T) {
 	for _, o := range []struct {
 		kip         string
 		fark, issue bool
+		ansible     bool
 		gecer       bool
 	}{
-		{"golge", true, false, true}, {"canli", true, false, true}, {"canli", true, true, true},
-		{"golge", true, true, false}, {"canli", false, true, false},
+		{"golge", true, false, false, true}, {"canli", true, false, false, true}, {"canli", true, true, false, true},
+		{"golge", true, true, false, false}, {"canli", false, true, false, false},
+		{"golge", true, false, true, true}, {"golge", false, false, true, false}, {"canli", false, false, true, false},
 	} {
-		a := ayar{kip: o.kip, geceFarki: o.fark, geceFarkiIssue: o.issue}
+		a := ayar{kip: o.kip, geceFarki: o.fark, geceFarkiIssue: o.issue, geceFarkiAnsible: o.ansible}
 		if o.kip == "canli" {
 			a.canliUrunler = "skymail-frontend"
 		}
 		if _, err := kipDenetle("calis", a); (err == nil) != o.gecer {
 			t.Errorf("%+v: %v", o, err)
 		}
+	}
+	if _, err := kipDenetle("gece-farki", ayar{kip: "golge", geceFarkiAnsible: true}); err != nil {
+		t.Errorf("tek seferlik ölçümde Ansible açılamıyor: %v", err)
 	}
 }
 

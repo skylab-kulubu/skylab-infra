@@ -27,6 +27,8 @@ kur() {
     n=$((n + 1))
   done <ansible/koleksiyonlar.liste
   (( n >= 1 )) || { printf 'koleksiyon listesi boş\n' >&2; exit 1; }
+  # Ajan kurulu sürümü bu özetten tanır (agent/motor/ansible).
+  cat "$gereksinim" ansible/koleksiyonlar.liste | sha256sum | cut -d' ' -f1 >"$dizin/surum"
 }
 
 denetim() {

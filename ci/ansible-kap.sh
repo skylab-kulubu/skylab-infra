@@ -9,7 +9,8 @@
 #   5. Çıkan dosyaları gerçek Traefik yükler; ön-istek cevapları ortamına uyar.
 #   6. Traefik'in bütün dinamik dosyaları bırakmasına yol açan her örnekte oyun da durur.
 #   7. Bütün birim şablonları systemd-analyze verify'dan geçer.
-#   8. Güvenlik denetiminin yasakladığı iki yazım gerçekten komut koşturur, izin verilen biçimleri koşturmaz.
+#   8. Ajanın Ansible motoru gerçek çıktıdan aynı sayıda farkı okur.
+#   9. Güvenlik denetiminin yasakladığı iki yazım gerçekten komut koşturur, izin verilen biçimleri koşturmaz.
 # Kullanım: ci/ansible-kap.sh
 set -euo pipefail
 export LC_ALL=C.UTF-8
@@ -20,7 +21,8 @@ UBUNTU=ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e790
 TRAEFIK=traefik:v3.8.2@sha256:941d9c397e4e3a22376d0c7d188c441375f42ff6314330a67ab9ea5a21c32968
 DINAMIK=/etc/dokploy/traefik/dynamic
 KURULUM=/var/lib/skylab-deployer/ansible
-OYUN=/opt/oyun
+DEPO=/opt/depo
+OYUN=$DEPO/ansible
 ZAMANLAYICILAR=(erisim-kaydi erisim-kaydi-bekci imaj-tarama traefik-bekci)
 SUNUCU=ansible-deneme-$$
 VEKIL=traefik-deneme-$$
@@ -36,8 +38,8 @@ kap() { docker exec "$SUNUCU" "$@"; }
 # oyna ÇIKTI [--check]: oyunu kapta, ajanın kullanacağı komutla koşar.
 oyna() {
   local cikti=$d/$1.json; shift
-  docker exec -w "$OYUN" "$SUNUCU" env -i PATH=/usr/bin:/bin LC_ALL=C.UTF-8 ANSIBLE_HOME="$KURULUM/ev" \
-    ANSIBLE_COLLECTIONS_PATH="$KURULUM/koleksiyonlar" \
+  docker exec -w "$OYUN" "$SUNUCU" env -i PATH=/usr/bin:/bin LC_ALL=C.UTF-8 HOME="$KURULUM/ev" \
+    ANSIBLE_HOME="$KURULUM/ev" ANSIBLE_COLLECTIONS_PATH="$KURULUM/koleksiyonlar" \
     "$KURULUM/venv/bin/ansible-playbook" "$@" --diff sunucu.yml >"$cikti" 2>"$cikti.hata"
 }
 ileti() { jq -r '.plays[].tasks[].hosts.sunucu | select(.failed) | (., (.results // [])[]) | .msg // empty' "$d/$1.json"; }
@@ -47,6 +49,14 @@ durmali() {
   ileti "$1" | grep -qF "$2" || { ileti "$1" >&2; dur "$1: duruş nedeni beklenen değil: $2"; }
 }
 basarili() { local ad=$1; oyna "$@" || { jq -r '.. | .msg? // empty' "$d/$ad.json" >&2 || true; cat "$d/$ad.json.hata" >&2; dur "$ad: oyun başarısız"; }; }
+# motor FARK: ajanın motoru (agent/motor/ansible, TestKap) aynı durumda FARK kadar değişen görev görmeli. Ajanın biriminde
+# olduğu gibi /root kapalı, /etc salt okurdur.
+motor() {
+  kap systemd-run --quiet --wait --pipe --collect -p ProtectHome=yes -p ProtectSystem=full -p PrivateTmp=yes -p NoNewPrivileges=yes \
+    -p UMask=0077 --setenv=ANSIBLE_KAP_DEPO="$DEPO" --setenv=ANSIBLE_KAP_FARK="$1" /opt/motor.test -test.run '^TestKap$' -test.v >"$d/motor.txt" 2>&1 \
+    || { cat "$d/motor.txt" >&2; dur "motor $1 fark görmedi"; }
+  grep -F ' fark, ' "$d/motor.txt"
+}
 degisen() { jq -e '.stats.sunucu.changed' "$d/$1.json"; }
 # Plan: değişen görevlerin adı, değişen öğeleri ve fark metni (ansible/README.md, "Ajan için sözleşme").
 plan() {
@@ -111,7 +121,9 @@ for _ in {1..90}; do
 done
 [[ $hazir == running || $hazir == degraded ]] || { docker logs "$SUNUCU" 2>&1 | tail -20 >&2; dur "kapta systemd açılmadı: $hazir"; }
 kap /depo/ci/ansible.sh kur "$KURULUM"
-kap cp -r /depo/ansible "$OYUN"
+kap mkdir "$DEPO"; kap cp -r /depo/ansible "$OYUN"
+CGO_ENABLED=0 go test -c -o "$d/motor.test" ./agent/motor/ansible
+docker cp -q "$d/motor.test" "$SUNUCU:/opt/motor.test"
 kap mkdir -p "$DINAMIK"
 
 [[ $(kosul_ornegi | kacis ayarsiz) == koşar ]] || dur 'koşul örneği varsayılan ayarda komut koşturmadı; örnek artık bir şey göstermiyor'
@@ -143,6 +155,7 @@ basarili denetim2 --check
 (( $(degisen denetim1) > 0 )) || dur 'boş sistemde fark görünmedi'
 [[ -z $(kap ls -A "$DINAMIK") && -z $(kap find /etc/systemd/system -name 'skylab-*') ]] || dur 'denetim kipi dosya yazdı'
 ayni_plan denetim1 denetim2
+motor "$(degisen denetim1)"
 tamam "denetim kipi $(degisen denetim1) fark gösterir, dosya yazmaz, iki koşu aynı"
 
 basarili yarim
@@ -167,6 +180,7 @@ basarili sapma1 --check
 sleep 2 # birim durumundaki saatler ilerlesin
 basarili sapma2 --check
 ayni_plan sapma1 sapma2
+motor 2
 [[ $(degisen sapma1) == 2 ]] || { plan sapma1 >&2; dur 'değiştirilen dosya ve kapatılan zamanlayıcı iki fark olmalı'; }
 tamam 'zamanlayıcı kapalıyken ve dosyası değişmişken iki plan aynı'
 basarili duzeltme
@@ -175,6 +189,7 @@ kap systemctl is-enabled --quiet skylab-imaj-tarama.timer || dur 'kapatılan zam
 kap systemctl is-active --quiet skylab-imaj-tarama.timer || dur 'kapatılan zamanlayıcı yeniden başlamadı'
 basarili denetim4 --check
 [[ $(degisen denetim4) == 0 ]] || { plan denetim4 >&2; dur 'düzeltmeden sonra fark kaldı'; }
+motor 0
 tamam 'zamanlayıcılar açık, servisler koşuyor, sapma bulunup düzeltiliyor'
 
 # Bu rolde olmayanlar dahil bütün şablonlar (şablon ifadesi taşımazlar, dosya olduğu gibi birimdir).

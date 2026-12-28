@@ -19,8 +19,8 @@ type platformDeposu interface {
 }
 
 // farkKaynaklari gece bakılan kaynaklardır. Bu ajanda açılmamış ya da henüz yazılmamış olanlar da listededir, "kapalı"
-// görünürler: listede olmayan bir kaynağın farkına bakılmadığı anlaşılmazdı.
-func farkKaynaklari(motorlar []motor.Motor, gh platformDeposu, ic ajan.Icerik) []fark.Kaynak {
+// görünürler: listede olmayan bir kaynağın farkına bakılmadığı anlaşılmazdı. sunucuAyarlari anahtarı kapalıysa nil'dir.
+func farkKaynaklari(motorlar []motor.Motor, sunucuAyarlari fark.Olcer, gh platformDeposu, ic ajan.Icerik) []fark.Kaynak {
 	girdi := func(ctx context.Context) (motor.Girdi, error) {
 		sha, err := gh.DalBasi(ctx, politika.AnaDal)
 		if err != nil {
@@ -57,11 +57,17 @@ func farkKaynaklari(motorlar []motor.Motor, gh platformDeposu, ic ajan.Icerik) [
 		kapali(rabbitmq.Yeni(o).Ad(), "motor bu ajanda açık değil")
 	}
 	kapali("tofu-cloudflare", "ayarlar henüz depoda değil")
-	kapali("ansible", "motor henüz yok")
 	if ic == nil {
 		kapali("github-ayarlari", "depo içeriği bu ajanda açılmıyor")
+		kapali("ansible", "depo içeriği bu ajanda açılmıyor")
 	} else {
 		l = append(l, fark.GitHub(gh, girdi))
+		if sunucuAyarlari == nil {
+			kapali("ansible", "anahtarı kapalı")
+		} else {
+			// Görev adları erişim ayarlarını anlatabilir; herkese açık issue'da yalnız kaynağın adı kalır.
+			l = append(l, fark.Motor(sunucuAyarlari, girdi, func(string) string { return "" }))
+		}
 	}
 	return append(l, fark.OpenBao(fark.OpenBaoYolu, time.Now), fark.Keycloak(fark.KeycloakYolu, time.Now))
 }
