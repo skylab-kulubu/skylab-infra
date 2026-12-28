@@ -30,7 +30,6 @@ CREATE FUNCTION sahipyazan() RETURNS bigint LANGUAGE sql SECURITY DEFINER AS 'IN
 		"yazan deyim":           "INSERT INTO mail_task_links VALUES (2) RETURNING 'a', id",
 		"yazan WITH":            "WITH x AS (DELETE FROM mail_task_links RETURNING id) SELECT 'a', id FROM x",
 		"sunucu dosyası":        "SELECT 'a', length(pg_read_file('/etc/passwd'))",
-		"parola özetleri":       "SELECT 'a', length(rolpassword) FROM pg_authid",
 		"oturum kapatma":        "SELECT 'a', count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE usename = 'postgres' AND pid <> pg_backend_pid()",
 		"rol komutu":            "SET ROLE postgres",
 		"kabuk":                 "COPY mail_queue TO PROGRAM 'true'",

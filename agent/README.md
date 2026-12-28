@@ -709,5 +709,6 @@ yazar. GitHub'ın verdiği token'ın izinleri ya da depoları istenenden farklı
 - Yoklama ile çalışır (webhook yok): sunucuya gelen bağlantı açılmaz.
 - Görev betiğinin adları çözebilmesi için sunucuda systemd-resolved'ın yerel çözücüsü (127.0.0.53) kullanılmalı; başka bir
   yerel çözücüye bağlanamaz, betik düşer.
-- Teşhis sorgusunun rolünü sorgu metnindeki bir işlev çağrısı değiştirebilirdi. Bilinen yolları (`set_config` ve metin olarak
-  verilen ikinci bir sorguyu koşan işlevler) tanımın denetimi reddeder; yine de asıl güvence sorguyu onaylayanın okumasıdır.
+- Teşhis sorgusunun rolünü sorgu metnindeki bir işlev çağrısı değiştirebilirdi; o rol parola özetlerini tutan sistem
+  tablolarını da okur. Bilinen yolları (`set_config`, metin olarak verilen ikinci bir sorguyu koşan işlevler, o tabloların
+  adları) tanımın denetimi reddeder; yine de asıl güvence sorguyu onaylayanın okumasıdır.

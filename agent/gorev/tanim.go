@@ -91,9 +91,10 @@ var (
 	reAd         = regexp.MustCompile(`^[a-z][a-z0-9-]{0,23}$`)
 	// Dokuz haneden uzun sayı yok: telefon ve kimlik numarası sayı diye geçemez.
 	reSayi = regexp.MustCompile(`^(0|[1-9][0-9]{0,8})$`)
-	// Teşhis sorgusu yalnız okuma yetkisi olan bir rolle koşar. reRolDegisimi o rolden çıkabilecek yollardır: oturum ayarını
-	// değiştiren işlev, metin olarak verilen ikinci bir sorguyu koşan işlevler, adı kaçış dizisiyle yazma.
-	reRolDegisimi = regexp.MustCompile(`(?i)set_config|_to_xml|ts_stat|ts_rewrite|u&["']`)
+	// Teşhis sorgusu yalnız okuma yetkisi olan bir rolle koşar. reYasakSorgu o rolün önleyemedikleridir: oturum ayarını (rolü)
+	// değiştiren işlev, metin olarak verilen ikinci bir sorguyu koşan işlevler, parola özeti ya da bağlantı bilgisi tutan
+	// sistem tabloları, bu adları kaçış dizisiyle yazma.
+	reYasakSorgu = regexp.MustCompile(`(?i)set_config|_to_xml|ts_stat|ts_rewrite|pg_authid|pg_shadow|pg_subscription|pg_user_mapping|u&["']`)
 )
 
 // Oku görevin tanımını kok (gorevler dizini) altından okur ve bütün kurallarını denetler.
@@ -140,8 +141,8 @@ func oku(kok, ad string) (Tanim, error) {
 	if len(es) != 2 {
 		return Tanim{}, fmt.Errorf("dizinde yalnız %s ve %s olur", tanimDosyasi, t.Kip.Dosya())
 	}
-	if t.Kip == Teshis && reRolDegisimi.Match(metin) {
-		return Tanim{}, errors.New("teşhis sorgusu oturum ayarını değiştirebilecek bir işlev çağırıyor")
+	if t.Kip == Teshis && reYasakSorgu.Match(metin) {
+		return Tanim{}, errors.New("teşhis sorgusu yasak bir işlev ya da parola tutan bir sistem tablosu kullanıyor")
 	}
 	t.Ad, t.Metin = ad, string(metin)
 	h := sha256.New()
