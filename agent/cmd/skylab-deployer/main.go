@@ -78,9 +78,6 @@ func komutSatiri(calistir func(context.Context, string, ayar, io.Writer) error) 
 		fmt.Println(surum)
 		return
 	}
-	if komut == "rabbitmq-plan" {
-		os.Exit(rabbitmqPlan(os.Args[2:], os.Stdout, os.Stderr))
-	}
 	if komut == "tofu-sarmal" {
 		// OpenTofu'nun yalıtımlı biriminin içinde: ortamı standart girişten alıp OpenTofu'yu başlatır.
 		if err := tofu.SarmalayiciCalistir(os.Args[2:], os.Stdin); err != nil {
@@ -88,6 +85,9 @@ func komutSatiri(calistir func(context.Context, string, ayar, io.Writer) error) 
 			os.Exit(70)
 		}
 		return
+	}
+	if komut == "rabbitmq-plan" {
+		os.Exit(rabbitmqPlan(os.Args[2:], os.Stdout, os.Stderr))
 	}
 	// flag, komut adını yardım metnine yazar. Tanınmayan girdiyi yansıtma.
 	if komut != "calis" && komut != "bir-kez" && komut != "dokploy-olc" {
