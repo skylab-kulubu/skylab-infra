@@ -346,6 +346,11 @@ func (i *Istemci) SonDegisim(ctx context.Context, sha, yol string) (string, erro
 	return c[0].SHA, nil
 }
 
+// Oku depo API'sinden JSON okur; yol "/repos/<sahip>/<depo>"dan sonrasıdır.
+func (i *Istemci) Oku(ctx context.Context, yol string, v any) error {
+	return i.al(ctx, i.depoYolu()+yol, v)
+}
+
 // DalBasi dalın son commit'idir.
 func (i *Istemci) DalBasi(ctx context.Context, dal string) (string, error) {
 	var c []struct {

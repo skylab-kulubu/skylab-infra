@@ -217,7 +217,7 @@ func calistir(ctx context.Context, komut string, a ayar, cikti io.Writer) error 
 	motorlar := append(motor.Motorlar(), rmq...)
 	var ic ajan.Icerik
 	if a.tofu {
-		ic = &icerik.Kaynak{GitHub: gh, Kok: a.icerikDizini, Dizinler: []string{sabitler.AyarDizini, rabbitmq.Dizin}}
+		ic = &icerik.Kaynak{GitHub: gh, Kok: a.icerikDizini, Dizinler: []string{sabitler.AyarDizini, rabbitmq.Dizin, fark.GitHubDizini}}
 		kurucu := &arac.Kurucu{Dizin: filepath.Join(a.tofuDizini, "araclar")}
 		var calistirici tofu.Calistirici = tofu.Dogrudan{}
 		gizle := filepath.Dir(a.gunluk)
@@ -265,7 +265,7 @@ func calistir(ctx context.Context, komut string, a ayar, cikti io.Writer) error 
 
 	toplayici := &fark.Toplayici{
 		Dosya:     filepath.Join(filepath.Dir(a.gunluk), "gece-farki.json"),
-		Kaynaklar: farkKaynaklari(motorlar, gh.DalBasi, ic),
+		Kaynaklar: farkKaynaklari(motorlar, gh, ic),
 		Posta:     rapor.RotatorUyarisi{},
 		Mesgul:    func(ctx context.Context) bool { return kapilar.Denetle(ctx).Bekle },
 		Yaz: func(l ...rapor.Satir) {

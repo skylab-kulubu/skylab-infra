@@ -596,7 +596,8 @@ bakar (`fark`). Varsayılan kapalıdır. Yalnız okur: motorların salt okur `Dr
 |---|---|
 | `tofu-<kök>`, `rabbitmq-<ortam>` | ajanda açık olan motorun planı, `main`'in başına göre |
 | `openbao-politika`, `keycloak-eslemeler` | sunucudaki gece denetimlerinin son sonucu; bunlar kendi postalarını gönderir |
-| `tofu-cloudflare`, `ansible`, `github-ayarlari` | henüz yok; "kapalı" görünür |
+| `github-ayarlari` | deponun dal kuralları ve ortamları, [`github/ayarlar.json`](../github/README.md) ile karşılaştırılır |
+| `tofu-cloudflare`, `ansible` | henüz yok; "kapalı" görünür |
 
 - **Dört durum var:** fark yok, fark, okunamadı, kapalı. Okunamayan kaynak "fark yok" sayılmaz. Başka bir denetimin 24
   saatten eski sonucu okunamadı sayılır. Kurulmamış denetim ve açılmamış motor kapalıdır, hata değildir.
@@ -605,7 +606,7 @@ bakar (`fark`). Varsayılan kapalıdır. Yalnız okur: motorların salt okur `Dr
 - **Issue:** ayrı anahtar, `-gece-farki-issue` (yalnız canlı kipte). Kaynak başına tek issue vardır; fark değişince metni
   güncellenir, kapanınca issue kapanır, okunamayan ya da kapalı kaynağınki açık kalır. Elle kapatılan issue, fark değişmedikçe
   yeniden açılmaz. Depo herkese açık olduğu için metinde değer yoktur; OpenTofu kaynağının ya da kuyruğun adı yazılır,
-  kullanıcı, izin ve başka denetimlerin farkında yalnız kaynağın adı kalır.
+  kullanıcı, izin, GitHub ayarı ve başka denetimlerin farkında yalnız kaynağın adı kalır.
 - **Birleşmiş ama uygulanmamış değişiklik de farktır:** ajan iki durumu birbirinden ayıramaz.
 - **Zaman:** gece işleri (yedek, parola değişimi, politika ve Keycloak denetimleri) 07.00'ye kadar biter. O sırada bir
   kayıt işleniyor ya da sunucuda başka bir iş koşuyorsa ölçüm bekler; sürerken başlarsa sonucu atılır. Posta gitmezse ya da

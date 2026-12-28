@@ -13,11 +13,16 @@ import (
 	"github.com/skylab-kulubu/skylab-infra/agent/politika"
 )
 
+type platformDeposu interface {
+	fark.Okuyucu
+	DalBasi(ctx context.Context, dal string) (string, error)
+}
+
 // farkKaynaklari gece bakılan kaynaklardır. Bu ajanda açılmamış ya da henüz yazılmamış olanlar da listededir, "kapalı"
 // görünürler: listede olmayan bir kaynağın farkına bakılmadığı anlaşılmazdı.
-func farkKaynaklari(motorlar []motor.Motor, bas func(ctx context.Context, dal string) (string, error), ic ajan.Icerik) []fark.Kaynak {
+func farkKaynaklari(motorlar []motor.Motor, gh platformDeposu, ic ajan.Icerik) []fark.Kaynak {
 	girdi := func(ctx context.Context) (motor.Girdi, error) {
-		sha, err := bas(ctx, politika.AnaDal)
+		sha, err := gh.DalBasi(ctx, politika.AnaDal)
 		if err != nil {
 			return motor.Girdi{}, err
 		}
@@ -53,6 +58,10 @@ func farkKaynaklari(motorlar []motor.Motor, bas func(ctx context.Context, dal st
 	}
 	kapali("tofu-cloudflare", "ayarlar henüz depoda değil")
 	kapali("ansible", "motor henüz yok")
-	kapali("github-ayarlari", "ayarlar henüz depoda değil")
+	if ic == nil {
+		kapali("github-ayarlari", "depo içeriği bu ajanda açılmıyor")
+	} else {
+		l = append(l, fark.GitHub(gh, girdi))
+	}
 	return append(l, fark.OpenBao(fark.OpenBaoYolu, time.Now), fark.Keycloak(fark.KeycloakYolu, time.Now))
 }

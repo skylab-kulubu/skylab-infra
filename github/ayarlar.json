@@ -1,0 +1,57 @@
+{
+  "dallar": {
+    "main": {
+      "deletion": {},
+      "non_fast_forward": {},
+      "required_linear_history": {},
+      "pull_request": {
+        "allowed_merge_methods": ["squash"],
+        "dismiss_stale_reviews_on_push": true,
+        "require_code_owner_review": false,
+        "require_last_push_approval": false,
+        "required_approving_review_count": 0,
+        "required_review_thread_resolution": false
+      },
+      "required_status_checks": {
+        "strict_required_status_checks_policy": false,
+        "required_status_checks": [
+          { "context": "tarama", "integration_id": 15368 },
+          { "context": "yapi", "integration_id": 15368 },
+          { "context": "baslik / baslik", "integration_id": 15368 },
+          { "context": "go", "integration_id": 15368 }
+        ]
+      }
+    }
+  },
+  "ortamlar": {
+    "plan": {
+      "can_admins_bypass": true,
+      "protection_rules": [],
+      "dallar": []
+    },
+    "production": {
+      "can_admins_bypass": false,
+      "protection_rules": [
+        { "type": "required_reviewers", "prevent_self_review": false, "reviewers": [{ "type": "User" }] },
+        { "type": "branch_policy" }
+      ],
+      "dallar": [{ "name": "main", "type": "branch" }]
+    },
+    "production-config": {
+      "can_admins_bypass": false,
+      "protection_rules": [
+        { "type": "required_reviewers", "prevent_self_review": false, "reviewers": [{ "type": "User" }] },
+        { "type": "branch_policy" }
+      ],
+      "dallar": [{ "name": "main", "type": "branch" }]
+    },
+    "production-keycloak": {
+      "can_admins_bypass": false,
+      "protection_rules": [
+        { "type": "required_reviewers", "prevent_self_review": false, "reviewers": [{ "type": "User" }] },
+        { "type": "branch_policy" }
+      ],
+      "dallar": [{ "name": "main", "type": "branch" }]
+    }
+  }
+}

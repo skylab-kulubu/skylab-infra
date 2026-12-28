@@ -6,36 +6,49 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/skylab-kulubu/skylab-infra/agent/ajan"
 	"github.com/skylab-kulubu/skylab-infra/agent/fark"
 	"github.com/skylab-kulubu/skylab-infra/agent/motor"
 	"github.com/skylab-kulubu/skylab-infra/agent/motor/rabbitmq"
 )
 
+// sahteDepo sorulan yerleri sayar ve hiçbirine yanıt vermez.
+type sahteDepo struct{ bas, oku int }
+
+func (d *sahteDepo) DalBasi(context.Context, string) (string, error) {
+	d.bas++
+	return "", errors.New("yok")
+}
+func (d *sahteDepo) Oku(context.Context, string, any) error { d.oku++; return errors.New("yok") }
+
+type sahteIcerik struct{}
+
+func (sahteIcerik) Hazirla(context.Context, string) (string, error) { return "", errors.New("yok") }
+
 // Bütün kaynaklar her zaman listededir; açık olmayan "kapalı" görünür ve hiçbir yere sorulmaz.
 func TestFarkKaynaklari(t *testing.T) {
 	hepsi := []string{"ansible", "github-ayarlari", "keycloak-eslemeler", "openbao-politika", "rabbitmq-production", "rabbitmq-sandbox",
 		"tofu-cloudflare", "tofu-dokploy"}
-	sordu := 0
-	bas := func(context.Context, string) (string, error) { sordu++; return "", errors.New("yok") }
 	for _, o := range []struct {
 		motorlar []motor.Motor
-		acik     string
+		icerik   ajan.Icerik
+		acik     []string
 	}{
-		{nil, ""},
-		{[]motor.Motor{&rabbitmq.Kapali{Ortam: rabbitmq.Production}}, ""},
-		{[]motor.Motor{rabbitmq.Yeni(rabbitmq.Sandbox)}, "rabbitmq-sandbox"},
+		{nil, nil, nil},
+		{[]motor.Motor{&rabbitmq.Kapali{Ortam: rabbitmq.Production}}, sahteIcerik{}, []string{"github-ayarlari"}},
+		{[]motor.Motor{rabbitmq.Yeni(rabbitmq.Sandbox)}, sahteIcerik{}, []string{"rabbitmq-sandbox", "github-ayarlari"}},
 	} {
-		sordu = 0
+		d := &sahteDepo{}
 		var adlar []string
-		for _, k := range farkKaynaklari(o.motorlar, bas, nil) {
+		for _, k := range farkKaynaklari(o.motorlar, d, o.icerik) {
 			adlar = append(adlar, k.Ad)
 			s, err := k.Bak(t.Context())
-			if !k.KendiPostasi && (s.Durum == fark.Kapali) == (k.Ad == o.acik) || k.Ad == o.acik && err == nil {
+			if acik := slices.Contains(o.acik, k.Ad); !k.KendiPostasi && (s.Durum == fark.Kapali) == acik || acik && err == nil {
 				t.Errorf("%s: %+v %v", k.Ad, s, err)
 			}
 		}
-		if (sordu == 1) != (o.acik != "") {
-			t.Errorf("%q: main'in başı %d kez soruldu", o.acik, sordu)
+		if d.bas != len(o.acik) || d.oku != 0 {
+			t.Errorf("%q: %+v", o.acik, d)
 		}
 		slices.Sort(adlar)
 		if !slices.Equal(adlar, hepsi) {
