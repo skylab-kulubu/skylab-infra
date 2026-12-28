@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -217,6 +218,8 @@ func TestYazmaKapaliyken(t *testing.T) {
 			s := &sahteTofu{planKodu: 2, gosterim: fmt.Sprintf(kalip, d.degisim)}
 			m := sahteMotor(t, s)
 			m.Kok.DokployYazma = nil
+			y := &sayanYedek{}
+			m.Yedek = y
 			g := motor.Girdi{Commit: strings.Repeat("a", 40), Dizin: iyiIcerik(t)}
 			p, err := m.Planla(context.Background(), g)
 			if err != nil {
@@ -229,6 +232,19 @@ func TestYazmaKapaliyken(t *testing.T) {
 			kostu := slices.ContainsFunc(s.cagrilar, func(is Is) bool { return is.Arglar[0] == "apply" })
 			if kostu != d.uygulanir {
 				t.Fatalf("apply koştu = %v", kostu)
+			}
+			if d.uygulanir {
+				return
+			}
+			// Ajan yalnız bu hatada "hiçbir şey yazılmadı" der ve sonraki motorlara geçer.
+			if !errors.Is(err, ErrYazmaKapali) || !errors.Is(err, motor.ErrDurdu) {
+				t.Errorf("motor.ErrDurdu beklenirdi: %v", err)
+			}
+			if _, err := os.Stat(m.statePath()); !errors.Is(err, fs.ErrNotExist) || y.n != 0 {
+				t.Errorf("state yazıldı (%v) ya da %d kez yedeklendi", err, y.n)
+			}
+			if l, _ := filepath.Glob(filepath.Join(m.State, "uygulanan", "*")); len(l) != 0 {
+				t.Errorf("uygulanan plan saklandı: %v", l)
 			}
 		})
 	}
@@ -661,6 +677,7 @@ func TestYedekDurumDegisince(t *testing.T) {
 func TestDusenUygulamaYedeklenir(t *testing.T) {
 	for _, kod := range []int{0, 1} {
 		m := sahteMotor(t, &sahteTofu{planKodu: 2, gosterim: gosterimDegisen, applyKodu: kod})
+		m.Kok.DokployYazma = []string{"application.update"}
 		y := &sayanYedek{}
 		m.Yedek = y
 		g := motor.Girdi{Commit: strings.Repeat("a", 40), Dizin: iyiIcerik(t)}

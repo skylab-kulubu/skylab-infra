@@ -20,6 +20,7 @@ import (
 	"github.com/skylab-kulubu/skylab-infra/agent/kilit"
 	"github.com/skylab-kulubu/skylab-infra/agent/motor"
 	"github.com/skylab-kulubu/skylab-infra/agent/motor/rabbitmq"
+	"github.com/skylab-kulubu/skylab-infra/agent/motor/tofu"
 	"github.com/skylab-kulubu/skylab-infra/agent/politika"
 	"github.com/skylab-kulubu/skylab-infra/agent/rapor"
 )
@@ -388,6 +389,21 @@ func TestAyarMotorDurur(t *testing.T) {
 		if ad == "plan" && !strings.Contains(w.kontroller["skylab-deployer-plan"], "rabbitmq-sandbox durdu, uygulanmaz") {
 			t.Errorf("onaylayıcı durmayı görmeli:\n%s", w.kontroller["skylab-deployer-plan"])
 		}
+	}
+}
+
+// Yazma uçları kapalı OpenTofu motoru sunucuda ilk sıradadır; durması RabbitMQ'yu engellemez ve "yarım kaldı" denmez.
+func TestAyarYazmaKapali(t *testing.T) {
+	w := ayarKur(t)
+	w.motorlar = slices.Concat(w.motorlar[2:], w.motorlar[:2])
+	w.a.Motorlar = slices.Concat(w.a.Motorlar[2:], w.a.Motorlar[:2])
+	w.onayla()
+	w.motorlar[0].uygulaninca = func() error { return tofu.ErrYazmaKapali }
+	w.tur()
+	w.bek(gunluk.DurumKaldi, "tofu-dokploy rabbitmq-sandbox rabbitmq-production", "2 motor uygulandı; uygulanmayan: tofu-dokploy",
+		"tofu-dokploy: KALDI — motor durdu, hiçbir şey yazmadı", "rabbitmq-sandbox: GEÇTİ — uygulandı", "rabbitmq-production: GEÇTİ — uygulandı")
+	if strings.Contains(w.kontroller["skylab-deployer-ayar"]+fmt.Sprint(w.durumlar), "yazılmış olabilir") {
+		t.Error("hiçbir şey yazılmadığı hâlde yarım kaldı denmiş")
 	}
 }
 

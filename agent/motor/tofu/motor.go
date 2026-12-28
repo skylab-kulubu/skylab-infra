@@ -75,6 +75,10 @@ type Motor struct {
 
 var _ motor.Motor = (*Motor)(nil)
 
+// ErrYazmaKapali Uygula'nın, yazma uçları kapalı kökte içe aktarmadan başka değişiklik taşıyan planda hiçbir şey yazmadan
+// durduğunu söyler.
+var ErrYazmaKapali = fmt.Errorf("%w: kökün yazma uçları kapalı: yalnız içe aktarma uygulanır, planda başka değişiklik var", motor.ErrDurdu)
+
 // Ad motorun adıdır (tofu-<kök>).
 func (m *Motor) Ad() string { return m.Kok.Motor() }
 
@@ -232,7 +236,7 @@ func (m *Motor) Uygula(ctx context.Context, g motor.Girdi, p motor.Plan) error {
 			return err
 		}
 		if yazar {
-			return errors.New("kökün yazma uçları kapalı: yalnız içe aktarma uygulanır, planda başka değişiklik var")
+			return ErrYazmaKapali
 		}
 	}
 	if p.Bos {
