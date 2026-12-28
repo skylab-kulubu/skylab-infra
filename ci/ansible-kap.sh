@@ -39,7 +39,7 @@ oyna() {
     ANSIBLE_COLLECTIONS_PATH="$KURULUM/koleksiyonlar" \
     "$KURULUM/venv/bin/ansible-playbook" "$@" --diff sunucu.yml >"$cikti" 2>"$cikti.hata"
 }
-ileti() { jq -r '.plays[].tasks[].hosts.sunucu | select(.failed) | (., (.results // [])[]) | select(.failed) | .msg' "$d/$1.json"; }
+ileti() { jq -r '.plays[].tasks[].hosts.sunucu | select(.failed) | (., (.results // [])[]) | .msg // empty' "$d/$1.json"; }
 # durmali ÇIKTI NEDEN: oyun denetim kipinde bu iletiyle durmalı.
 durmali() {
   ! oyna "$1" --check || dur "$1: oyun durmadı"
