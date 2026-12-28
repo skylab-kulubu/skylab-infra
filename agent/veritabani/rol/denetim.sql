@@ -46,8 +46,10 @@ BEGIN
      WHERE rolname IN (ra, rb) AND NOT coalesce('role=' || r = ANY (rolconfig), false)
     UNION ALL SELECT 'fazla-uyelik', count(*) FROM pg_auth_members
      WHERE member = ANY (uc) AND NOT (roleid = roid AND member <> roid)
-    UNION ALL SELECT 'eksik-uyelik', 2 - count(DISTINCT member) FROM pg_auth_members
+    UNION ALL SELECT 'eksik-uyelik', 2 - count(DISTINCT member) FILTER (WHERE set_option) FROM pg_auth_members
      WHERE roleid = roid AND member = ANY (uc)
+    UNION ALL SELECT 'uye-yonetir', count(*) FROM pg_auth_members
+     WHERE roleid = roid AND member = ANY (uc) AND admin_option
     UNION ALL SELECT 'gruba-yabanci-uye', count(*) FROM pg_auth_members WHERE roleid = roid AND member <> ALL (uc)
     UNION ALL SELECT 'giris-dogrudan-hak', count(*) FROM pg_shdepend
      WHERE deptype = 'a' AND refclassid = 'pg_authid'::regclass AND refobjid = ANY (uc) AND refobjid <> roid
