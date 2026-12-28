@@ -7,6 +7,7 @@
 #   4. Depo dışı değerler hiçbir çıktıda görünmez.
 #   5. Çıkan dosyaları gerçek Traefik yükler; ön-istek cevapları ortamına uyar.
 #   6. Traefik'in bütün dinamik dosyaları bırakmasına yol açan her örnekte oyun da durur.
+#   7. Güvenlik denetiminin yasakladığı iki yazım gerçekten komut koşturur, izin verilen biçimleri koşturmaz.
 # Kullanım: ci/ansible-kap.sh
 set -euo pipefail
 export LC_ALL=C.UTF-8
@@ -51,12 +52,56 @@ plan() {
         | {oge: .item, fark: [.diff // [] | if type == "array" then .[] else . end | {before, after}]}]}]' "$d/$1.json"
 }
 
+# kacis ayarli|ayarsiz: girdideki oyunu boş bir dizinde koşar ve içindeki ifadenin komut koşturup koşturmadığını yazar.
+# ayarli deponun ansible.cfg'siyle, ayarsiz Ansible'ın varsayılanıyla koşar.
+kacis() {
+  kap rm -rf /opt/kacis; kap mkdir /opt/kacis
+  docker exec -i "$SUNUCU" tee /opt/kacis/oyun.yml >/dev/null
+  [[ $1 == ayarsiz ]] || kap cp "$OYUN/ansible.cfg" /opt/kacis/
+  docker exec -w /opt/kacis "$SUNUCU" env -i PATH=/usr/bin:/bin LC_ALL=C.UTF-8 ANSIBLE_HOME="$KURULUM/ev" \
+    ANSIBLE_COLLECTIONS_PATH="$KURULUM/koleksiyonlar" \
+    "$KURULUM/venv/bin/ansible-playbook" -i localhost, oyun.yml >"$d/kacis.txt" 2>&1 || { cat "$d/kacis.txt" >&2; dur 'örnek oyun başarısız'; }
+  if kap test -e /opt/kacis/iz; then echo koşar; else echo koşmaz; fi
+}
+# Koşuldaki metin sabitinde kaçışla yazılmış şablon.
+kosul_ornegi() {
+  cat <<'EOF'
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - ansible.builtin.assert: {that: true}
+      when: >-
+        '\x7b\x7b \x6cookup("pipe", "touch iz") \x7d\x7d' == 'x'
+EOF
+}
+# yaml_ornegi SÜZGEÇLER: metindeki kaçışlı şablon YAML olarak çözülür, sonuç başka bir ifadede kullanılır.
+yaml_ornegi() {
+  cat <<EOF
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    metin: '["\\u007b\\u007b \\u006cookup(''pipe'', ''touch iz'') \\u007d\\u007d"]'
+  tasks:
+    - ansible.builtin.assert: {that: true, fail_msg: "{{ item }}"}
+      loop: "{{ metin | $1 }}"
+EOF
+}
+
 docker run -d --name "$SUNUCU" -v "$PWD:/depo:ro" "$UBUNTU" sleep infinity >/dev/null
 kap sh -c 'export DEBIAN_FRONTEND=noninteractive; apt-get -qq update && apt-get -qq install -y --no-install-recommends python3 python3-venv git ca-certificates' >/dev/null 2>&1 \
   || dur 'kaba paket kurulamadı'
 kap /depo/ci/ansible.sh kur "$KURULUM"
 kap cp -r /depo/ansible "$OYUN"
 kap mkdir -p "$DINAMIK"
+
+[[ $(kosul_ornegi | kacis ayarsiz) == koşar ]] || dur 'koşul örneği varsayılan ayarda komut koşturmadı; örnek artık bir şey göstermiyor'
+[[ $(kosul_ornegi | kacis ayarli) == koşmaz ]] || dur 'koşuldaki kaçışlı şablon deponun ayarıyla da komut koşturdu'
+tamam 'koşuldaki kaçışlı şablon varsayılan ayarda komut koşturur, deponun ayarıyla koşturmaz'
+[[ $(yaml_ornegi from_yaml | kacis ayarli) == koşar ]] || dur 'YAML örneği komut koşturmadı; örnek artık bir şey göstermiyor'
+[[ $(yaml_ornegi 'b64encode | b64decode | from_yaml' | kacis ayarli) == koşmaz ]] || dur 'b64decode ardından gelen from_yaml komut koşturdu'
+tamam 'from_yaml tek başına komut koşturur, b64decode ardından koşturmaz'
 
 durmali degersiz 'Depo dışı değer dosyası yok'
 tamam 'depo dışı değer dosyası olmadan durur'
@@ -149,9 +194,16 @@ ornek 'değersiz routers' 'http:\n  routers:\n' durur
 ornek 'middleware altında headers: {}' 'http:\n  middlewares:\n    a:\n      headers: {}\n' durur
 ornek 'middleware altında değersiz headers' 'http:\n  middlewares:\n    a:\n      headers:\n' durur
 ornek 'boş middleware' 'http:\n  middlewares:\n    a: {}\n' durur
+ornek 'headers: ""' 'http:\n  middlewares:\n    a:\n      headers: ""\n' durur
+ornek 'headers: []' 'http:\n  middlewares:\n    a:\n      headers: []\n' durur
+ornek 'forwardAuth altında tls: {}' 'http:\n  middlewares:\n    a:\n      forwardAuth:\n        address: http://a.example\n        tls: {}\n' durur
+ornek 'servis altında healthCheck: {}' 'http:\n  services:\n    a:\n      loadBalancer:\n        healthCheck: {}\n        servers:\n          - url: http://a.example\n' durur
+ornek 'weighted altında sticky: {}' 'http:\n  services:\n    a:\n      weighted:\n        sticky: {}\n        services:\n          - name: b\n' durur
 ornek 'üst düzeyde tls: {}' 'tls: {}\n' durur
 ornek 'yönlendirmede tls: {}' 'http:\n  routers:\n    a:\n      rule: Path("/a")\n      service: yok\n      tls: {}\n' gecer
-ornek 'compress: {}' 'http:\n  middlewares:\n    a:\n      compress: {}\n' gecer
+ornek 'boş kalabilen ara katmanlar' 'http:\n  middlewares:\n    a:\n      compress: {}\n    b:\n      ipAllowList:\n        sourceRange: [127.0.0.1]\n        ipStrategy: {}\n' gecer
+ornek 'boş kalabilen servis bölümleri' 'http:\n  services:\n    a:\n      loadBalancer:\n        sticky: {}\n        servers:\n          - url: http://a.example\n    b:\n      weighted:\n        healthCheck: {}\n        sticky:\n          cookie: {}\n        services:\n          - name: a\n' gecer
+ornek 'silinen başlık ve boş liste' 'http:\n  middlewares:\n    a:\n      headers:\n        customResponseHeaders:\n          X-Powered-By: ""\n        accessControlExposeHeaders: []\n' gecer
 ornek 'yalnız yorum' '# yorum\n' gecer
 kap rm "$DINAMIK/ornek.yml"
 tamam 'Traefik dosyaları bırakıyorsa oyun da durur'

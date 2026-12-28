@@ -74,7 +74,7 @@ func TestIzinliYazim(t *testing.T) {
 		"üyelik sorusu no_log istemez": {gorevDosyasi: "- name: Ad var mı\n  ansible.builtin.assert:\n    that: item in depo_disi\n"},
 		"okunan dosyanın çözülmesi":    {gorevDosyasi: "- name: A\n  ansible.builtin.assert:\n    that: (traefik_x | b64decode | from_yaml) | length > 0\n"},
 		"makro": {gorevDosyasi: sablonGorevi,
-			"roller/traefik/templates/a.yml.j2": "{% macro makro_a(x) %}\nb: {{ x }}\n{% endmacro %}\n{{ makro_a(1) }}\n"},
+			"roller/traefik/templates/a.yml.j2": "{% macro makro_a(x) %}\n  b: {{ x }}\n{% endmacro %}\na:\n{{ makro_a(1) }}\n"},
 		"belge adresi, döngü, yerel geliştirme kökeni": {"envanter/group_vars/all/on_kosul.yml": "on_kosul:\n  - 192.0.2.0/24\n" +
 			"  - 2001:db8::/32\n  - 127.0.0.1\n  - ^http://(localhost|127\\.0\\.0\\.1)(:[0-9]{1,5})?$\n  - https://yildizskylab.com\n"},
 	}

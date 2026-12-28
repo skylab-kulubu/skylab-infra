@@ -43,9 +43,10 @@ gelir.
 - Yerel geliştirme kökenleri (`http://localhost` ve `http://127.0.0.1`, her port) yalnız `cors-sandbox`'tadır. Bu listeye
   çerez izni (`accessControlAllowCredentials`) verilmez.
 - `traefik_cors_ice_aktarildi` doğru yapılana kadar `cors.yml` yazılmaz, yalnız karşılaştırılır.
-- Traefik, bir dosyada `routers: {}` ya da `headers: {}` gibi boş bir bölüm görünce bütün dinamik dosyaları birden bırakır.
-  Güvenlik denetimi şablonlarda, rol de dizindeki bütün dosyalarda bunu arar. Dizinde alt dizin, `.toml`, `.yaml` ya da
-  sembolik bağlantı varsa rol durur; onları denetleyemez.
+- Traefik, bir dosyada `routers: {}` ya da `headers: ""` gibi boş bir bölüm görünce bütün dinamik dosyaları birden bırakır.
+  Güvenlik denetimi şablonlarda, rol de dizindeki bütün dosyalarda bunu arar; boş kalabilen yerler rolün
+  `defaults/main.yml` dosyasındadır. Başka hatalara, örneğin sayı beklenen yerdeki metne, bakmaz. Dizinde alt dizin,
+  `.toml`, `.yaml` ya da sembolik bağlantı varsa rol durur; onları denetleyemez.
 
 ## Ajan için sözleşme
 
@@ -71,6 +72,8 @@ Ansible'ı sunucuda çalıştıran motor henüz yok. Yazılırken şunlara uyar:
 - **Planın içeriği.** Çıktı `ansible.posix.json` biçimindedir. Plan yalnız `changed` görünen görevlerin adı, değişen
   öğeleri ve `diff` içindeki `before` ile `after` metinlerinden kurulur. Başka alan girmez: dosya zamanları, dizin listesi ve
   geçici dosya yolları kendiliğinden değişir. `ci/ansible-kap.sh` aynı durumda iki planın aynı olduğunu sınar.
+- **Uygulama kipinin ön koşulu.** `traefik_cors_ice_aktarildi` doğru yapılmadan motor uygulama kipinde açılmaz: `cors.yml`
+  planda görünür ama yazılmaz, yani uygulanan plandan farklı olur.
 - **Fark metni sunucuda kalır.** Dışarıya yalnız değişen görevlerin adı ve sayısı çıkar.
 - **Plan özeti.** Plana `depo-disi.yml` dosyasının SHA-256'sı ve kurulu araçların sürümü (`gereksinimler.txt` ve
   `koleksiyonlar.liste` özetleri) de girer. `no_log` depo dışı değerin değişimini çıktıda göstermez; araç sürümü de aynı

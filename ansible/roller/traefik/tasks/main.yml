@@ -39,20 +39,20 @@
   register: traefik_okunan
   no_log: true
 
-# Traefik'in boş bırakılmasına izin verdiği anahtarlar traefik_bos_olabilir listesindedir; en üst düzeyde o da geçmez.
+# Boş kalabilen ve bölüm beklenen yerler defaults/main.yml içindedir.
 - name: Dinamik dosyalarda boş bölümler aranır
   ansible.builtin.set_fact:
     traefik_bos: >-
-      {% macro makro_tara(d, yol, ust) %}
-      {% if d is mapping %}{% for k in d %}
-      {% if d[k] is none or (d[k] is mapping and d[k] | length == 0) %}
-      {% if ust or k not in traefik_bos_olabilir %}{{ yol }}{{ k }} {% endif %}
-      {% else %}{{ makro_tara(d[k], yol ~ k ~ '.', false) }}{% endif %}
-      {% endfor %}
-      {% elif d is sequence and d is not string %}{% for o in d %}{{ makro_tara(o, yol, false) }}{% endfor %}{% endif %}
+      {% macro makro_tara(d, yol) %}
+      {% if d is none or d is mapping and d | length == 0 %}
+      {% if yol is not search(traefik_bos_olabilir) %}{{ yol }} {% endif %}
+      {% elif d is mapping %}{% for k in d %}{{ makro_tara(d[k], yol ~ '.' ~ k) }}{% endfor %}
+      {% elif d is sequence and d | length == 0 %}
+      {% if yol is search(traefik_bolumler) %}{{ yol }} {% endif %}
+      {% elif d is sequence and d is not string %}{% for o in d %}{{ makro_tara(o, yol) }}{% endfor %}{% endif %}
       {% endmacro %}
       {% for r in traefik_okunan.results %}
-      {{ makro_tara(r.content | b64decode | from_yaml, (r.item | basename) ~ ' içinde ', true) }}
+      {{ makro_tara(r.content | b64decode | from_yaml, (r.item | basename) ~ ' içinde ') }}
       {% endfor %}
   no_log: true
 
