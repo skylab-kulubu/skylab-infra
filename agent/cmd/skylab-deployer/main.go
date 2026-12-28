@@ -9,6 +9,7 @@
 //	skylab-deployer bir-kez -bao-adresi …                      bir yoklama, süren işler, sonra çık
 //	skylab-deployer surum                                       sürümü yaz
 //	skylab-deployer dokploy-olc -bao-adresi …                  Dokploy sağlayıcısının salt okur içe aktarma ölçümü
+//	skylab-deployer rabbitmq-plan -ortam … -dizin …            RabbitMQ'nun depodaki tanımlardan farkı (salt okur)
 package main
 
 import (
@@ -36,6 +37,7 @@ import (
 	"github.com/skylab-kulubu/skylab-infra/agent/kayit"
 	"github.com/skylab-kulubu/skylab-infra/agent/kilit"
 	"github.com/skylab-kulubu/skylab-infra/agent/motor"
+	"github.com/skylab-kulubu/skylab-infra/agent/motor/rabbitmq"
 	"github.com/skylab-kulubu/skylab-infra/agent/motor/tofu"
 	"github.com/skylab-kulubu/skylab-infra/agent/motor/tofu/arac"
 	"github.com/skylab-kulubu/skylab-infra/agent/motor/tofu/sabitler"
@@ -58,7 +60,7 @@ type ayar struct {
 	// OpenTofu motorları (ayar planı): araçlar ve state, onaylı commit içerikleri, state'in yedek kopyası, yalıtım.
 	tofu, tofuYalitim                                         bool
 	tofuDizini, icerikDizini, tofuYedekHedefi, tofuYedekAyari string
-	tofuYerelDegiskenler, tofuKullanici                       string
+	tofuYerelDegiskenler, tofuKullanici, rabbitmq             string
 	olcumRaporu, olcumHaric                                   string
 }
 
@@ -75,6 +77,9 @@ func komutSatiri(calistir func(context.Context, string, ayar, io.Writer) error) 
 	if komut == "surum" {
 		fmt.Println(surum)
 		return
+	}
+	if komut == "rabbitmq-plan" {
+		os.Exit(rabbitmqPlan(os.Args[2:], os.Stdout, os.Stderr))
 	}
 	if komut == "tofu-sarmal" {
 		// OpenTofu'nun yalıtımlı biriminin içinde: ortamı standart girişten alıp OpenTofu'yu başlatır.
@@ -113,6 +118,7 @@ func komutSatiri(calistir func(context.Context, string, ayar, io.Writer) error) 
 	fs.StringVar(&a.olcumRaporu, "olcum-raporu", "/var/lib/skylab-deployer/olcum/dokploy-olc.json", "ölçüm raporu (0600 JSON; dokploy-olc)")
 	fs.StringVar(&a.olcumHaric, "olcum-haric", "", "katalog dışında ayrıca atlanacak appName parçaları (virgüllü; dokploy-olc)")
 	fs.StringVar(&a.tofuYerelDegiskenler, "tofu-yerel-degiskenler", "/etc/skylab-infra/yerel.tfvars", "public depoya yazılmayan değişken değerleri (varsa)")
+	fs.StringVar(&a.rabbitmq, "rabbitmq", "", "RabbitMQ planı da hesaplanacak ortamlar: sandbox, production (virgüllü; boş: kapalı)")
 	_ = fs.Parse(os.Args[2:])
 
 	ctx, dur := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
@@ -170,10 +176,14 @@ func calistir(ctx context.Context, komut string, a ayar, cikti io.Writer) error 
 	}
 	gh := &github.Istemci{Jeton: uyg, Sahip: politika.Sahip, Depo: politika.Depo}
 
-	motorlar := motor.Motorlar()
+	rmq, err := rabbitmqMotorlari(a, func(f string, x ...any) { _ = tam.Yaz(f, x...) })
+	if err != nil {
+		return err
+	}
+	motorlar := append(motor.Motorlar(), rmq...)
 	var ic ajan.Icerik
 	if a.tofu {
-		ic = &icerik.Kaynak{GitHub: gh, Kok: a.icerikDizini, Dizinler: []string{sabitler.AyarDizini}}
+		ic = &icerik.Kaynak{GitHub: gh, Kok: a.icerikDizini, Dizinler: []string{sabitler.AyarDizini, rabbitmq.Dizin}}
 		kurucu := &arac.Kurucu{Dizin: filepath.Join(a.tofuDizini, "araclar")}
 		var calistirici tofu.Calistirici = tofu.Dogrudan{}
 		gizle := filepath.Dir(a.gunluk)
