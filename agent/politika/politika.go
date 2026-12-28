@@ -217,10 +217,10 @@ type GocDuzeni string
 const (
 	// GocAcilista: yeni imaj bekleyen göçleri açılırken kendisi uygular (golang-migrate, DATABASE_MIGRATIONS_MODE apply).
 	GocAcilista GocDuzeni = "acilista"
-	// GocAyriIs: ajan göçleri dağıtımdan önce, yeni imajın tek seferlik bir kabında, veritabanının sahibi rolüyle uygular;
-	// uygulama yalnız okur ve yazar bir rolle, göç kipi kapalı açılır. Bu düzende yayından önce ve sonra veritabanının
-	// rolleri denetlenir. Bu sürüm göç işini koşturamaz, plan ayrıştırması bu düzendeki ürünü reddeder. Yeri burada durur
-	// ki ürün o düzene geçince yalnız kendi satırı değişsin.
+	// GocAyriIs: ajan göçleri dağıtımdan önce, yeni imajın tek seferlik bir kabında, veritabanının sahibi rolüyle uygular
+	// (gocisi paketi); uygulama yalnız okur ve yazar bir rolle, göç kipi kapalı açılır. Bu düzende yayından önce ve sonra
+	// veritabanının rolleri denetlenir. Bugün bu düzende ürün yok; bir ürün rolleri ayrılırken yalnız kendi satırı değişerek
+	// geçer.
 	GocAyriIs GocDuzeni = "ayri-is"
 )
 
@@ -267,6 +267,14 @@ func (v Veritabani) RolHatasi() error {
 		return errors.New("göç komutu yok")
 	}
 	return nil
+}
+
+// DuzenHatasi ajanın bu düzendeki göçleri koşturup koşturamayacağıdır.
+func (v Veritabani) DuzenHatasi() error {
+	if v.Duzen == GocAcilista {
+		return nil
+	}
+	return v.RolHatasi()
 }
 
 // rolAdi rol/db-rol.sh'taki kuralın aynısıdır: küçük ASCII harf, rakam, alt çizgi; ayrımın kendi eklerinden biriyle bitmez.

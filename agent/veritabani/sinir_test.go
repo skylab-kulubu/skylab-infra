@@ -37,6 +37,7 @@ func kaynak(t *testing.T) map[string]string {
 
 // Süreç başlatabilen dosyalar. Yeni bir dosya, ne koştuğu gözden geçirilerek eklenir.
 var surecBaslatan = []string{
+	"gocisi/gocisi.go",
 	"kilit/cakisma.go",
 	"motor/tofu/calistir.go", "motor/tofu/systemd.go", "motor/tofu/yedek.go",
 	"rapor/tam.go",
@@ -47,11 +48,21 @@ var surecBaslatan = []string{
 // başlatmaz.
 const komutYazan = "sunucu/gerialma.go"
 
+// Ajanın Docker'a bütün çağrıları: docker paketi yalnız GET atar (hepsi al'dan geçer); göç kabını gocisi paketi docker
+// komutuyla açar ve yalnız bu alt komutları koşar. Kabın içinde komut koşan "exec" yalnız bu paketin psql ve dökümüdür.
+var (
+	dockerGet  = map[string][]string{"NewRequestWithContext": {"al"}, "MethodGet": {"al"}, "Do": {"al"}}
+	gocKomutu  = map[string][]string{"run": {"Kos"}, "pull": {"Hazirla"}, "logs": {"ciktisi"}, "rm": {"sil"}}
+	httpYazimi = regexp.MustCompile(`^(?:Post|PostForm|Head|Get|Do|RoundTrip|Request|NewRequest|NewRequestWithContext|Method\w*)$`)
+	// gocisi paketinde süreci başlatan tek yol: docker → komut → kos (adsızlar bildirimdeki alan ve tür).
+	gocSureci = map[string][]string{"exec.CommandContext": {"kos"}, "kos": {"komut"}, "komut": {"docker"}, "Komut": {"", "", "komut", "komut", "komut"}}
+)
+
 // Bütün agent'ta çağıranı sabit olan işlevler: sahip girişini açan ve kapatan iki dışa açık işlev ile ajandaki tek sarmalı.
 var disCagiran = map[string][]string{
 	"SahipGirisiyle":     {"ajan.sahipGirisiyle"},
-	"SahipGirisiniKapat": {"ajan.sahipDenetle"},
-	"sahipGirisiyle":     nil, // göç işi henüz yok
+	"SahipGirisiniKapat": {"ajan.Topla", "ajan.sahipDenetle"},
+	"sahipGirisiyle":     {"ajan.Kos"},
 }
 
 // Bu paketin içinde kullananı sabit olan adlar (bildirimin kendisi sayılmaz).
@@ -70,23 +81,25 @@ var icKullanan = map[string][]string{
 	"oturum":      {"oku"},
 	"rolDenetimi": {"RolDenetimi"},
 	// Yazma.
-	"sahipYaz":      {"sahipAc", "sahipKapat"},
-	"sahipAc":       {"SahipGirisiyle"},
-	"sahipKapat":    {"SahipGirisiniKapat", "SahipGirisiyle"},
-	"yazanOturum":   {"sahipYaz"},
-	"sahipAcSQL":    {"sahipAc"},
-	"sahipKapatSQL": {"sahipKapat"},
-	"sahipKosulu":   {"sahipAcSQL", "sahipKapatSQL"},
+	"sahipYaz":       {"sahipAc", "sahipKapat"},
+	"sahipAc":        {"SahipGirisiyle"},
+	"sahipKapat":     {"SahipGirisiniKapat", "SahipGirisiyle"},
+	"yazanOturum":    {"sahipYaz"},
+	"sahipAcSQL":     {"sahipAc"},
+	"sahipKapatSQL":  {"sahipKapat"},
+	"sahipKosulu":    {"sahipAcSQL", "sahipKapatSQL"},
+	"sahipKilidiSQL": {"sahipYaz"},
 }
 
 // Salt okur işlem yan etkisi olan sunucu işlevlerini engellemez (pg_terminate_backend, pg_reload_conf…): bu paketin
 // metinlerinde geçebilenler sayılıdır.
 var sunucuIslevi = map[string][]string{
-	"Dogrula":       {"set_config"},
-	"Mesgul":        {"pg_backend_pid"},
-	"TabloBoylari":  {"pg_total_relation_size"},
-	"sahipKosulu":   {"pg_advisory_xact_lock"},
-	"sahipKapatSQL": {"pg_sleep", "pg_stat_clear_snapshot", "pg_terminate_backend"},
+	"Dogrula":        {"set_config"},
+	"Mesgul":         {"pg_backend_pid"},
+	"TabloBoylari":   {"pg_total_relation_size"},
+	"sahipKosulu":    {"pg_advisory_xact_lock"},
+	"sahipKilidiSQL": {"pg_advisory_lock"},
+	"sahipKapatSQL":  {"pg_sleep", "pg_stat_clear_snapshot", "pg_terminate_backend"},
 }
 
 var (
@@ -105,6 +118,8 @@ func sinirIhlalleri(dosyalar map[string]string) (ihlal []string) {
 	dis, ic := map[string][]string{}, map[string][]string{} // ad → kullanan bildirimler
 	metinler := map[string]string{}                         // bu paketin bildirimi → içindeki metinler
 	surec := map[string]bool{}
+	get, goc := map[string][]string{}, map[string][]string{} // docker paketinin HTTP'si, göç kabının alt komutları
+	gocKos := map[string][]string{}                          // göç kabı paketinde süreç başlatanlar
 	for _, yol := range slices.Sorted(maps.Keys(dosyalar)) {
 		f, err := parser.ParseFile(token.NewFileSet(), yol, dosyalar[yol], parser.ParseComments)
 		if err != nil {
@@ -146,23 +161,40 @@ func sinirIhlalleri(dosyalar map[string]string) (ihlal []string) {
 						ad = x.Names[0].Name
 					}
 				case *ast.SelectorExpr:
+					if f.Name.Name == "docker" && httpYazimi.MatchString(x.Sel.Name) {
+						get[x.Sel.Name] = append(get[x.Sel.Name], ad)
+					}
 					if x.Sel.Name == "StartProcess" || x.Sel.Name == "ForkExec" {
 						kotu("%s: %s süreç başlatıyor (%s)", yol, ad, x.Sel.Name)
 					}
 					if bizim { // yöntem; aynı adlı yerel değişken sayılmaz
 						ic["."+x.Sel.Name] = append(ic["."+x.Sel.Name], ad)
 					}
-					if p, paket := x.X.(*ast.Ident); paket && p.Name == "exec" {
+					if p, paket := x.X.(*ast.Ident); paket && p.Name == "exec" && f.Name.Name == "gocisi" {
+						gocKos["exec."+x.Sel.Name] = append(gocKos["exec."+x.Sel.Name], ad)
+					} else if paket && p.Name == "exec" {
 						ic["exec."+x.Sel.Name] = append(ic["exec."+x.Sel.Name], yolda(bizim, ad))
 					}
 				case *ast.Ident:
 					if _, sabit := disCagiran[x.Name]; sabit {
 						dis[x.Name] = append(dis[x.Name], f.Name.Name+"."+ad)
 					}
+					if f.Name.Name == "gocisi" && slices.Contains([]string{"kos", "komut", "Komut"}, x.Name) && x.Name != ad {
+						gocKos[x.Name] = append(gocKos[x.Name], ad)
+					}
 					if bizim && x.Name != ad {
 						ic[x.Name] = append(ic[x.Name], ad)
 					}
 				case *ast.CallExpr:
+					if s, secili := x.Fun.(*ast.SelectorExpr); f.Name.Name == "gocisi" && secili && s.Sel.Name == "docker" {
+						alt := "sabit değil"
+						if len(x.Args) > 2 {
+							if b, metin := x.Args[2].(*ast.BasicLit); metin {
+								alt, _ = strconv.Unquote(b.Value)
+							}
+						}
+						goc[alt] = append(goc[alt], ad)
+					}
 					if s, secili := x.Fun.(*ast.SelectorExpr); bizim && secili && s.Sel.Name == "oku" && (len(x.Args) != 3 || !kendiMetni(x.Args[2])) {
 						kotu("%s: %s oku'ya bu paketin metni olmayan bir sorgu veriyor", yol, ad)
 					}
@@ -179,6 +211,9 @@ func sinirIhlalleri(dosyalar map[string]string) (ihlal []string) {
 					} else if pgProgrami.MatchString(m) && yol != komutYazan {
 						kotu("%s: Postgres programı bu paketin dışında (%s)", yol, ad)
 					}
+					if strings.Contains(m, "docker.sock") && f.Name.Name != "docker" {
+						kotu("%s: Docker soketine docker paketi dışından gidiliyor", yol)
+					}
 				}
 				return true
 			})
@@ -186,6 +221,15 @@ func sinirIhlalleri(dosyalar map[string]string) (ihlal []string) {
 	}
 	if l := slices.Sorted(maps.Keys(surec)); !slices.Equal(l, surecBaslatan) {
 		kotu("süreç başlatabilen dosyalar %q, beklenen %q", l, surecBaslatan)
+	}
+	if !maps.EqualFunc(get, dockerGet, slices.Equal) {
+		kotu("docker paketinin HTTP çağrıları %q, beklenen %q", get, dockerGet)
+	}
+	if !maps.EqualFunc(goc, gocKomutu, slices.Equal) {
+		kotu("göç kabının docker komutları %q, beklenen %q", goc, gocKomutu)
+	}
+	if !maps.EqualFunc(gocKos, gocSureci, slices.Equal) {
+		kotu("göç kabı paketinde süreç başlatanlar %q, beklenen %q", gocKos, gocSureci)
 	}
 	for ad, bek := range disCagiran {
 		// Bildirimler: arayüzün ve istemcinin aynı adlı yöntemi, sarmalın kendisi.
@@ -298,8 +342,23 @@ func TestYazmaSiniriAsilamaz(t *testing.T) {
 			bek: "yazan deyim"},
 		"komut koşucusu dışarıdan": {yol: "veritabani/yeni.go", metin: bas + "func (i *Istemci) Kos(ctx context.Context, argv []string) error { return i.komut()(ctx, argv, nil, nil, nil) }\n",
 			bek: "komut kullananlar"},
-		"Postgres sürücüsü": {yol: "ajan/yeni.go", metin: "package ajan\n\nimport _ \"github.com/jackc/pgx/v5\"\n", bek: "/pgx/"},
-		"salt okur kapalı":  {yol: "veritabani/veritabani.go", eski: "BEGIN TRANSACTION READ ONLY;", yeni: "BEGIN;", bek: "salt okur işlemde koşmuyor"},
+		"Docker'a API ile yazma": {yol: "docker/yeni.go", metin: "package docker\n\nimport (\n\t\"context\"\n\t\"net/http\"\n)\n\n" +
+			"func (i *Istemci) Kos(ctx context.Context, kap string) {\n\t_, _ = http.NewRequestWithContext(ctx, http.MethodPost, \"http://docker/containers/\"+kap+\"/exec\", nil)\n}\n",
+			bek: "docker paketinin HTTP çağrıları"},
+		"Docker'a API ile yazma, metin yöntem": {yol: "docker/docker.go", eski: "http.MethodGet, taban", yeni: `"POST", taban`, bek: "docker paketinin HTTP çağrıları"},
+		"Docker'a hazır yöntemle yazma": {yol: "docker/yeni.go", metin: "package docker\n\nfunc (i *Istemci) Dur(kap string) {\n\th, taban := i.istemci()\n\t_, _ = h.Post(taban+\"/containers/\"+kap+\"/stop\", \"\", nil)\n}\n",
+			bek: "docker paketinin HTTP çağrıları"},
+		"Docker'a API ile yazma, sonradan değişen yöntem": {yol: "docker/docker.go", eski: "res, err := h.Do(req)", yeni: "req.Method = \"POST\"\n\tres, err := h.Do(req)", bek: "docker paketinin HTTP çağrıları"},
+		"Docker'a API ile yazma, elle kurulan istek":      {yol: "docker/yeni.go", metin: "package docker\n\nimport \"net/http\"\n\nvar istek = http.Request{}\n", bek: "docker paketinin HTTP çağrıları"},
+		"göç kabı paketinde ikinci süreç": {yol: "gocisi/gocisi.go", eski: "func (k *Kosucu) simdi() time.Time {", yeni: "func (k *Kosucu) girdi(ctx context.Context, kap string) error {\n" +
+			"\treturn exec.CommandContext(ctx, \"docker\", \"exec\", kap, \"sh\").Run()\n}\n\nfunc (k *Kosucu) simdi() time.Time {", bek: "göç kabı paketinde süreç başlatanlar"},
+		"göç kabı paketinde koşucuyu doğrudan çağırma": {yol: "gocisi/gocisi.go", eski: "func (k *Kosucu) simdi() time.Time {", yeni: "func (k *Kosucu) girdi(ctx context.Context, kap string) error {\n" +
+			"\treturn k.komut()(ctx, []string{\"docker\", \"exec\", kap, \"sh\"}, nil, nil, nil)\n}\n\nfunc (k *Kosucu) simdi() time.Time {", bek: "göç kabı paketinde süreç başlatanlar"},
+		"Docker soketi başka pakette":            {yol: "ajan/yeni.go", metin: "package ajan\n\nconst soket = \"/var/run/docker.sock\"\n", bek: "Docker soketine"},
+		"göç kabı paketinde exec":                {yol: "gocisi/gocisi.go", eski: `okumaSuresi, "logs", "--tail"`, yeni: `okumaSuresi, "exec", "--tail"`, bek: "göç kabının docker komutları"},
+		"göç kabı paketinde sabit olmayan komut": {yol: "gocisi/gocisi.go", eski: `okumaSuresi, "logs"`, yeni: `okumaSuresi, ad`, bek: "göç kabının docker komutları"},
+		"Postgres sürücüsü":                      {yol: "ajan/yeni.go", metin: "package ajan\n\nimport _ \"github.com/jackc/pgx/v5\"\n", bek: "/pgx/"},
+		"salt okur kapalı":                       {yol: "veritabani/veritabani.go", eski: "BEGIN TRANSACTION READ ONLY;", yeni: "BEGIN;", bek: "salt okur işlemde koşmuyor"},
 	} {
 		t.Run(ad, func(t *testing.T) {
 			l := maps.Clone(asil)

@@ -9,6 +9,7 @@ import (
 
 	"github.com/skylab-kulubu/skylab-infra/agent/plan"
 	"github.com/skylab-kulubu/skylab-infra/agent/politika"
+	"github.com/skylab-kulubu/skylab-infra/agent/rapor"
 	"github.com/skylab-kulubu/skylab-infra/agent/veritabani"
 )
 
@@ -178,4 +179,45 @@ func TestGeriAlmaKomutlariDonusYok(t *testing.T) {
 		t.Fatal(m)
 	}
 	kabukAyristirir(t, m)
+}
+
+// Göç işi tutmayan yayında yeni imaj hiç dağıtılmamıştır: önceki imaj koşar, Deploy'a basılmaz, kayıt onarılır.
+func TestGeriAlmaKomutlariGocIsi(t *testing.T) {
+	yeni, eski := "sha256:"+strings.Repeat("d", 64), "sha256:"+strings.Repeat("e", 64)
+	u := ayriIs()
+	for ad, kirli := range map[string]bool{"göç yarıda": true, "göçler uygulanmış": false} {
+		t.Run(ad, func(t *testing.T) {
+			s, p := iyiGoc(), gocPlani()
+			p.HedefOzet, p.OncekiOzet = yeni, eski
+			s.kayitlar[0], s.var_[goc1], s.var_[goc2] = veritabani.GocKaydi{Surum: goc2, Kirli: kirli}, true, !kirli
+			m := (&Denetci{Goc: s.kaynaklar()}).GeriAlmaKomutlari(t.Context(), u, p, "neden", DonusGoc, nil, "/x")
+			var_ := []string{"ÖNCEKİ İMAJ KOŞUYOR, DAĞITIM YOK", "     " + u.Imaj + "@" + eski + "\n", "her satırda " + eski + " ve Running", "'name=^/skylab-goc-skynotify-backend$'",
+				"\\du skynotify_owner", "echo geri-donuldu > '/x'", "toplu yayınla çıkar"}
+			yok := []string{"echo tamamlandi", "sonra Deploy", "kendiliğinden", "geri_al ile"}
+			if kirli {
+				var_ = append(var_, "UPDATE schema_migrations SET version = "+goc1, "dirty yanıtı f olmalı")
+			} else {
+				yok = append(yok, "UPDATE")
+			}
+			for _, x := range var_ {
+				if !strings.Contains(m, x) {
+					t.Errorf("%q yok", x)
+				}
+			}
+			for _, x := range yok {
+				if strings.Contains(m, x) {
+					t.Errorf("%q var", x)
+				}
+			}
+			if t.Failed() {
+				t.Log(m)
+			}
+			kabukAyristirir(t, m)
+		})
+	}
+	for _, x := range GocDurdu(u, &veritabani.GocKaydi{Surum: goc2, Kirli: true}) {
+		if x.Ileti == rapor.GizliIleti || x.Adim != "geri-alma" {
+			t.Errorf("%+v", x)
+		}
+	}
 }

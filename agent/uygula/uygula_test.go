@@ -61,10 +61,12 @@ type dunya struct {
 	imajYaz       func() error     // nil değilse alanı yazmadan önce
 	yutulan       bool             // Dokploy alanı kaydetmiyor
 	dagit         func() (al bool, err error)
-	olum          func() bool // her beklemede: süreç burada ölsün mü
-	disKesik      time.Time   // bu ana dek siteye dışarıdan bağlanılamıyor
+	olum          func() bool     // her beklemede: süreç burada ölsün mü
+	ctx           context.Context // boşsa testin bağlamı; iptal edilirse kosPlan süreç ölmüş gibi döner
+	disKesik      time.Time       // bu ana dek siteye dışarıdan bağlanılamıyor
 	izOkuma       int
-	goc           *vt // veritabanı olan üründe
+	goc           *vt    // veritabanı olan üründe
+	gocIsi        GocIsi // göçü ayrı işte uygulanan üründe
 
 	yazimlar []string
 	isaretli []bool // her yazımda yarım yayın işareti yerinde miydi
@@ -241,6 +243,7 @@ func (d *dunya) kos(u politika.Urun) (s Sonuc, oldu_ bool) {
 func (d *dunya) kosPlan(u politika.Urun, p plan.Urun) (s Sonuc, oldu_ bool) {
 	d.t.Helper()
 	y := &Uygulayici{Dokploy: d, Denetci: &sunucu.Denetci{Dokploy: d, Docker: d, GHCR: d, Saglik: d, Isaret: d, Iz: d}, Sureler: UrunSureleri(u),
+		GocIsi:  d.gocIsi,
 		Yaz:     func(x ...rapor.Satir) { d.satirlar = append(d.satirlar, x...) },
 		Ayrinti: func(f string, a ...any) { d.ayrinti = append(d.ayrinti, fmt.Sprintf(f, a...)) },
 		Saat:    func() time.Time { return d.simdi },
@@ -252,7 +255,7 @@ func (d *dunya) kosPlan(u politika.Urun, p plan.Urun) (s Sonuc, oldu_ bool) {
 			return nil
 		}}
 	if d.goc != nil {
-		y.Denetci.Goc = &sunucu.GocKaynaklari{Veritabani: d.goc, Dokploy: d.goc, Docker: d.goc, BosAlan: func(string) (int64, error) { return 1 << 40, nil },
+		y.Denetci.Goc = &sunucu.GocKaynaklari{Veritabani: d.goc, Dokploy: d.goc, Docker: d.goc, GocIsi: d.goc, BosAlan: func(string) (int64, error) { return 1 << 40, nil },
 			DokumHazir: func() error { return nil }}
 	}
 	defer func() {
@@ -263,8 +266,15 @@ func (d *dunya) kosPlan(u politika.Urun, p plan.Urun) (s Sonuc, oldu_ bool) {
 			oldu_ = true
 		}
 	}()
-	s, err := y.Kos(d.t.Context(), d.k, u, p, kosu)
+	ctx := d.ctx
+	if ctx == nil {
+		ctx = d.t.Context()
+	}
+	s, err := y.Kos(ctx, d.k, u, p, kosu)
 	if err != nil {
+		if ctx.Err() != nil && errors.Is(err, context.Canceled) {
+			return s, true
+		}
 		d.t.Fatal(err)
 	}
 	return s, false

@@ -26,6 +26,8 @@ type sahteSahip struct {
 	denetim, ac, kapat []yanit
 	durum              string
 	kap                error
+	// kilit açmanın ilk parçasından sonra koşar; hata dönerse kilit alınamamıştır.
+	kilit func() error
 }
 
 type yanit struct {
@@ -41,11 +43,27 @@ func (s *sahteSahip) istemci() *Istemci {
 }
 
 func (s *sahteSahip) kos(ctx context.Context, argv []string, girdi io.Reader, cikti, hata io.Writer) error {
-	b, _ := io.ReadAll(girdi)
-	g := string(b)
+	var b strings.Builder
+	for p := make([]byte, 100); ; {
+		n, err := girdi.Read(p)
+		if b.Write(p[:n]); n > 0 && strings.HasSuffix(b.String(), sahipKilidiSQL) {
+			if s.kilit != nil {
+				if err := s.kilit(); err != nil {
+					fmt.Fprint(hata, err)
+					return errors.New("exit status 2")
+				}
+			}
+			fmt.Fprint(cikti, kilitAlindi)
+		}
+		if err != nil {
+			break
+		}
+	}
+	g := b.String()
 	s.girdi = append(s.girdi, g)
 	salt := strings.HasPrefix(g, "BEGIN TRANSACTION READ ONLY;\n") && slices.Contains(argv, "PGOPTIONS="+oturum)
 	yazar := slices.Contains(argv, "PGOPTIONS="+yazanOturum)
+	acan := slices.Contains(argv, "PGOPTIONS="+yazanOturum+bosDurma)
 	sira := func(ad string, l *[]yanit, is func()) error {
 		s.olaylar = append(s.olaylar, ad)
 		if len(*l) == 0 {
@@ -76,7 +94,9 @@ func (s *sahteSahip) kos(ctx context.Context, argv []string, girdi io.Reader, ci
 		s.olaylar = append(s.olaylar, "durum")
 		fmt.Fprintln(cikti, s.durum)
 		return nil
-	case yazar && strings.HasSuffix(g, sahipAcSQL):
+	case acan && strings.HasSuffix(g, sahipKilidiSQL): // açma metni gelmedi
+		return nil
+	case acan && strings.HasSuffix(g, sahipKilidiSQL+sahipAcSQL):
 		return sira("ac", &s.ac, func() { s.acik = true; fmt.Fprintln(cikti, "acildi") })
 	case yazar && strings.HasSuffix(g, sahipKapatSQL):
 		return sira("kapat", &s.kapat, func() { s.acik = false; fmt.Fprintln(cikti, "kapandi") })
@@ -210,14 +230,20 @@ func TestSahipHerCikistaKapanir(t *testing.T) {
 	bos, yanlis := "", "acildi\nkapandi\n"
 	for ad, d := range map[string]struct {
 		s       sahteSahip
+		kilitte func(iptal func()) error
 		is      func(ctx context.Context, iptal func()) error
 		olaylar string
 		metin   string
 		acik    bool // kapatılamadı
 		sonda   bool // giriş açık kalır
 	}{
-		"göç düştü":                  {is: func(context.Context, func()) error { return kotu }, olaylar: "denetim ac is kapat", metin: "göç düştü"},
-		"ajan duruyor":               {is: func(ctx context.Context, iptal func()) error { iptal(); return ctx.Err() }, olaylar: "denetim ac is kapat", metin: "canceled"},
+		"göç düştü":               {is: func(context.Context, func()) error { return kotu }, olaylar: "denetim ac is kapat", metin: "göç düştü"},
+		"ajan duruyor":            {is: func(ctx context.Context, iptal func()) error { iptal(); return ctx.Err() }, olaylar: "denetim ac is kapat", metin: "canceled"},
+		"açmadan önce durduruldu": {kilitte: func(iptal func()) error { iptal(); return nil }, olaylar: "denetim", metin: "canceled"},
+		"kilit başkasında": {kilitte: func(func()) error {
+			return errors.New("psql:<stdin>:5: ERROR:  55P03: canceling statement due to lock timeout")
+		}, olaylar: "denetim", metin: "55P03"},
+		"açmadan önce koptu":         {kilitte: func(func()) error { return errors.New(kopma) }, olaylar: "denetim", metin: "bağlanılamadı"},
 		"açma ile göç arasında":      {s: sahteSahip{ac: []yanit{{hata: kopma, kosar: true}}}, olaylar: "denetim ac kapat", metin: "bağlanılamadı"},
 		"açma koşmadı":               {s: sahteSahip{ac: []yanit{{hata: kopma}}}, olaylar: "denetim ac kapat", metin: "bağlanılamadı"},
 		"açmanın işareti yok":        {s: sahteSahip{ac: []yanit{{isaret: &bos}}}, olaylar: "denetim ac kapat", metin: "yazıldığı doğrulanamadı"},
@@ -236,6 +262,9 @@ func TestSahipHerCikistaKapanir(t *testing.T) {
 			s.t = t
 			ctx, iptal := context.WithCancel(t.Context())
 			defer iptal()
+			if d.kilitte != nil {
+				s.kilit = func() error { return d.kilitte(iptal) }
+			}
 			err := s.istemci().SahipGirisiyle(ctx, "skynotify-backend", func(ctx context.Context, _ SahipGirisi) error {
 				s.olaylar = append(s.olaylar, "is")
 				if d.is == nil {
@@ -302,14 +331,23 @@ func TestSahipKapanamazsa(t *testing.T) {
 	y.bek(false, "")
 }
 
-// Bağlam kapanmışken de açma yarıda bırakılmaz, kapatma koşar.
+// Durdurulan ajan yeni bir giriş açmaz. Gönderilmiş açma ise yarıda bırakılmaz ve kapatma, bağlam kapalıyken de koşar.
 func TestSahipBaglamdanBagimsiz(t *testing.T) {
 	urunler(t, ayriUrun())
 	s := &sahteSahip{t: t}
 	ctx, iptal := context.WithCancel(t.Context())
-	iptal()
-	if err := s.istemci().sahipAc(ctx, ayrilmis, yeniParola()); err != nil || !s.acik {
+	i := s.istemci()
+	i.Komut = func(c context.Context, argv []string, girdi io.Reader, cikti, hata io.Writer) error {
+		err := s.kos(c, argv, girdi, cikti, hata)
+		iptal() // deyim koşarken durduruldu
+		return errors.Join(err, c.Err())
+	}
+	if err := i.sahipAc(ctx, ayrilmis, yeniParola()); err != nil || !s.acik {
 		t.Fatal(err, s.acik)
+	}
+	var y *yazilmadi
+	if err := (&sahteSahip{t: t}).istemci().sahipAc(ctx, ayrilmis, yeniParola()); !errors.As(err, &y) || !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
 	}
 	if err := s.istemci().sahipKapat(ctx, ayrilmis); err != nil || s.acik {
 		t.Fatal(err, s.acik)
@@ -351,5 +389,66 @@ func TestParolaBasilmaz(t *testing.T) {
 	}
 	if a, _ := p.dogrulayici(); strings.Contains(a, p.Ver()) {
 		t.Error("doğrulayıcı parolayı taşıyor")
+	}
+}
+
+// Açma metni ancak kilit satırı gelince ve ajan durmuyorsa gönderilir; kapat gönderilip gönderilmediğini söyler.
+func TestIkiParca(t *testing.T) {
+	for ad, tc := range map[string]struct {
+		cikti   []string // psql'in yazdıkları
+		durdu   bool
+		verilir bool
+	}{
+		"kilit alındı":             {[]string{kilitAlindi}, false, true},
+		"satır parça parça":        {[]string{"ha", "zir", "\n"}, false, true},
+		"satır tamamlanmadı":       {[]string{"hazir"}, false, false},
+		"başka bir satır":          {[]string{"SET\n", kilitAlindi}, false, false},
+		"psql bir şey yazmadı":     {nil, false, false},
+		"kilit alındı, ajan durdu": {[]string{kilitAlindi}, true, false},
+	} {
+		t.Run(ad, func(t *testing.T) {
+			p := &ikiParca{ilk: strings.NewReader("ilk;"), ikinci: strings.NewReader("ac;"), cikti: &sinirli{kalan: 1 << 10},
+				hazir: make(chan struct{}), bitti: make(chan struct{}), izin: func() error {
+					if tc.durdu {
+						return context.Canceled
+					}
+					return nil
+				}}
+			okundu := make(chan string, 1)
+			go func() {
+				b, _ := io.ReadAll(p)
+				okundu <- string(b)
+			}()
+			for _, x := range tc.cikti {
+				if _, err := io.WriteString(p, x); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var g string
+			select {
+			case g = <-okundu:
+				if !tc.verilir && !tc.durdu {
+					t.Errorf("girdi komut bitmeden kapandı: %q", g)
+				}
+			case <-time.After(50 * time.Millisecond):
+				if tc.verilir {
+					g = <-okundu
+				}
+			}
+			verildi := p.kapat()
+			if g == "" {
+				g = <-okundu
+			}
+			if bek := map[bool]string{true: "ilk;ac;", false: "ilk;"}[tc.verilir]; g != bek || verildi != tc.verilir {
+				t.Errorf("gönderilen %q (verildi %v), beklenen %q", g, verildi, bek)
+			}
+		})
+	}
+	// Komut bitmiş, kapat daha kilidi almamış: metin yine gönderilmez.
+	p := &ikiParca{ilk: strings.NewReader(""), ikinci: strings.NewReader("ac;"), cikti: &sinirli{}, hazir: make(chan struct{}), bitti: make(chan struct{}),
+		izin: func() error { return nil }}
+	close(p.bitti)
+	if b, err := io.ReadAll(p); len(b) != 0 || err != nil {
+		t.Errorf("%q %v", b, err)
 	}
 }

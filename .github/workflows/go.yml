@@ -65,6 +65,12 @@ jobs:
           for _ in $(seq 1 60); do docker exec sky-lab-deneme-postgres-1 pg_isready -q -h 127.0.0.1 -U postgres -d skynotify && break; sleep 1; done
           PG_DENEME=1 go test -tags tumlesik -count=1 -run Tumlesik -v ./agent/veritabani/
 
+      - name: Göç işi uçtan uca, gerçek Docker ve PostgreSQL, yayınlanmış bir ürün imajıyla
+        run: |
+          set -euo pipefail
+          docker swarm init --advertise-addr 127.0.0.1 >/dev/null
+          GOC_DENEME=1 go test -tags tumlesik -count=1 -run TumlesikGoc -v ./agent/ajan/
+
       - name: OpenTofu motoru, gerçek OpenTofu ve OpenBao ile
         env:
           BAO_DENEME_ADRESI: http://127.0.0.1:8200

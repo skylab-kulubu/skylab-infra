@@ -138,7 +138,8 @@ almada etiket ve kaynağın raporu aranmaz, çünkü geri alma göç uygulamaz v
 geri alınıyorsa o yayının göçleri için onun raporu yine okunur.
 
 Onay metni göçleri, dokundukları tabloları, kilit kurallarından muafiyetleri ve gerekçelerini gösterir. Göç taşıyan yayın
-tutmazsa ajan önceki imaja kendiliğinden dönmez, adımları yazıp durur.
+tutmazsa ajan önceki imaja kendiliğinden dönmez, adımları yazıp durur. Göçü ayrı işte uygulanan üründe (bugün yok) iş
+tutmazsa yeni imaj hiç dağıtılmaz; göçler bittikten sonra yeni imaj tutmazsa ajan önceki imaja kendiliğinden döner.
 
 Göç bilgisi taşıyan planı yalnız onu tanıyan ajan sürümü kabul eder. Bugünkü `v0.6.0` böyle bir planı reddeder ve hiçbir
 şey değişmeden yayın durur. Göçlü ürünü açmadan önce ajanın yeni sürümü kurulur ve `akis.AjanSurumu` ona çekilir.

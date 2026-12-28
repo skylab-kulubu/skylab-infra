@@ -28,6 +28,7 @@ yapar; ajanın sonucu onlarınkiyle karşılaştırılır. **Canlı kip** kodda 
 | `dokploy` | Dokploy API'si: okuma ve yalnız iki yazma (imaj alanı, dağıtım) |
 | `veritabani` | Production Postgres'ine bakış: göç kaydı, doğrulama sorguları, göçü bekletecek işler, rollerin denetimi, yayın öncesi şifreli döküm. Yazdığı tek şey sahip rolünün girişidir (açar, kapatır) |
 | `veritabani/rol` | Uygulama ve sahip rollerini ayıran, geri alan ve denetleyen SQL; provası ve CI'ı. Ajan yalnız denetimi koşar |
+| `gocisi` | Göçü ayrı işte uygulanan ürünün göç kabı: imajı çeker, kabı açar, bitmesini bekler, sonucunu okur, siler |
 | `docker`, `ghcr`, `openbao` | Docker (Swarm), GHCR ve OpenBao'yu okuyan istemciler (yalnız GET; OpenBao'ya giriş) |
 | `ajan` | Ana döngü: yoklama, doğrulama, günlüğe alma, adımlar, sürme, sonra denetimleri |
 | `cmd/skylab-deployer` | Komut (servis) |
@@ -159,6 +160,10 @@ yalnız ilk iki kapı koşar. Bozuk bir doğrulama sorgusu beklemekle düzelmez,
 Gölge kipte ortak kilit ajanda değildir ve bir okuma sihirbazın koşan göçünü bekletebilir: ajan her sorgudan önce kilidin
 boş olduğuna bakar, doluysa sorguyu göndermez.
 
+Göçü ayrı işte uygulanan üründe (bugün yok, aşağıda) dört kapı başkadır: göç kipi `off` olmalı ve bekleyen göç olmasa da
+bakılır; tahmini sürenin iki katı sağlık denetiminin payına değil göç işinin 15 dakikasına sığmalı; veritabanı rolleri
+ayrılmış düzende olmalı; koşan uygulamanın veritabanı adresi ve sertifikası göç işinin kullanabileceği biçimde olmalı.
+
 Dağıtımdan sonra kayıt planın son göçünde ve temiz olmalı, her göçün doğrulama sorgusu 1 vermeli, tamamlanmamış indeks
 kalmamalı. Göç yarıda kalırsa (kayıt "dirty", aracın kilidi boş) ajan sürenin dolmasını beklemeden durur.
 
@@ -176,8 +181,7 @@ bölümün hiçbir şeyi koşmaz.
   yayınlanmış imajlarıyla iki PostgreSQL sürümünde sınanır (`veritabani-rolleri.yml`).
 
 **Sahip girişi.** Göç işi sahip rolüyle bağlanır; rolün girişi yalnız o iş sürerken açıktır. Sıra sabittir: rol denetimi, aç,
-göç işi (en çok 15 dakika), kapat, rol denetimi. Açmanın bu sıradan başka yolu yoktur. Göç işini koşan parça henüz yok;
-bugün bu yolu çağıran bir yayın adımı da yok.
+göç işi (en çok 15 dakika), kapat, rol denetimi. Açmanın bu sıradan başka yolu yoktur; tek çağıranı göç işidir.
 
 - Parola 32 rastgele bayttır ve sunucunun saatiyle 20 dakika geçerlidir. Ajanın belleğinden yalnız göç işine geçer;
   Postgres'e parolanın kendisi değil, SCRAM doğrulayıcısı standart girdiden gider ve o oturumda deyim günlüğü kapalıdır.
@@ -187,9 +191,34 @@ bugün bu yolu çağıran bir yayın adımı da yok.
   veritabanı deyimi yazmadan reddeder. Giriş zaten açıksa ajan ona dokunmaz, yayın durur.
 - Ajan girişe açılınca, bir buçuk dakika sonra ve ardından on dakikada bir bakar; açık görürse ya da bakamazsa her turda.
   Göç işi koşmazken açık kalmış girişi kapatır ve postayla bildirir. Göç kabı yaşıyorsa, ortak kilit başkasındaysa ya da
-  durum okunamıyorsa bekler; 25 dakikayı geçen bekleme ve kapatılamayan giriş postayla bildirilir, altı saatte bir
+  durum okunamıyorsa bekler; 25 dakikayı geçen bekleme ve kapatılamayan giriş postayla bildirilir, aynı neden altı saatte bir
   yinelenir. Gölge kipte ve ürünün anahtarı kapalıyken ajan girişe dokunmaz: göç işi koşmuyorsa elle kapatılması gerektiğini
   yazar.
+
+**Göç işi.** Yayın kapıları geçince, dağıtımdan önce koşar. Bekleyen göç yoksa hiçbiri olmaz: imaj çekilmez, giriş açılmaz.
+
+1. Yeni imaj çekilir ve uygulamanın veritabanı adresine bakılır (giriş daha kapalıdır). Sonra öbür göç kapıları okunur.
+2. Dokploy imaj alanı eski özete sabitlenir. İş yarıda kalırsa araya giren bir dağıtım yeni imajı açmasın.
+3. Sahip girişi açılır, ürünün göç komutu (katalogda) yeni imajın `skylab-goc-<ürün>` adlı kabında koşar: koşan uygulama
+   görevinin ağ alanında, salt okur dosya sistemiyle, yetkisiz. Adres kaba 0600 bir ortam dosyasıyla geçer, dosya kap açılınca
+   silinir. Sandbox'ın dışarıdan kap kabul etmeyen ağında da production'da da aynı yol çalışır.
+4. İş ancak komut 0 ile çıkar ve son satırında `{"event":"migrations","ok":true}` derse tutmuş sayılır. Giriş kapanır; göç
+   kaydına, göçlerin nesnelerine ve rollere yeniden bakılır.
+5. Yayın kapıları (GHCR özeti, Dokploy imaj alanı, koşan görevler, production dalının izi) yeniden okunur: iş dakikalar
+   sürebilir ve ortak kilit elle yapılan bir yayını durdurmaz. Hepsi yerindeyse yeni özet yazılır ve dağıtım istenir.
+
+| Olan | Sonuç |
+|---|---|
+| Komut hata verdi ya da 15 dakikada bitmedi, kayıt işten önceki sürümde ve temiz | hiçbir göç uygulanmadı: yayın baştan denenir, üç denemede durur |
+| Kayıt yarıda (dirty), başka bir sürümde ya da okunamıyor; komut göç uygulayıp hata verdi; roller bozuk | durur, dağıtım istenmez, onarım adımları yazılır |
+| Ajan iş sürerken durdu ya da öldü | kap koşmayı sürdürür; açılan ajan aynı kabın bitmesini bekler, girişi kapatır. Sonuç yukarıdaki iki satırdaki gibidir; iş tutmuşsa ya da nasıl bittiği bilinmiyorsa yayın baştan denenir, uygulanmış göç yeniden koşmaz |
+| İş sürerken GHCR özeti ya da production dalı değişti | dağıtım istenmez; yayın baştan denenir ve ilk kapıda durur |
+| İş sürerken imaj alanını başkası değiştirdi, planda olmayan bir imaj koşmaya başladı ya da ürün okunamıyor | durur; alana yazmaz, dağıtım istemez, sıradaki işi silmez |
+| İş tuttu, dağıtım tutmadı | önceki imaj yeni şemayla açılabildiği için ajan kendiliğinden döner; ağır göç taşıyan yayında ve düzeltme yayınında dönmez |
+
+Kap ajanın birimine bağlı değildir (`docker run -d`, bitişi Docker API'sinden okunur). Bu yüzden birimin `KillMode` ya da
+durma süresi göçü kesmez. `--rm` de yoktur: kendini silen kabın çıkış kodu, ajan o an bakmıyorsa kaybolurdu. Bitmiş kabı,
+sonucunu okuyan siler.
 
 ## Göçün doğrulama dosyası
 
@@ -356,7 +385,8 @@ kesilmez, yanıt vermeyen bir sitede süre yaklaşık 3 dakika aşılabilir. Yan
 öyle sayılır. Görevler yeni özette sağlıklıyken yalnız siteye dışarıdan bağlanılamıyorsa 10 dakikanın sonuna dek
 yinelenir ve geri dönülmez: eski imaj da aynı kesintinin arkasında kalırdı. Süre dolarsa yayın yarım kalmış sayılır,
 insan bakar. Süreler ajanın o işe başladığı andan sayılır, kapalı kaldığı zaman sayılmaz. Veritabanı olan üründe yeni
-görev göçleri açılırken uygular: dağıtım ve yerleşme 12'şer dakika beklenir, yön başına 26 dakika eder.
+görev göçleri açılırken uygular: dağıtım ve yerleşme 12'şer dakika beklenir, yön başına 26 dakika eder. Göçü ayrı işte
+uygulanan üründe süreler göçsüz üründeki gibidir; göç işi (en çok 15 dakika) ayrıca sürer.
 
 Site kaydı ileride Cloudflare vekiline alınırsa "yanıt yok arızadır" kuralı yeniden düşünülmeli: bağlantıyı o zaman site
 değil vekil kurar, vekil ile sunucu arasındaki kesinti de sitenin arızası gibi görünür.
@@ -574,4 +604,10 @@ yazar. GitHub'ın verdiği token'ın izinleri ya da depoları istenenden farklı
   beklediği işler bitince oluşturur).
 - Göçü bekleten kapılar yazımdan hemen önce koşar ama o an başlayan bir işlem göçün tablo kilidini almasını yine
   engelleyebilir. Ajan aynı imajı kendiliğinden yeniden dağıtmaz; görev kendisi yeniden denemezse durur.
+- Göç işi koşan bir uygulama görevi ister (ağ alanı onundur). Görev iş sırasında yeniden başlarsa göç kabının veritabanına
+  yolu kesilir, sunucu yeniden başlarsa kap da ölür. İkisinde de iş düşer; göç yarıda kaldıysa ajan durur.
+- Göçü ayrı işte uygulanan üründe ajanın kendiliğinden dönmesi göçlerin yalnız genişlettiği varsayımına dayanır. Kilit
+  kuralları tablo ve sütun düşürmeyi yakalar; işlev, görünüm, tetikleyici ya da kısıt düşürmeyi ve veri silmeyi yakalamaz.
+  Önceki imajı çalışır bırakmak göçün yazarının ve incelemesinin işidir.
+- Göç kaydını bugün yalnız golang-migrate'in tek satırlık `schema_migrations` tablosundan okur.
 - Yoklama ile çalışır (webhook yok): sunucuya gelen bağlantı açılmaz.

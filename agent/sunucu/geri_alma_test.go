@@ -24,7 +24,8 @@ func TestGeriAlma(t *testing.T) {
 	geriAlinmis := urun(&plan.Gocler{ProductionSon: son, Taban: son, Arada: []plan.Goc{{Surum: "20261227000000", KaynaktaYok: true}}})
 	duzeltme := func(p plan.Urun) plan.Urun { p.Duzeltme = true; return p }
 	ayni := func(p plan.Urun) plan.Urun { p.OncekiOzet = p.HedefOzet; return p }
-	temiz := &veritabani.GocKaydi{Surum: son}
+	agir := urun(&plan.Gocler{ProductionSon: son, Yeni: []plan.Goc{{Surum: "20261228100000", Agir: true}}, OncekiAcilir: true})
+	temiz, uygulanmis := &veritabani.GocKaydi{Surum: son}, &veritabani.GocKaydi{Surum: "20261228100000"}
 	for _, d := range []struct {
 		ad       string
 		u        politika.Urun
@@ -49,6 +50,16 @@ func TestGeriAlma(t *testing.T) {
 		{"düzeltme, göç taşıyor", goclu, duzeltme(goc), temiz, false, []string{"düzeltme yayını", onarim}, imaj},
 		{"aynı özet", gocsuz, ayni(urun(nil)), nil, false, []string{"dönülecek başka bir özet yok"}, onarim},
 		{"aynı özet, göç taşıyor", goclu, ayni(goc), temiz, false, []string{"dönülecek başka bir özet yok", onarim}, imaj},
+		// Göç ayrı işte uygulandı ve doğrulandı; dağıtım sonra düştü.
+		{"ayrı iş, göçler uygulanmış", ayriIs(), dogrulanmis, uygulanmis, true, []string{"otomatik: göçler uygulanmış kalır", imaj}, onarim},
+		{"ayrı iş, göç taşımıyor", ayriIs(), yok, temiz, true, []string{"otomatik", imaj}, onarim},
+		{"ayrı iş, dönüş doğrulanmamış", ayriIs(), goc, uygulanmis, false, []string{"veritabanı göçü taşıyor", onarim, imaj}, "otomatik"},
+		{"ayrı iş, göç yarıda", ayriIs(), dogrulanmis, &veritabani.GocKaydi{Surum: "20261228100000", Kirli: true}, false, []string{onarim, imaj}, "otomatik"},
+		{"ayrı iş, göç koşuyor", ayriIs(), dogrulanmis, &veritabani.GocKaydi{Surum: "20261228100000", KilitTutan: 1}, false, []string{onarim}, "otomatik"},
+		{"ayrı iş, kayıt geride", ayriIs(), dogrulanmis, temiz, false, []string{onarim}, "otomatik"},
+		{"ayrı iş, kayıt okunmadı", ayriIs(), dogrulanmis, nil, false, []string{onarim}, "otomatik"},
+		{"ayrı iş, ağır göç", ayriIs(), agir, uygulanmis, false, []string{"veritabanı göçü taşıyor", onarim, imaj}, "otomatik"},
+		{"ayrı iş, düzeltme", ayriIs(), duzeltme(dogrulanmis), uygulanmis, false, []string{"düzeltme yayını"}, imaj},
 	} {
 		otomatik, satirlar := GeriAlma(d.u, d.p, d.kayit)
 		metin := rapor.Ozet(satirlar)

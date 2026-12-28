@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/skylab-kulubu/skylab-infra/agent/politika"
@@ -27,6 +29,8 @@ const (
 		" -c search_path=pg_catalog -c lc_messages=C -c statement_timeout=20s -c lock_timeout=10s"
 	// acmaSuresi sunucudaki sınırların toplamından uzundur: ajan beklemeyi, deyim sunucuda hâlâ koşabilecekken bırakmaz.
 	acmaSuresi = 60 * time.Second
+	// bosDurma: girişin kilidini alıp da açma metnini almayan oturumu sunucu bu kadar sonra düşürür.
+	bosDurma = " -c idle_session_timeout=30s"
 )
 
 // kapatmaButcesi kapatmanın bütün denemelerine, kapatmaAraligi iki deneme arasına tanınan süredir (testte kısalır). Bütçe,
@@ -47,6 +51,11 @@ BEGIN
   IF o NOT LIKE '%\_owner' OR o IN (u, u || '_a', u || '_b') OR r.rolsuper OR r.rolcreaterole THEN
     RAISE EXCEPTION 'DUR_SAHIP_UYGUNSUZ:';
   END IF;
+`
+
+// sahipKilidiSQL açmanın ilk parçasıdır: kilit, oturum bitene dek açan oturumda kalır. Kapatma aynı kilidi beklediği için
+// yarıda kalan bir açma ondan sonra koşamaz.
+const sahipKilidiSQL = `SELECT 'hazir' FROM (SELECT pg_advisory_lock(hashtextextended('skylab-deployer sahip girisi ' || current_setting('ajan.sahip'), 0))) k;
 `
 
 // sahipAcSQL girişi açar. Zaten açıksa dokunmaz: başka bir sürecin girişi olabilir. Süre sunucunun saatindendir.
@@ -112,7 +121,10 @@ var reYazilmadi = regexp.MustCompile("^(" + rolYok + "|" + rolUygunsuz + "|" + g
 // sahipYaz ajanın veritabanına yazan tek yeridir. metin iki sabitten biridir; değerler ayar olarak girer, metne eklenmez.
 // Bütün girdi, doğrulayıcı dahil, psql'in standart girdisindedir. *yazilmadi dışındaki her hatada deyimin koşup koşmadığı
 // bilinmez.
-func (i *Istemci) sahipYaz(ctx context.Context, v politika.Veritabani, metin, isaret, dogrulayici string) error {
+//
+// izin verilmişse metin iki parçada gider: önce girişin kilidi alınır; metin ancak psql kilidi aldığını söyleyince ve izin o
+// anda hata vermezse gönderilir.
+func (i *Istemci) sahipYaz(ctx context.Context, v politika.Veritabani, metin, isaret, dogrulayici string, izin func() error) error {
 	if err := v.RolHatasi(); err != nil {
 		return &yazilmadi{neden: err}
 	}
@@ -120,11 +132,31 @@ func (i *Istemci) sahipYaz(ctx context.Context, v politika.Veritabani, metin, is
 	if err != nil {
 		return &yazilmadi{neden: err}
 	}
-	girdi := "SET ajan.sahip = " + dize(v.SahipRolu) + ";\nSET ajan.uygulama = " + dize(v.UygulamaRolu) + ";\nSET ajan.sure = " +
-		dize(fmt.Sprintf("%d seconds", int(sahipSuresi.Seconds()))) + ";\nSET ajan.dogrulayici = " + dize(dogrulayici) + ";\n" + metin
+	ayarlar := "SET ajan.sahip = " + dize(v.SahipRolu) + ";\nSET ajan.uygulama = " + dize(v.UygulamaRolu) + ";\nSET ajan.sure = " +
+		dize(fmt.Sprintf("%d seconds", int(sahipSuresi.Seconds()))) + ";\nSET ajan.dogrulayici = " + dize(dogrulayici) + ";\n"
 	cikti, hata := &sinirli{kalan: 1 << 10}, &sinirli{kalan: 1 << 16}
-	err = i.komut()(ctx, []string{"docker", "exec", "-i", "-e", "PGOPTIONS=" + yazanOturum, "-e", "PGCONNECT_TIMEOUT=10", kap, "sh", "-c", psql, "sh", v.Ad},
-		strings.NewReader(girdi), cikti, hata)
+	var girdi io.Reader = strings.NewReader(ayarlar + metin)
+	var yazilan io.Writer = cikti
+	secenek := yazanOturum
+	var iki *ikiParca
+	if izin != nil {
+		iki = &ikiParca{ilk: strings.NewReader(ayarlar + sahipKilidiSQL), ikinci: strings.NewReader(metin), izin: izin, cikti: cikti,
+			hazir: make(chan struct{}), bitti: make(chan struct{})}
+		girdi, yazilan, secenek, isaret = iki, iki, secenek+bosDurma, kilitAlindi+isaret
+	}
+	err = i.komut()(ctx, []string{"docker", "exec", "-i", "-e", "PGOPTIONS=" + secenek, "-e", "PGCONNECT_TIMEOUT=10", kap, "sh", "-c", psql, "sh", v.Ad},
+		girdi, yazilan, hata)
+	if iki != nil && !iki.kapat() {
+		// Metin gönderilmedi: ajan duruyor, kilit alınamadı ya da bağlanılamadı.
+		if red := izin(); red != nil {
+			err = red
+		} else if err != nil {
+			err = fmt.Errorf("Postgres: %w", postgresHatasi(ctx, err, hata.metin()))
+		} else {
+			err = errors.New("Postgres: sahip girişinin kilidi alınamadı")
+		}
+		return &yazilmadi{neden: err}
+	}
 	if err != nil {
 		err = postgresHatasi(ctx, err, hata.metin())
 		var h pgHatasi
@@ -141,16 +173,67 @@ func (i *Istemci) sahipYaz(ctx context.Context, v politika.Veritabani, metin, is
 	return nil
 }
 
-// sahipAc girişi açar. Ajan dururken de deyimin bitmesini bekler: yarıda bırakılan docker komutu kabın içindeki psql'i
-// durdurmaz, giriş kapatmadan sonra açılabilirdi.
+const kilitAlindi = "hazir\n"
+
+// ikiParca psql'in standart girdisi ve çıktısıdır. İkinci parça verilmezse psql girdinin bittiğini görür ve yazmadan çıkar.
+type ikiParca struct {
+	ilk, ikinci  io.Reader
+	izin         func() error
+	cikti        *sinirli
+	hazir, bitti chan struct{}
+
+	mu               sync.Mutex
+	verildi, kapandi bool
+}
+
+func (p *ikiParca) Write(b []byte) (int, error) {
+	once := strings.HasPrefix(p.cikti.metin(), kilitAlindi)
+	n, err := p.cikti.Write(b)
+	if !once && strings.HasPrefix(p.cikti.metin(), kilitAlindi) {
+		close(p.hazir)
+	}
+	return n, err
+}
+
+func (p *ikiParca) Read(b []byte) (int, error) {
+	if n, err := p.ilk.Read(b); err != io.EOF {
+		return n, err
+	}
+	select {
+	case <-p.hazir:
+	case <-p.bitti:
+		return 0, io.EOF
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.verildi && (p.kapandi || p.izin() != nil) {
+		p.kapandi = true
+		return 0, io.EOF
+	}
+	p.verildi = true
+	return p.ikinci.Read(b)
+}
+
+// kapat komut bittikten sonra çağrılır: bekleyen okumayı bırakır ve ikinci parçanın gönderilip gönderilmediğini söyler.
+func (p *ikiParca) kapat() bool {
+	close(p.bitti)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.kapandi = true
+	return p.verildi
+}
+
+// sahipAc girişi açar. Ajan duruyorsa (ctx kapandıysa) açma metni gönderilmez. Gönderildikten sonra ajan dursa da deyimin
+// bitmesini bekler; docker komutu o anda öldürülürse açan oturum kilidi tuttuğu için kapatma ondan sonra koşar.
 func (i *Istemci) sahipAc(ctx context.Context, v politika.Veritabani, p Parola) error {
 	d, err := p.dogrulayici()
 	if err != nil {
 		return &yazilmadi{neden: err}
 	}
+	duran := ctx
 	ctx, iptal := context.WithTimeout(context.WithoutCancel(ctx), acmaSuresi)
 	defer iptal()
-	return i.sahipYaz(ctx, v, sahipAcSQL, "acildi", d)
+	return i.sahipYaz(ctx, v, sahipAcSQL, "acildi", d, duran.Err)
 }
 
 // sahipKapat girişi kapanana dek, bütçesi dolmadıkça yeniden dener. Çağıranın bağlamı kapanmış olsa da koşar. Rol yoksa
@@ -160,7 +243,7 @@ func (i *Istemci) sahipKapat(ctx context.Context, v politika.Veritabani) error {
 	defer iptal()
 	var son error
 	for bekle := kapatmaAraligi; ; bekle *= 2 {
-		err := i.sahipYaz(ctx, v, sahipKapatSQL, "kapandi", "")
+		err := i.sahipYaz(ctx, v, sahipKapatSQL, "kapandi", "", nil)
 		var y *yazilmadi
 		if errors.As(err, &y) && y.kod == rolYok {
 			return nil

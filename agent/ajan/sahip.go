@@ -28,19 +28,19 @@ const (
 	sahipIkinci = 90 * time.Second
 	// sahipSabri: açık giriş (ya da okunamayan durum) bu kadar sürerse bildirilir. Parolanın ömründen uzundur.
 	sahipSabri = 25 * time.Minute
-	// sahipYineleme aynı ürün için iki uyarı arasıdır.
+	// sahipYineleme aynı ürün ve aynı neden için iki uyarı arasıdır.
 	sahipYineleme = 6 * time.Hour
 )
 
 // sahipIzi bir ürünün sahip girişinden bellekte kalandır.
 type sahipIzi struct {
-	bakildi   bool      // ilk bakış yapıldı
-	bakilacak time.Time // bundan önce bakılmaz
-	bekleyen  time.Time // açık girişin ya da okunamayan durumun ilk görüldüğü an
-	uyarildi  time.Time
-	neden     string        // yazılmış son bekleme nedeni
-	posta     []rapor.Satir // gönderilmeyi bekleyen
-	postaSonu time.Time     // bundan sonra vazgeçilir
+	bakildi   bool                 // ilk bakış yapıldı
+	bakilacak time.Time            // bundan önce bakılmaz
+	bekleyen  time.Time            // açık girişin ya da okunamayan durumun ilk görüldüğü an
+	uyarildi  map[string]time.Time // neden → son uyarı
+	neden     string               // yazılmış son bekleme nedeni
+	posta     []rapor.Satir        // gönderilmeyi bekleyen
+	postaSonu time.Time            // bundan sonra vazgeçilir
 }
 
 func (a *Ajan) sahipIzi(urun string) *sahipIzi {
@@ -156,15 +156,21 @@ func (a *Ajan) sahipGirisiyle(ctx context.Context, urun string, is func(ctx cont
 	if !a.Canli.yazabilir(urun) {
 		return errors.New("sahip girişi: ajan bu ürüne yazmıyor")
 	}
-	z := a.sahipIzi(urun)
-	z.bakilacak = time.Time{}
+	a.sahipIzi(urun).bakilacak = time.Time{}
 	err := a.Sahip.SahipGirisiyle(ctx, urun, is)
 	var acik *veritabani.AcikKaldi
 	if errors.As(err, &acik) {
-		a.tam("sahip girişi %s: %v", urun, acik)
-		a.sahipUyar(ctx, urun, z, "göç işi bitti ama sahip girişi kapatılamadı; yeniden denenecek")
+		a.kapatilamadi(ctx, urun, acik)
 	}
 	return err
+}
+
+// kapatilamadi göç işinin sonunda kapatılamayan girişi bildirir; sonraki turda SahipDenetle yeniden dener.
+func (a *Ajan) kapatilamadi(ctx context.Context, urun string, err error) {
+	a.tam("sahip girişi %s: %v", urun, err)
+	z := a.sahipIzi(urun)
+	z.bakilacak = time.Time{}
+	a.sahipUyar(ctx, urun, z, "göç işi bitti ama sahip girişi kapatılamadı; yeniden denenecek")
 }
 
 // sahipBekle bekleme nedenini bir kez yazar; bekleme uzarsa uyarır.
@@ -180,15 +186,18 @@ func (a *Ajan) sahipBekle(ctx context.Context, urun string, z *sahipIzi, neden s
 	}
 }
 
-// sahipUyar uyarıyı çıktıya yazar ve postalar; aynı ürün için altı saatte bir yineler.
+// sahipUyar uyarıyı çıktıya yazar ve postalar; aynı nedeni altı saatte bir yineler, yeni bir neden beklemez.
 func (a *Ajan) sahipUyar(ctx context.Context, urun string, z *sahipIzi, neden string) {
 	if z.bekleyen.IsZero() {
 		z.bekleyen = a.simdi()
 	}
-	if !z.uyarildi.IsZero() && a.simdi().Sub(z.uyarildi) < sahipYineleme {
+	if son, var_ := z.uyarildi[neden]; var_ && a.simdi().Sub(son) < sahipYineleme {
 		return
 	}
-	z.uyarildi = a.simdi()
+	if z.uyarildi == nil {
+		z.uyarildi = map[string]time.Time{}
+	}
+	z.uyarildi[neden] = a.simdi()
 	a.sahipBildir(ctx, urun, z, rapor.Yeni("sahip-girisi", urun, rapor.Kaldi, neden),
 		rapor.Yeni("sahip-girisi", urun, rapor.Bilgi, "parola en çok yirmi dakika geçerlidir; açık bir oturum daha uzun sürebilir"))
 }

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -169,6 +170,56 @@ func TestSaglikPayi(t *testing.T) {
 	}
 	if _, err := sunucu(t, map[string]string{"/tasks": gorev}).SaglikPayi(t.Context(), "s"); err == nil {
 		t.Error("koşan kap yokken pay okundu")
+	}
+}
+
+func TestGorevKabi(t *testing.T) {
+	const gorev = `[{"Status":{}},{"Status":{"ContainerStatus":{"ContainerID":"eski"}}},{"Status":{"ContainerStatus":{"ContainerID":"k1"}}}]`
+	const eski = `{"State":{"Running":false},"Config":{"Env":["ADRES=eski"]}}`
+	k, err := sunucu(t, map[string]string{"/tasks": gorev, "/containers/eski/json": eski,
+		"/containers/k1/json": `{"State":{"Running":true},"Config":{"Env":["XADRES=a","ADRES=b=c"]},"Mounts":[{"Type":"bind","Source":"/k","Destination":"/h","RW":false}]}`}).
+		GorevKabi(t.Context(), "s", "ADRES")
+	if err != nil || k.ID != "k1" || k.Deger != "b=c" || !slices.Equal(k.Baglar, []Bag{{"bind", "/k", "/h"}}) {
+		t.Fatalf("%+v %v", k, err)
+	}
+	for ad, y := range map[string]map[string]string{
+		"görev listesi yok": {},
+		"koşan kap yok":     {"/tasks": gorev, "/containers/eski/json": eski},
+		"değişken yok":      {"/tasks": gorev, "/containers/k1/json": `{"State":{"Running":true},"Config":{"Env":["XADRES=gizli"]}}`},
+	} {
+		if k, err := sunucu(t, y).GorevKabi(t.Context(), "s", "ADRES"); err == nil || strings.Contains(err.Error(), "gizli") {
+			t.Errorf("%s: %+v %v", ad, k, err)
+		}
+	}
+}
+
+func TestKapDurumu(t *testing.T) {
+	bas := time.Date(2026, 12, 28, 10, 0, 0, 5, time.UTC)
+	for ad, d := range map[string]struct {
+		yanit                  string
+		bek                    KapDurumu
+		var_, basladi, kosuyor bool
+	}{
+		"yok":     {},
+		"koşuyor": {`{"Name":"/goc","State":{"Status":"running","StartedAt":"2026-12-28T10:00:00.000000005Z"},"Config":{"Env":["X=gizli"]}}`, KapDurumu{"running", bas, 0}, true, true, true},
+		"bitti":   {`{"Name":"/goc","State":{"Status":"exited","ExitCode":3,"StartedAt":"2026-12-28T10:00:00.000000005Z"}}`, KapDurumu{"exited", bas, 3}, true, true, false},
+		"hiç başlamadı": {`{"Name":"/goc","State":{"Status":"created","ExitCode":127,"StartedAt":"0001-01-01T00:00:00Z"}}`,
+			KapDurumu{"created", time.Time{}, 127}, true, false, false},
+		"siliniyor": {`{"Name":"/goc","State":{"Status":"removing","StartedAt":"2026-12-28T10:00:00.000000005Z"}}`, KapDurumu{"removing", bas, 0}, true, true, true},
+	} {
+		y := map[string]string{}
+		if d.yanit != "" {
+			y["/containers/goc/json"] = d.yanit
+		}
+		k, err := sunucu(t, y).KapDurumu(t.Context(), "goc")
+		if err != nil || k != d.bek || k.Var() != d.var_ || k.Basladi() != d.basladi || k.Kosuyor() != d.kosuyor {
+			t.Errorf("%s: %+v %v", ad, k, err)
+		}
+	}
+	for _, y := range []string{`{}`, `{"Name":"/baska","State":{"Status":"running"}}`, `x`} {
+		if k, err := sunucu(t, map[string]string{"/containers/goc/json": y}).KapDurumu(t.Context(), "goc"); err == nil {
+			t.Errorf("%s: %+v", y, k)
+		}
 	}
 }
 

@@ -66,7 +66,8 @@ func (g *gocluDunya) OrtamdaMi(context.Context, string, string, string) (bool, e
 func (g *gocluDunya) SaglikPayi(context.Context, string) (time.Duration, error) {
 	return time.Minute, nil
 }
-func (g *gocluDunya) KokDizin(context.Context) (string, error) { return "/", nil }
+func (g *gocluDunya) KokDizin(context.Context) (string, error)   { return "/", nil }
+func (g *gocluDunya) Uygun(context.Context, politika.Urun) error { return nil }
 
 func (g *gocluDunya) Al(_ context.Context, v politika.Veritabani) (veritabani.Dokum, error) {
 	g.alinan = append(g.alinan, g.simdi)
@@ -111,7 +112,7 @@ func yeniGoclu(t *testing.T, yeniler ...string) *gocluDunya {
 			g.goc = g.sonra
 		}
 	}
-	w.a.Denetci.Goc = &sunucu.GocKaynaklari{Veritabani: g, Dokploy: g, Docker: g, DokumHazir: func() error { return nil },
+	w.a.Denetci.Goc = &sunucu.GocKaynaklari{Veritabani: g, Dokploy: g, Docker: g, GocIsi: g, DokumHazir: func() error { return nil },
 		BosAlan: func(string) (int64, error) { return 1 << 40, nil }}
 	w.a.Canli.Urunler, w.a.Canli.Dokum = []string{w.urun.Ad}, g
 	return g

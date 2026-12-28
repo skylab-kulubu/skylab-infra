@@ -20,6 +20,9 @@ type vt struct {
 	mesgul veritabani.Mesguliyet
 	uygula func(*vt)
 	hata   error
+	// ayri: ürün göç yapamayan rolle koşar; rol denetimi koşar ve rol'ü verir.
+	ayri bool
+	rol  error
 }
 
 const eskiGoc, yeniGoc = "20261201120000", "20261202120000"
@@ -40,13 +43,17 @@ func (v *vt) Indeksler(context.Context, string) (veritabani.Indeksler, error) {
 	return veritabani.Indeksler{}, v.hata
 }
 
-// RolDenetimi bu düzende koşmaz; koşarsa testler düşer.
+// RolDenetimi göçünü açılışta uygulayan üründe koşmaz; koşarsa testler düşer.
 func (v *vt) RolDenetimi(context.Context, politika.Veritabani) error {
-	return errors.New("rol denetimi beklenmiyordu")
+	if !v.ayri {
+		return errors.New("rol denetimi beklenmiyordu")
+	}
+	return v.rol
 }
 func (v *vt) OrtamdaMi(context.Context, string, string, string) (bool, error) { return true, nil }
 func (v *vt) SaglikPayi(context.Context, string) (time.Duration, error)       { return time.Minute, nil }
 func (v *vt) KokDizin(context.Context) (string, error)                        { return "/", nil }
+func (v *vt) Uygun(context.Context, politika.Urun) error                      { return nil }
 
 // goclu veritabanı olan bir ürün ve planıdır.
 func goclu(d *dunya, yeni ...string) (politika.Urun, plan.Urun) {

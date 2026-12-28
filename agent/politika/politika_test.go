@@ -107,6 +107,45 @@ func TestKatalog(t *testing.T) {
 	}
 }
 
+// Ürün yalnız adıyla aranır ve göç kabı ürünün adını taşır: ad bütün ortamlarda tek olmalıdır. Biri öbürünün başı olan iki ad
+// da kabul edilmez; kabı ön ekle arayan bir komut yanlış kabı bulmasın.
+func TestUrunAdiTek(t *testing.T) {
+	satirlar := map[string]bool{}
+	for i, u := range katalog {
+		for _, x := range katalog[i+1:] {
+			if u.Ad == x.Ad {
+				t.Errorf("%s katalogda iki kez var (%s, %s)", u.Ad, u.Ortam, x.Ortam)
+			}
+			if a, b := GocKabi(u.Ad), GocKabi(x.Ad); strings.HasPrefix(a, b) || strings.HasPrefix(b, a) {
+				t.Errorf("göç kaplarının adları çakışıyor: %s, %s", a, b)
+			}
+			if v := u.Veritabani; v.Ad != "" && (v.Ad == x.Veritabani.Ad || v.SahipRolu == x.Veritabani.SahipRolu) {
+				t.Errorf("%s ile %s aynı veritabanını ya da sahibi paylaşıyor", u.Ad, x.Ad)
+			}
+		}
+		if b, ok := UrunBul(u.Ad); !ok || b.Uygulama != u.Uygulama || b.Ortam != u.Ortam {
+			t.Errorf("%s adıyla başka ürün bulunuyor: %+v", u.Ad, b)
+		}
+		satirlar[u.Ad] = true
+	}
+	if len(satirlar) != len(Urunler()) {
+		t.Errorf("%d ad, %d ürün", len(satirlar), len(Urunler()))
+	}
+}
+
+func TestDuzenHatasi(t *testing.T) {
+	v := skynotify
+	for d, kosar := range map[GocDuzeni]bool{GocAcilista: true, GocAyriIs: true, "": false, "elle": false} {
+		if v.Duzen = d; (v.DuzenHatasi() == nil) != kosar {
+			t.Errorf("%q: %v", d, v.DuzenHatasi())
+		}
+	}
+	v.Duzen, v.GocKomutu = GocAyriIs, nil
+	if v.DuzenHatasi() == nil {
+		t.Error("göç komutu olmayan ürün ayrı işte koşturuluyor")
+	}
+}
+
 func TestRolHatasi(t *testing.T) {
 	iyi := Veritabani{Ad: "deneme", Duzen: GocAyriIs, UygulamaRolu: "account_center", SahipRolu: "account_center_owner", GocTablosu: "account_center_schema_migrations",
 		GocKomutu: []string{"node", "scripts/migrate.mjs"}}
