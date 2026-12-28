@@ -58,6 +58,9 @@ func TestIzinliYazim(t *testing.T) {
 		"depo dışı değer no_log ile": {
 			gorevDosyasi:                       sablonGorevi + "  no_log: true\n",
 			"roller/deneme/templates/a.yml.j2": "a: {{ depo_disi.araliklar }}\n"},
+		"yolda basename'li değişken": {
+			gorevDosyasi:                       strings.Replace(sablonGorevi, "/etc/dokploy/traefik/dynamic/a.yml", `"/etc/dokploy/traefik/dynamic/{{ item.ad | basename }}"`, 1),
+			"roller/deneme/templates/a.yml.j2": "a: 1\n"},
 		"üyelik sorusu no_log istemez": {gorevDosyasi: "- name: Ad var mı\n  ansible.builtin.assert:\n    that: item in depo_disi\n"},
 		"belge adresi, döngü, yerel geliştirme kökeni": {"envanter/group_vars/sunucu/a.yml": "a:\n  - 192.0.2.0/24\n" +
 			"  - 2001:db8::/32\n  - 127.0.0.1\n  - ^http://(localhost|127\\.0\\.0\\.1)(:[0-9]{1,5})?$\n  - https://yildizskylab.com\n"},
@@ -102,6 +105,7 @@ func TestYasaklar(t *testing.T) {
 		{"başka yere yazma", KuralYol, gorev(strings.Replace(sablonGorevi, "/etc/dokploy/traefik/dynamic/a.yml", "/etc/skylab-infra/ansible/a", 1))},
 		{"üst dizine çıkma", KuralYol, gorev(strings.Replace(sablonGorevi, "dynamic/a.yml", "dynamic/../a.yml", 1))},
 		{"değişkenle başlayan yol", KuralYol, gorev(strings.Replace(sablonGorevi, "/etc/dokploy/traefik/dynamic/a.yml", `"{{ x }}/a.yml"`, 1))},
+		{"yolda basename'siz değişken", KuralYol, gorev(strings.Replace(sablonGorevi, "/etc/dokploy/traefik/dynamic/a.yml", `"/etc/dokploy/traefik/dynamic/{{ x }}"`, 1))},
 		{"şablon rolün dışından", KuralYol, gorev(strings.Replace(sablonGorevi, "a.yml.j2", "../../x.j2", 1))},
 		{"başka değişken dosyası", KuralYol, gorev("- name: A\n  ansible.builtin.include_vars:\n    file: /etc/skylab-infra/ansible/x\n    name: x\n  no_log: true\n")},
 

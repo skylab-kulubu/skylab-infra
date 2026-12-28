@@ -88,6 +88,7 @@ var (
 	ifadeAnahtarlari = []string{"when", "that"}
 	reIfade          = regexp.MustCompile(`\{\{|\{%|\{#`)
 	reYasakAd        = regexp.MustCompile(`(^|[^A-Za-z0-9_])(lookup|query|q|vars|varnames|hostvars|self|include|import|extends|fileglob|expanduser|expandvars|realpath|unvault|vault|\{%[-+]?\s*from)([^A-Za-z0-9_]|$)`)
+	reYolDegiskeni   = regexp.MustCompile(`\{\{ [a-z_][a-z0-9_.]* \| basename \}\}`)
 	reDepoDisi       = regexp.MustCompile(`(^|[^A-Za-z0-9_])` + depoDisi + `([^A-Za-z0-9_]|$)`)
 	// Üyelik sorusu ("x in depo_disi") değer taşımaz; no_log gerektirmez.
 	reUyelik = regexp.MustCompile(`(^|\s)in ` + depoDisi + `(\s|$)`)
@@ -425,11 +426,12 @@ func (d *denetci) gorevler(ad, goreli string, n *yaml.Node) {
 	}
 }
 
-// yol görevdeki yolun izinli bir önekle, düz metin olarak başladığını ve üst dizine çıkmadığını denetler.
+// yol görevdeki yolun izinli bir önekle, düz metin olarak başladığını ve üst dizine çıkmadığını denetler. Yolda değişken
+// yalnız "{{ ad | basename }}" biçiminde olur; basename dizin ayracını attığı için değer başka dizine götüremez.
 func (d *denetci) yol(ad string, n *yaml.Node, satir int, onekler []string) {
-	y := metin(n)
-	if strings.Contains(y, "..") || !slices.ContainsFunc(onekler, func(o string) bool { return strings.HasPrefix(y, o) }) {
-		d.ekle(ad, satir, KuralYol, "izinli yerlerin dışında ya da değişkenle başlayan yol")
+	y := reYolDegiskeni.ReplaceAllString(metin(n), "x")
+	if strings.Contains(y, "..") || reIfade.MatchString(y) || !slices.ContainsFunc(onekler, func(o string) bool { return strings.HasPrefix(y, o) }) {
+		d.ekle(ad, satir, KuralYol, "izinli yerlerin dışında ya da basename'siz değişkenli yol")
 	}
 }
 
