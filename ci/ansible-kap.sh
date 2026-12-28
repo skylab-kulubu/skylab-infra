@@ -111,7 +111,7 @@ EOF
 # systemd PID 1 olmalı; paketler kurulduktan sonra init'e geçilir.
 docker run -d --name "$SUNUCU" --privileged --cgroupns=private --tmpfs /run --tmpfs /run/lock -v "$PWD:/depo:ro" "$UBUNTU" sh -c '
   export DEBIAN_FRONTEND=noninteractive
-  apt-get -qq update && apt-get -qq install -y --no-install-recommends systemd systemd-sysv tzdata python3 python3-venv git ca-certificates \
+  apt-get -qq update && apt-get -qq install -y --no-install-recommends systemd systemd-sysv dbus tzdata python3 python3-venv git ca-certificates \
     && exec /sbin/init' >/dev/null
 hazir=''
 for _ in {1..90}; do
