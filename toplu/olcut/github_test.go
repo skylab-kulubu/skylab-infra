@@ -205,16 +205,17 @@ func TestSonucHalleri(t *testing.T) {
 func TestOkuDurur(t *testing.T) {
 	simdi := time.Now()
 	for ad, boz := range map[string]func(*sahte, map[string]any, map[string]any){
-		"PR yok":          func(s *sahte, _, _ map[string]any) { clear(s.yayinlar) },
-		"PR birleşmemiş":  func(_ *sahte, _, p map[string]any) { p["merged_at"] = nil },
-		"PR başkasının":   func(_ *sahte, _, p map[string]any) { p["user"] = map[string]any{"login": "biri", "type": "User"} },
-		"başlık yabancı":  func(_ *sahte, _, p map[string]any) { p["title"] = "x" },
-		"kaynak yok":      func(_ *sahte, _, p map[string]any) { p["body"] = "- #7\n" },
-		"liste yok":       func(_ *sahte, _, p map[string]any) { p["body"] = "Kaynak " + kaynakA + " (main)" },
-		"yük bozuk":       func(_ *sahte, d, _ map[string]any) { d["payload"] = "x" },
-		"PR main'de yok":  func(s *sahte, _, _ map[string]any) { delete(s.prlar, "7") },
-		"sayfa sınırı":    func(s *sahte, d, _ map[string]any) { s.kayitlar = tekrar(d, enCokSayfa*sayfaBoyu) },
-		"durum okunamadı": func(s *sahte, _, _ map[string]any) { s.durumlar[1][0]["created_at"] = "x" },
+		"PR yok":               func(s *sahte, _, _ map[string]any) { clear(s.yayinlar) },
+		"PR birleşmemiş":       func(_ *sahte, _, p map[string]any) { p["merged_at"] = nil },
+		"PR başkasının":        func(_ *sahte, _, p map[string]any) { p["user"] = map[string]any{"login": "biri", "type": "User"} },
+		"başlık yabancı":       func(_ *sahte, _, p map[string]any) { p["title"] = "x" },
+		"kaynak yok":           func(_ *sahte, _, p map[string]any) { p["body"] = "- #7\n" },
+		"liste yok":            func(_ *sahte, _, p map[string]any) { p["body"] = "Kaynak " + kaynakA + " (main)" },
+		"yük bozuk":            func(_ *sahte, d, _ map[string]any) { d["payload"] = "x" },
+		"PR main'de yok":       func(s *sahte, _, _ map[string]any) { delete(s.prlar, "7") },
+		"sayfa sınırı":         func(s *sahte, d, _ map[string]any) { s.kayitlar = tekrar(d, enCokSayfa*sayfaBoyu) },
+		"terfi metni değişmiş": func(s *sahte, _, _ map[string]any) { s.durumlar[1][1]["description"] = "terfi bitti" },
+		"durum okunamadı":      func(s *sahte, _, _ map[string]any) { s.durumlar[1][0]["created_at"] = "x" },
 	} {
 		s := yeniSahte(t)
 		d := s.ekle(1, simdi.Add(-time.Hour), hazirDurumu, terfiDurumu, ajanSonucu("success", "x"))
@@ -250,19 +251,21 @@ func TestYaz(t *testing.T) {
 		issuelar []map[string]any
 		bekle    string
 	}{
-		"yok":       {nil, "POST /issues "},
-		"var":       {[]map[string]any{{"number": 3, "body": "başka", "user": bot(issueYazan)}, bizim}, "PATCH /issues/12 "},
-		"yabancı":   {[]map[string]any{{"number": 4, "body": isaret, "user": map[string]any{"login": "biri", "type": "User"}}}, "POST /issues "},
-		"başka bot": {[]map[string]any{{"number": 6, "body": isaret, "user": bot("biri[bot]")}}, "POST /issues "},
-		"PR":        {[]map[string]any{{"number": 5, "body": isaret, "user": bot(issueYazan), "pull_request": map[string]any{}}}, "POST /issues "},
-		"2. sayfa":  {append(tekrar(map[string]any{"created_at": time.Now()}, sayfaBoyu), bizim), "PATCH /issues/12 "},
+		"yok":        {nil, "POST /issues "},
+		"var":        {[]map[string]any{{"number": 3, "body": "başka", "user": bot(issueYazan)}, bizim}, "PATCH /issues/12 "},
+		"kapatılmış": {[]map[string]any{{"number": 12, "state": "closed", "body": isaret, "user": bot(issueYazan)}}, "PATCH /issues/12 "},
+		"yabancı":    {[]map[string]any{{"number": 4, "body": isaret, "user": map[string]any{"login": "biri", "type": "User"}}}, "POST /issues "},
+		"başka bot":  {[]map[string]any{{"number": 6, "body": isaret, "user": bot("biri[bot]")}}, "POST /issues "},
+		"PR":         {[]map[string]any{{"number": 5, "body": isaret, "user": bot(issueYazan), "pull_request": map[string]any{}}}, "POST /issues "},
+		"2. sayfa":   {append(tekrar(map[string]any{"created_at": time.Now()}, sayfaBoyu), bizim), "PATCH /issues/12 "},
 	} {
 		s := yeniSahte(t)
 		s.issuelar = x.issuelar
 		if err := s.istemci().Yaz(context.Background(), metin); err != nil {
 			t.Fatalf("%s: %v", ad, err)
 		}
-		if len(s.yazilan) != 1 || !strings.HasPrefix(s.yazilan[0], x.bekle) || !strings.Contains(s.yazilan[0], "yeni") {
+		if len(s.yazilan) != 1 || !strings.HasPrefix(s.yazilan[0], x.bekle) || !strings.Contains(s.yazilan[0], "yeni") ||
+			strings.HasPrefix(x.bekle, "PATCH") != strings.Contains(s.yazilan[0], `"state":"open"`) {
 			t.Errorf("%s: %q", ad, s.yazilan)
 		}
 	}

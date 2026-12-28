@@ -65,7 +65,7 @@ func TestVeriYok(t *testing.T) {
 		hucre(t, r, i, olcumYok, olcumYok, olcumYok, olcumYok)
 	}
 	m := r.Metin()
-	if strings.Contains(m, "%") || strings.Contains(m, "| 0 |") || !strings.Contains(m, "ulaşan bir dağıtımı yok") {
+	if strings.Contains(m, "%") || strings.Contains(m, "| 0 |") || !strings.Contains(m, "sonuçlanan bir yayını yok") {
 		t.Errorf("veri yokken sayı yazıldı:\n%s", m)
 	}
 }
@@ -170,7 +170,7 @@ func TestElleKurtarma(t *testing.T) {
 	hucre(t, r, 1, "2", "1 sa 0 dk (1 PR)", "2/2 (%100)", "10 dk (2 dağıtım)")
 }
 
-// Production'a ulaşmayan ve sonucu yazılmamış kayıt dağıtım sayılmaz. PR'ları production dalına girdiyse sonraki
+// Terfiden önce duran ve sonucu yazılmamış kayıt dağıtım sayılmaz. PR'ları production dalına girdiyse sonraki
 // yayında ölçülür.
 func TestDuranVeBekleyen(t *testing.T) {
 	bekleyen := Kayit{ID: 2, Urun: "skymail-frontend", Terfi: an("22.12.2026 11:00")}

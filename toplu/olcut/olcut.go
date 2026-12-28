@@ -52,7 +52,7 @@ type Dilim struct {
 	Dagitim   int
 	Basarisiz int
 	Acik      int             // Başarısız olup hâlâ düzelmeyen.
-	Durdu     int             // Production'a ulaşmadan duran. Dağıtım sayılmaz.
+	Durdu     int             // Terfiden önce duran. Dağıtım sayılmaz.
 	Sureler   []time.Duration // PR başına değişiklik süresi.
 	Donusler  []time.Duration // Düzelen her başarısız dağıtımın geri dönüş süresi.
 }
@@ -62,7 +62,7 @@ type Rapor struct {
 	Simdi     time.Time
 	Haftalar  []Dilim   // En yenisi önce. İlki içinde bulunulan, bitmemiş haftadır.
 	Toplam    Dilim     // Yalnız tam haftalar.
-	Ilk       time.Time // Okunan ilk dağıtımın sonucu. Hiç yoksa boş.
+	Ilk       time.Time // Okunan haftalardaki ilk dağıtımın sonucu. Hiç yoksa boş.
 	Bekleyen  int       // Terfi edilmiş ama sonucu yazılmamış.
 	TamSayisi int
 }
@@ -84,7 +84,7 @@ func haftaBasi(t time.Time) time.Time {
 	return time.Date(t.Year(), t.Month(), t.Day()-(int(t.Weekday())+6)%7, 0, 0, 0, 0, istanbul)
 }
 
-// dagitim production'a ulaşmış bir kayıttır.
+// dagitim terfi edilip sonuçlanmış bir kayıttır.
 type dagitim struct {
 	Kayit
 	basarisiz bool

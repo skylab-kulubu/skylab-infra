@@ -3,7 +3,7 @@
 [Haftalık iş akışı](../../.github/workflows/yayin-olcutleri.yml) onaylı yayın hattının dağıtım kayıtlarını okur ve
 [DORA'nın yazılım teslim ölçütlerinden](https://dora.dev/guides/dora-metrics/) dördünü hesaplar. Sonuç tek bir
 issue'da durur ("Yayın ölçütleri"). Her pazartesi aynı issue'nun metni son sekiz tam haftayla yeniden yazılır, yeni
-issue açılmaz. Metin yalnız sayı, süre ve tarih taşır.
+issue açılmaz. Issue kapatılmışsa yeniden açılır. Metin yalnız sayı, süre ve tarih taşır.
 
 ## Açma ve kapatma
 
@@ -24,8 +24,9 @@ Yalnız [toplu yayının](../README.md) açtığı kayıtlar okunur: ortam `prod
 
 | Kayıttaki durumlar | Sayılışı |
 |---|---|
-| Ajan hiç durum yazmamış | Gölge deneme, hiçbir yerde görünmez. |
-| "terfi tamam" yok, kayıt kapanmış | Production'a ulaşmadan durdu. Dağıtım değildir, ayrı sütunda sayılır. |
+| Ajan hiç durum yazmamış | Gölge deneme sayılır, hiçbir yerde görünmez. Canlı kipte hiç yanıt vermeyen ajanın kaydı da buraya düşer. |
+| "terfi tamam" yok, kayıt kapanmış | Terfiden önce durdu. Dağıtım değildir, ayrı sütunda sayılır. Sihirbazla tamamlanmış olsa da böyledir. |
+| "terfi tamam" yok, ajandan "elle kurtarıldı" dışında bir `success` | Kayıt tanınmadı, iş hatayla durur. |
 | "terfi tamam" var, sonuç yok | Bekliyor. Hiçbir sayıya girmez, raporun altında yazar. |
 | "terfi tamam", sonra ajandan `success` | Başarılı dağıtım. |
 | "terfi tamam", sonra `failure`, açıklaması "geri alındı" ile başlar | Başarısız. Ajan önceki imaja döndü ve onu doğruladı, düzelme anı bu durumdur. |
@@ -34,6 +35,9 @@ Yalnız [toplu yayının](../README.md) açtığı kayıtlar okunur: ortam `prod
 
 "terfi tamam" toplu yayının imajı terfi ettirip sunucudaki ajana bildirdiği andır. Ajan sunucuya ancak ondan sonra
 yazar.
+
+Kayıtlar bu sabit metinlerle tanınır. Durum metni değişirse `github.go` eskisini de tanımaya devam etmelidir, çünkü
+son haftaların kayıtları eski metni taşır.
 
 ## Ölçütler
 
@@ -51,7 +55,8 @@ Bir dağıtım ve ona bağlı bütün sayılar, dağıtımın sonuçlandığı h
   düzelmeyen dağıtım süreye katılmaz, sayısı ayrıca yazılır.
 
 Hesaplanacak kayıt yoksa "ölçüm yok" yazar. Hattın ilk dağıtımından önceki haftalar da böyledir. İlk dağıtımdan
-sonraki boş bir haftanın sıfırı ise gerçek bir ölçümdür.
+sonraki boş bir haftanın sıfırı ise gerçek bir ölçümdür. İlk dağıtım yalnız okunan son 12 haftada aranır: hat o kadar
+uzun durursa boş haftalar sıfır yerine "ölçüm yok" yazar.
 
 ## DORA'dan sapmalar
 
@@ -64,7 +69,10 @@ sonraki boş bir haftanın sıfırı ise gerçek bir ölçümdür.
    görünmez. Bu seçenek kalıcı bir kayda yazılmıyor.
 3. Bozulmanın başladığı an kayıtlarda yoktur. Geri dönüş süresi terfiden başladığı için bir üst sınırdır.
 4. Tatbikat için yapılan onaylı geri alma gerçeğinden ayırt edilemez ve başarısızlık sayılır.
-5. DORA'nın beşinci ölçütü (plansız düzeltme dağıtımlarının oranı) hesaplanmaz. İkinci maddedeki kayıt eksik.
+5. DORA production'a yapılan dağıtımları sayar. Burada terfi edilen yayın, ajan sunucuya hiç yazamadan durduysa da
+   (süre doldu, dağıtım başlatılamadı) başarısız bir dağıtım sayılır. Production dalı ve imaj etiketi ilerlemiştir,
+   müdahale gerekir.
+6. DORA'nın beşinci ölçütü (plansız düzeltme dağıtımlarının oranı) hesaplanmaz. İkinci maddedeki kayıt eksik.
 
 Ayrıca bilinmesi gerekenler:
 

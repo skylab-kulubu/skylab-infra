@@ -23,7 +23,7 @@ func (r Rapor) Metin() string {
 	yaz("Onaylı yayın hattının production dağıtımları. Haftalık iş akışı yazar, elle yapılan değişiklik kaybolur. Son hesap %s.\n",
 		r.Simdi.In(istanbul).Format(gunBicim+" 15.04"))
 	if r.Ilk.IsZero() {
-		yaz("Okunan sürede hattın production'a ulaşan bir dağıtımı yok.\n")
+		yaz("Son %d haftada hattın terfi edilip sonuçlanan bir yayını yok.\n", okunanHafta)
 	}
 	if len(r.Haftalar) > 1 {
 		son := r.Haftalar[1]
@@ -37,7 +37,7 @@ func (r Rapor) Metin() string {
 		yaz("")
 	}
 	yaz("## Haftalar\n")
-	yaz("| Hafta | Dağıtım | Değişiklik süresi | Başarısız | Geri dönüş | Ulaşmadan duran |\n|---|---|---|---|---|---|")
+	yaz("| Hafta | Dağıtım | Değişiklik süresi | Başarısız | Geri dönüş | Terfiden önce duran |\n|---|---|---|---|---|---|")
 	for i, d := range r.Haftalar {
 		ad := aralik(d)
 		if i == 0 {
@@ -59,7 +59,7 @@ func aralik(d Dilim) string {
 	return d.Bas.Format(gunBicim) + " – " + d.Bit.AddDate(0, 0, -1).Format(gunBicim)
 }
 
-// hucreler dört ölçütün ve production'a ulaşmadan duranların metnidir. Hesaplanacak bir şey yoksa "ölçüm yok" yazar.
+// hucreler dört ölçütün ve terfiden önce duranların metnidir. Hesaplanacak bir şey yoksa "ölçüm yok" yazar.
 func (r Rapor) hucreler(d Dilim) []string {
 	s := []string{olcumYok, olcumYok, olcumYok, olcumYok, olcumYok}
 	if d.Durdu > 0 || r.olculdu(d) {

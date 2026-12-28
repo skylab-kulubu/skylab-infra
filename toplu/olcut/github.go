@@ -27,8 +27,8 @@ const (
 	okunanHafta = TamHafta + 4
 	sayfaBoyu   = 100
 	enCokSayfa  = 10
-	// enCokIstek GitHub'ın iş belirtecine tanıdığı saatlik 1000 isteğin altındadır.
-	enCokIstek = 900
+	// enCokIstek: GitHub deponun iş belirteçlerine saatte 1000 istek tanır, toplu yayın da aynı sınırı kullanır.
+	enCokIstek = 400
 	enCokGovde = 8 << 20
 	issueAdi   = "Yayın ölçütleri"
 	issueYazan = "github-actions[bot]"
@@ -125,8 +125,11 @@ func (i *Istemci) Oku(ctx context.Context, simdi time.Time) ([]Kayit, error) {
 			if err := i.al(ctx, fmt.Sprintf("%s/deployments/%d/statuses?per_page=%d", politika.TamDepo, d.ID, sayfaBoyu), &durumlar); err != nil {
 				return nil, err
 			}
-			k, ajan := durumOku(durumlar)
-			if !ajan { // Gölge kipteki ajan kayda hiçbir şey yazmaz.
+			k, ajan, err := durumOku(durumlar)
+			if err != nil {
+				return nil, fmt.Errorf("dağıtım kaydı %d: %w", d.ID, err)
+			}
+			if !ajan { // Gölge kipteki ajan kayda hiçbir şey yazmaz. Hiç yanıt vermeyen ajan da böyle görünür.
 				continue
 			}
 			k.ID = d.ID
@@ -145,7 +148,7 @@ func (i *Istemci) Oku(ctx context.Context, simdi time.Time) ([]Kayit, error) {
 
 // durumOku kaydın durum listesinden (en yeni önce) sonucu çıkarır. Yalnız iki uygulamanın yazdıkları sayılır. ajan,
 // sunucudaki ajanın kayda bir şey yazdığını söyler.
-func durumOku(liste []github.DagitimDurumu) (k Kayit, ajan bool) {
+func durumOku(liste []github.DagitimDurumu) (k Kayit, ajan bool, err error) {
 	hazir := false
 	for j := len(liste) - 1; j >= 0; j-- {
 		d := liste[j]
@@ -156,6 +159,10 @@ func durumOku(liste []github.DagitimDurumu) (k Kayit, ajan bool) {
 		case politika.AjanBot:
 			ajan = true
 			hazir = hazir || d.Durum == "in_progress" && d.Aciklama == github.HazirlikTamam
+			// Terfisiz başarıyı yalnız kurtarma sihirbazı bırakır. Başkası, terfi metninin değiştiğini gösterir.
+			if d.Durum == "success" && k.Terfi.IsZero() && !strings.HasPrefix(ileti(d), elleKurtarildi) {
+				return k, ajan, errors.New("terfi durumu tanınmadı ama ajan başarı yazmış")
+			}
 			if k.Sonuc.IsZero() && (d.Durum == "success" || d.Durum == "failure") {
 				k.Sonuc, k.Hal = d.Olusturma, Durdu
 				if !k.Terfi.IsZero() {
@@ -175,12 +182,18 @@ func durumOku(liste []github.DagitimDurumu) (k Kayit, ajan bool) {
 			}
 		}
 	}
-	return k, ajan
+	return k, ajan, nil
 }
 
-// sonuc ajanın terfiden sonra yazdığı son durumdur. Açıklama "yayin: SONUÇ — ileti" biçimindedir.
+// ileti ajanın yazdığı "yayin: SONUÇ — ileti" açıklamasının son parçasıdır.
+func ileti(d github.DagitimDurumu) string {
+	_, s, _ := strings.Cut(d.Aciklama, " — ")
+	return s
+}
+
+// sonuc ajanın terfiden sonra yazdığı son durumdur.
 func sonuc(d github.DagitimDurumu) Hal {
-	_, ileti, _ := strings.Cut(d.Aciklama, " — ")
+	ileti := ileti(d)
 	switch {
 	case d.Durum == "success" && strings.HasPrefix(ileti, elleKurtarildi+gunluk.KurtarmaTamamlandi):
 		return ElleTamamlandi
@@ -274,7 +287,8 @@ func (i *Istemci) yayinPR(ctx context.Context, d github.Dagitim, k *Kayit, prlar
 	return nil
 }
 
-// Yaz raporu tek issue'ya yazar: iş akışının daha önce açtığı issue varsa metnini değiştirir, yoksa açar.
+// Yaz raporu tek issue'ya yazar: iş akışının daha önce açtığı issue varsa metnini değiştirir (kapatılmışsa
+// yeniden açar), yoksa yenisini açar.
 func (i *Istemci) Yaz(ctx context.Context, metin string) error {
 	const issuelar = politika.TamDepo + "/issues"
 	for s := 1; s <= enCokSayfa; s++ {
@@ -290,7 +304,7 @@ func (i *Istemci) Yaz(ctx context.Context, metin string) error {
 		}
 		for _, x := range sayfa {
 			if x.No > 0 && x.PR == nil && x.Yazan.Login == issueYazan && x.Yazan.Tur == "Bot" && strings.HasPrefix(x.Govde, isaret) {
-				return i.istek(ctx, http.MethodPatch, fmt.Sprintf("%s/%d", issuelar, x.No), map[string]any{"body": metin}, http.StatusOK, &struct{}{})
+				return i.istek(ctx, http.MethodPatch, fmt.Sprintf("%s/%d", issuelar, x.No), map[string]any{"body": metin, "state": "open"}, http.StatusOK, &struct{}{})
 			}
 		}
 		if len(sayfa) < sayfaBoyu {
