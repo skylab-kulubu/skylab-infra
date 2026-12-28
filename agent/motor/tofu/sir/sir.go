@@ -3,13 +3,17 @@
 //
 // Sınıflama izin listesiyle yapılır: bir değer ancak biçimi tanınıyorsa (sayı, kip, sözcük, düz adres …) temiz sayılır.
 // Sır biçimlerinden birine uymayan ama tanınmayan da bir değer "tanınmadı"dır; böylece listede olmayan bir biçim
-// sessizce geçmez. Biçime bakılarak bilinemeyen tek durum, sıradan bir ada verilmiş sözcük gibi bir paroladır.
+// sessizce geçmez. Yorum satırı da "#" soyularak sınıflanır.
+//
+// Biçime bakılarak bilinemeyenler, sıradan bir ada verilmişse temiz görünür: sözcük gibi ya da çok kısa bir parola, en
+// çok altı haneli bir sayı, okunabilir görünen küçük harfli bir dizi, tek harfli bayrağın değeri (-p X).
 package sir
 
 import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -39,7 +43,9 @@ var reBasvuru = regexp.MustCompile(`\$\{\{\s*vault\.[^{}\n]+\}\}`)
 var (
 	reSirAdi = regexp.MustCompile(`PASSWORD|PASSWD|PASSPHRASE|PASSCODE|PASS$|PAROLA|SIFRE|SECRET|TOKEN|CREDENTIAL|` +
 		`(API|ACCESS|PRIVATE|ENCRYPTION|ENCRYPT|SIGNING|SIGN|MASTER|ACCOUNT|SHARED|AUTH|SERVICE|DEPLOY|LICENSE|SSH|HMAC|AES|RSA|JWT|COOKIE)KEY|` +
-		`(^|_)(PASS|PWD|PW|PSK|PAT|KEYS?|SALT|PEPPER|HMAC|SIG|SIGNATURE|SAS|CREDS?|OTP|TOTP)[0-9]*(_|$)|(^|_)(AUTH|AUTHORIZATION)$`)
+		`(^|_)(PASS|PWD|PW|PSK|PAT|KEYS?|SALT|PEPPER|HMAC|SIG|SIGNATURE|SAS|CREDS?|OTP|TOTP|PIN)[0-9]*(_|$)|(^|_)(AUTH|AUTHORIZATION)$|` +
+		// Yalnız CODE yetmez: ülke, dil ve durum kodu sır değildir.
+		`(RECOVERY|BACKUP|ACCESS|INVITE|INVITATION|AUTH|VERIFICATION|VERIFY|LOGIN|SECURITY|UNLOCK|ACTIVATION|PAIRING|MFA)_?CODES?(_|$)`)
 
 	// Bilinen ayarlar: adın eki ve değerin biçimi birlikte aranır.
 	reKipAdi    = regexp.MustCompile(`_(MODE|ENABLED|DISABLED|REQUIRED|AUTH)$`)
@@ -52,6 +58,14 @@ var (
 	reDuzAdres  = regexp.MustCompile(`^https?://[^\s@?#;]+/token$`)
 	reSayiAdi   = regexp.MustCompile(`_(TTL|LIFETIME|EXPIRY|EXPIRES_IN|MAX_AGE|SECONDS|MINUTES|HOURS|LENGTH|SIZE|LIMIT)$|^MAX_[A-Z_]*TOKENS$`)
 	reSayiDegri = regexp.MustCompile(`^[0-9]{1,9}(ms|s|m|h|d)?$`)
+	// Şablon anahtarı bir addır: yalnız küçük harfli sözcükler, en az bir nokta (ör. basvuru.onay_iletisi).
+	reSablonAdi    = regexp.MustCompile(`_TEMPLATE_KEY$`)
+	reSablonDegeri = regexp.MustCompile(`^[a-z]{1,20}([_-][a-z]{1,20}){0,3}(\.[a-z]{1,20}([_-][a-z]{1,20}){0,3}){1,4}$`)
+	// "KEY" ile biten açık/kapalı ayarı: yalnız tam true ya da false (0, 1 ve on kısa bir anahtar da olabilir).
+	reAnahtarAdi  = regexp.MustCompile(`(^|_)KEY$`)
+	reDogruYanlis = regexp.MustCompile(`^(?i:true|false)$`)
+	// Değişken adı biçimi. Uymayan bir "ad", "=" taşıyan bir adresin ya da değerin parçası olabilir.
+	reOrtamAdi = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.-]*$`)
 )
 
 // Değer kuralları.
@@ -66,15 +80,24 @@ var (
 	// Yaygın kullanıcı adı: yalnız küçük harf. http dışı adreslerde parolasız bırakılabilir.
 	reKullaniciAdi = regexp.MustCompile(`^[a-z][a-z_-]{0,31}$`)
 
-	// Değerin içindeki "ad=değer" ve "ad: değer" çiftleri: sorgu (?token=…), bağlantı metni (;Password=…), JSON, YAML.
-	reCift = regexp.MustCompile(`(?i)(?:^|[^a-z0-9_.\-])([a-z][a-z0-9_.\- ]{0,63}?)["']?\s*[=:]+\s*(?:"([^"]*)"|'([^']*)'|([^\s"';&,})\]]+))`)
+	// Değerin içindeki "ad=değer" ve "ad: değer" çiftleri: sorgu (?token=…), bağlantı metni (;Password=…), JSON, YAML,
+	// komut satırı (--token=…, -Ddb.password=…).
+	reCift = regexp.MustCompile(`(?i)(?:^|[^a-z0-9_.çğıİöşü])([a-zçğıİöşü][a-z0-9_.çğıİöşü\- ]{0,63}?)["']?\s*[=:]+\s*(?:"([^"]*)"|'([^']*)'|([^\s"';&,})\]]+))`)
+
+	// Boşlukla ya da listede ayrı öğe olarak verilen bayrak: --password X, ["--password", "X"].
+	reBayrak = regexp.MustCompile(`(?i)(?:^|[\s"'\[,])--?([a-z][a-z0-9_.\-]{1,63})(?:\s+|["']\s*,\s*)["']?([^\s"',\]\-][^\s"',\]]*)`)
+	// Adı ve değeri ayrı alanlarda olan kayıt: {"name":"DB_PASSWORD","value":"X"}, iki sırayla da.
+	reAdDeger = regexp.MustCompile(`(?i)(?:^|[^a-z0-9_])(?:name|key|ad)["']?\s*[:=]\s*["']?([^\s"',;{}&]+)[^{}]{0,200}?[^a-z0-9_](?:value|deger|değer)["']?\s*[:=]\s*(?:"([^"]*)"|'([^']*)'|([^\s"',;{}&]+))`)
+	reDegerAd = regexp.MustCompile(`(?i)(?:^|[^a-z0-9_])(?:value|deger|değer)["']?\s*[:=]\s*(?:"([^"]*)"|'([^']*)'|([^\s"',;{}&]+))[^{}\n]{0,200}?[^a-z0-9_](?:name|key|ad)["']?\s*[:=]\s*["']?([^\s"',;{}&]+)`)
 
 	reKapi = regexp.MustCompile(`^[0-9]{2,5}(/|$)`)
 
 	// Bilinen token, anahtar ve parola özeti biçimleri.
 	reBilinenSir = regexp.MustCompile(`(?i)(^|[^a-z0-9])(gh[pousr]_[a-z0-9]|github_pat_|glpat-|hv[sbr]\.|eyj[a-z0-9_-]{6}|(akia|asia)[a-z0-9]{12}|` +
 		`xox[a-z]-|[srp]k_(live|test)_|sk-[a-z0-9]|aiza[a-z0-9_-]{20}|sg\.[a-z0-9_-]{10}|age-secret-key-|npm_[a-z0-9]{20}|dckr_pat_|whsec_)|` +
-		`-----begin [a-z ]*private|(bearer|basic)\s+[a-z0-9+/_.=-]{8}|\$(2[abxy]|argon2[a-z]*|apr1|1|5|6)\$|scram-sha-256\$`)
+		`-----begin [a-z ]*private|(bearer|basic)\s+[a-z0-9+/_.=-]{8}|\$(2[abxy]|argon2[a-z]*|apr1|1|5|6)\$|scram-sha-256\$|` +
+		// Boşluklu uygulama parolası: dört harflik dört öbek.
+		`^[a-z]{4}( [a-z]{4}){3}$`)
 )
 
 // Tanınan biçim kuralları.
@@ -85,7 +108,10 @@ var (
 	// Dokploy uygulama adının rastgele son eki.
 	reUygulamaAdi = regexp.MustCompile(`sky-lab-(?:production|sandbox)-[a-z0-9-]+-[a-z0-9]{6}(?:[^a-z0-9]|$)`)
 	// Bir sözcük, kısaltma ya da camelCase ad (sonunda en çok dört rakam) veya birimli bir sayı.
-	reTaninanParca = regexp.MustCompile(`^(?:(?:\p{Lu}?\p{Ll}{1,20}|\p{Lu}{1,20}|(?:\p{Lu}?\p{Ll}{2,20}){2,5}|[a-zA-Z]{1,3})[0-9]{0,4}|[0-9]{1,12}[A-Za-z]{0,3})$`)
+	reTaninanParca = regexp.MustCompile(`^(?:(?:\p{Lu}?\p{Ll}{1,16}|\p{Lu}{1,16}|\p{Lu}?\p{Ll}{2,16}(?:\p{Lu}\p{Ll}{2,16}){1,4}|[a-zA-Z]{1,3})[0-9]{0,4}|[0-9]{1,12}[A-Za-z]{0,3})$`)
+	reHarfDizisi   = regexp.MustCompile(`\p{Ll}+|\p{Lu}+`)
+	reUnsuzYigini  = regexp.MustCompile(`(?i)[bcdfghjklmnpqrstvwxzçğş]{5}`)
+	reUzunSayi     = regexp.MustCompile(`^[0-9]{7,}$`)
 	reSorguAdi     = regexp.MustCompile(`[?&]([^=&\s]*)`)
 )
 
@@ -124,11 +150,13 @@ func Sinifla(ad, deger string) Sinif {
 	return Temiz
 }
 
-// normalAd bir adı büyük harfe ve "_" ayracına çevirir: encryptionKey, encryption-key → ENCRYPTION_KEY.
+var turkceHarfler = strings.NewReplacer("ç", "c", "Ç", "C", "ğ", "g", "Ğ", "G", "ı", "i", "İ", "I", "ö", "o", "Ö", "O", "ş", "s", "Ş", "S", "ü", "u", "Ü", "U")
+
+// normalAd bir adı büyük harfe ve "_" ayracına çevirir: encryptionKey, encryption-key → ENCRYPTION_KEY, şifre → SIFRE.
 func normalAd(ad string) string {
 	var b strings.Builder
 	onceki := rune(0)
-	for _, r := range strings.TrimSpace(ad) {
+	for _, r := range turkceHarfler.Replace(strings.TrimSpace(ad)) {
 		kucuk := onceki >= 'a' && onceki <= 'z' || onceki >= '0' && onceki <= '9'
 		switch {
 		case r >= 'A' && r <= 'Z':
@@ -157,7 +185,9 @@ func bilinenAyar(ad, deger string) bool {
 	return reKipAdi.MatchString(ad) && reKipDegeri.MatchString(deger) ||
 		reDosyaAdi.MatchString(ad) && reDosyaYolu.MatchString(deger) ||
 		reAdresAdi.MatchString(ad) && reDuzAdres.MatchString(deger) ||
-		reSayiAdi.MatchString(ad) && reSayiDegri.MatchString(deger)
+		reSayiAdi.MatchString(ad) && reSayiDegri.MatchString(deger) ||
+		reSablonAdi.MatchString(ad) && reSablonDegeri.MatchString(deger) ||
+		reAnahtarAdi.MatchString(ad) && reDogruYanlis.MatchString(deger)
 }
 
 // duz bir parçanın başvuru dışında bir şey taşıyıp taşımadığını söyler.
@@ -176,8 +206,33 @@ func gomuluSir(s string, derinlik int) bool {
 		}
 	}
 	return slices.ContainsFunc(bicimler, func(x string) bool {
-		return reBilinenSir.MatchString(x) || kimlikliAdres(x) || sirCifti(x, derinlik)
+		return reBilinenSir.MatchString(x) || kimlikliAdres(x) || sirCifti(x, derinlik) || ayriDeger(x)
 	})
+}
+
+// ayriDeger adı ve değeri "=" ya da ":" ile bağlı olmayan sırları arar: boşluklu bayrak ve ad/değer kaydı.
+func ayriDeger(s string) bool {
+	for _, m := range reBayrak.FindAllStringSubmatch(s, -1) {
+		if sirDegeri(m[1], m[2]) {
+			return true
+		}
+	}
+	for _, m := range reAdDeger.FindAllStringSubmatch(s, -1) {
+		if sirDegeri(m[1], m[2]+m[3]+m[4]) {
+			return true
+		}
+	}
+	for _, m := range reDegerAd.FindAllStringSubmatch(s, -1) {
+		if sirDegeri(m[4], m[1]+m[2]+m[3]) {
+			return true
+		}
+	}
+	return false
+}
+
+// sirDegeri adı sır gibi olan bir çiftin gerçekten bir değer taşıyıp taşımadığını söyler.
+func sirDegeri(ad, deger string) bool {
+	return duz(deger) && deger != "null" && sirAdi(ad) && !bilinenAyar(ad, deger)
 }
 
 func kimlikliAdres(s string) bool {
@@ -222,7 +277,11 @@ func sirCifti(s string, derinlik int) bool {
 		ad := s[bas+m[2] : bas+m[3]]
 		// "//token-servisi:8080" bir ad ve değer değil, sunucu ve kapıdır.
 		sunucu := strings.HasSuffix(s[:bas+m[2]], "//") && reKapi.MatchString(deger)
-		if !sunucu && duz(deger) && deger != "null" && sirAdi(ad) && !bilinenAyar(ad, deger) {
+		if !sunucu && sirDegeri(ad, deger) {
+			return true
+		}
+		// Java sistem özelliği: -Dkey=…
+		if ek, ok := strings.CutPrefix(ad, "D"); ok && strings.HasSuffix(s[:bas+m[2]], "-") && sirDegeri(ek, deger) {
 			return true
 		}
 		if tirnakli && derinlik < 4 && gomuluSir(deger, derinlik+1) {
@@ -250,7 +309,17 @@ func taninan(s string) bool {
 	s = reUygulamaAdi.ReplaceAllString(s, " ")
 	s = strings.ReplaceAll(s, isaret, " ")
 	return !slices.ContainsFunc(strings.FieldsFunc(s, func(r rune) bool { return strings.ContainsRune(taninanIsaretler, r) }),
-		func(p string) bool { return !reTaninanParca.MatchString(p) })
+		func(p string) bool { return !reTaninanParca.MatchString(p) || rastgeleGibi(p) })
+}
+
+// rastgeleGibi biçimi sözcüğe ya da sayıya uyan bir parçanın rastgele üretilmiş görünüp görünmediğini söyler: uzun bir
+// harf dizisinde art arda beş ünsüz, ya da yuvarlak olmayan yedi ve daha çok haneli bir sayı.
+func rastgeleGibi(p string) bool {
+	if reUzunSayi.MatchString(p) {
+		n, err := strconv.ParseInt(p, 10, 64)
+		return err != nil || n%1000 != 0 && n%1024 != 0
+	}
+	return slices.ContainsFunc(reHarfDizisi.FindAllString(p, -1), func(h string) bool { return len(h) >= 8 && reUnsuzYigini.MatchString(h) })
 }
 
 var (
@@ -269,12 +338,20 @@ func AdYazilir(ad string) bool {
 }
 
 // Satir ortam metnindeki bir değişkendir. Ad boşsa satırlarda "=" yoktu (tırnaksız çok satırlı bir değerin devamı
-// olabilir).
-type Satir struct{ Ad, Deger string }
+// olabilir). Yorum, satırın "#" ile başladığını söyler; "#" soyulmuştur.
+type Satir struct {
+	Ad, Deger string
+	Yorum     bool
+}
 
 // Sinif satırın sınıfıdır.
 func (s Satir) Sinif() Sinif {
 	c := Sinifla(s.Ad, s.Deger)
+	if s.Ad != "" && !reOrtamAdi.MatchString(s.Ad) {
+		// Ad değişken adına benzemiyor: "=" bir adresin ya da değerin içinde olabilir. Satır bütün olarak da sınıflanır
+		// ve hiçbir durumda temiz sayılmaz.
+		return max(c, Sinifla("", s.Ad+"="+s.Deger), Taninmadi)
+	}
 	if c == Temiz && (s.Ad == "" || !taninan(s.Ad)) {
 		// Adı olmayan ya da ada benzemeyen satır: bir değerin parçası olabilir.
 		return Taninmadi
@@ -282,7 +359,7 @@ func (s Satir) Sinif() Sinif {
 	return c
 }
 
-// Satirlar ortam metnini değişkenlere ayırır. Boş satır ve yorum atlanır; tırnaklı değer birden çok satıra yayılabilir.
+// Satirlar ortam metnini değişkenlere ayırır. Boş satır atlanır, yorum satırı işaretlenir; tırnaklı değer birden çok satıra yayılabilir.
 // Tırnağı kapanmayan değer tek satır sayılır, sonraki değişkenleri yutamaz.
 func Satirlar(metin string) []Satir {
 	var l []Satir
@@ -290,8 +367,13 @@ func Satirlar(metin string) []Satir {
 	devam := false
 	for i := 0; i < len(satirlar); i++ {
 		s := strings.TrimSpace(satirlar[i])
-		if s == "" || strings.HasPrefix(s, "#") {
+		if s == "" {
 			devam = false
+			continue
+		}
+		if strings.HasPrefix(s, "#") {
+			devam = false
+			l = append(l, yorum(strings.TrimSpace(strings.TrimLeft(s, "# \t"))))
 			continue
 		}
 		ad, deger, ok := strings.Cut(s, "=")
@@ -326,6 +408,15 @@ func Satirlar(metin string) []Satir {
 		l = append(l, Satir{Ad: ad, Deger: strings.TrimSpace(strings.Trim(deger, "\"'`"))})
 	}
 	return l
+}
+
+// yorum "#" soyulmuş bir satırı tek başına ayırır: tırnağı sonraki satırlara yayılmaz.
+func yorum(s string) Satir {
+	ad, deger, ok := strings.Cut(s, "=")
+	if ad = strings.TrimSpace(strings.TrimPrefix(ad, "export ")); !ok || !reOrtamAdi.MatchString(ad) {
+		return Satir{Deger: s, Yorum: true}
+	}
+	return Satir{Ad: ad, Deger: strings.TrimSpace(strings.Trim(strings.TrimSpace(deger), "\"'`")), Yorum: true}
 }
 
 // kapanis kaçışsız ilk kapanış tırnağının yeridir; yoksa -1.

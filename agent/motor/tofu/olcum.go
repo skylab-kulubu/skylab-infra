@@ -89,7 +89,9 @@ type OlcumRaporu struct {
 	SirAdlari []SirAdi `json:"sir_adlari"`
 	// Taninmayan: ne sır ne ayar biçimi tanınan satırların yeri ve değişken adı (değer yok). Boş değilse "düz sır yok"
 	// sonucu bu satırlar için kanıt değildir.
-	Taninmayan       []SirAdi          `json:"taninmayan"`
+	Taninmayan []SirAdi `json:"taninmayan"`
+	// AtlananYorum: düz sır görünmediği için listelere girmeyen yorum satırlarının sayısı.
+	AtlananYorum     int               `json:"atlanan_yorum"`
 	ReddedilenIstek  int64             `json:"reddedilen_istek"`
 	KaynakUygulamasi map[string]string `json:"kaynak_uygulama"`
 }
@@ -101,6 +103,8 @@ type SirAdi struct {
 	Alan  string `json:"alan"`
 	Ad    string `json:"ad"`
 	Durum string `json:"durum"`
+	// Yorum: satır "#" ile kapatılmış; değer yine de Dokploy'da açık durur.
+	Yorum bool `json:"yorum,omitempty"`
 }
 
 type hedef struct {
@@ -742,11 +746,16 @@ func (o *Olcum) duzSirSay(uygulama string, tam map[string]any, r *OlcumRaporu) {
 	for _, alan := range []string{"env", "buildArgs", "buildSecrets", "previewEnv", "previewBuildArgs", "previewBuildSecrets"} {
 		metin, _ := tam[alan].(string)
 		for _, satir := range sir.Satirlar(metin) {
-			x := SirAdi{Yer: uygulama, Alan: alan, Ad: "(ad basılmadı)"}
+			x := SirAdi{Yer: uygulama, Alan: alan, Ad: "(ad basılmadı)", Yorum: satir.Yorum}
 			if sir.AdYazilir(satir.Ad) {
 				x.Ad = satir.Ad
 			}
-			switch satir.Sinif() {
+			sinif := satir.Sinif()
+			if satir.Yorum && sinif != sir.Duz {
+				r.AtlananYorum++
+				continue
+			}
+			switch sinif {
 			case sir.Temiz, sir.Basvuru:
 			case sir.Ayar:
 				x.Durum = "ayar"
@@ -823,13 +832,18 @@ func (o *Olcum) yaz(r OlcumRaporu) error {
 		fmt.Fprintf(w, "DÜZ SIR %s: %d satır\n", a, r.DuzSir[a])
 	}
 	for _, x := range r.SirAdlari {
-		fmt.Fprintf(w, "SIR GİBİ AD %s %s: %s (%s)\n", x.Yer, x.Alan, x.Ad, x.Durum)
+		yorum := ""
+		if x.Yorum {
+			yorum = ", yorum satırı"
+		}
+		fmt.Fprintf(w, "SIR GİBİ AD %s %s: %s (%s%s)\n", x.Yer, x.Alan, x.Ad, x.Durum, yorum)
 	}
 	fmt.Fprintf(w, "DÜZ SIR TOPLAM: %d satır (değer basılmadı)\n", duz)
 	for _, x := range r.Taninmayan {
 		fmt.Fprintf(w, "TANINMADI %s %s: %s\n", x.Yer, x.Alan, x.Ad)
 	}
 	fmt.Fprintf(w, "TANINMAYAN TOPLAM: %d satır (sır olup olmadığı biçiminden anlaşılmadı, değer basılmadı)\n", len(r.Taninmayan))
+	fmt.Fprintf(w, "ATLANAN YORUM: %d satır (düz sır görünmedi)\n", r.AtlananYorum)
 	fmt.Fprintf(w, "VEKİL REDDETTİ: %d istek (planda yazma ya da izinsiz okuma)\n", r.ReddedilenIstek)
 	for _, h := range r.Haric {
 		fmt.Fprintf(w, "DIŞARIDA %s\n", h)

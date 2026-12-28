@@ -64,7 +64,7 @@ func TestDuzSirSay(t *testing.T) {
 	r := yeniOlcumRaporu()
 	(&Olcum{}).duzSirSay("uyg", map[string]any{
 		"env": strings.Join([]string{
-			"DB_PASSWORD=gizli-deger", "API_TOKEN=${{vault.kv/gizli-yol#gizli-alan}}", "# SECRET=yorum", "NORMAL=1", "JWT_SECRET='gizli-deger'", "BOS_TOKEN=",
+			"DB_PASSWORD=gizli-deger", "API_TOKEN=${{vault.kv/gizli-yol#gizli-alan}}", "# SECRET=gizli-deger", "#DB_PASSWORD=gizli-deger", "# olagan aciklama", "NORMAL=1", "JWT_SECRET='gizli-deger'", "BOS_TOKEN=",
 			"V1_TOKEN_AUDIENCE_MODE=log", "ENCRYPTION_KEY=gizli-deger", "S3_ACCESS_KEY=gizli-deger",
 			"DEPO_URL=https://gizlideger@example.org/y", "KANCA_URL=https://x.example.org/y?token=gizli-deger", "BAGLANTI_METNI=Server=db;Password=gizli-deger",
 			"OZEL_AYAR=x7Kp9QzR4vLm",
@@ -73,16 +73,20 @@ func TestDuzSirSay(t *testing.T) {
 		}, "\n"),
 		"buildArgs": "NPM_TOKEN=x",
 	}, &r)
-	if r.DuzSir["uyg env"] != 8 || r.DuzSir["uyg buildArgs"] != 1 || len(r.DuzSir) != 2 {
+	if r.DuzSir["uyg env"] != 10 || r.AtlananYorum != 1 || r.DuzSir["uyg buildArgs"] != 1 || len(r.DuzSir) != 2 {
 		t.Fatalf("%v", r.DuzSir)
 	}
 	yaz := func(l []SirAdi) (adlar []string) {
 		for _, x := range l {
-			adlar = append(adlar, x.Yer+" "+x.Alan+" "+x.Ad+" "+x.Durum)
+			ek := ""
+			if x.Yorum {
+				ek = " yorum"
+			}
+			adlar = append(adlar, x.Yer+" "+x.Alan+" "+x.Ad+" "+x.Durum+ek)
 		}
 		return adlar
 	}
-	want := []string{"uyg env DB_PASSWORD bak", "uyg env JWT_SECRET bak", "uyg env V1_TOKEN_AUDIENCE_MODE ayar", "uyg env ENCRYPTION_KEY bak",
+	want := []string{"uyg env DB_PASSWORD bak", "uyg env SECRET bak yorum", "uyg env DB_PASSWORD bak yorum", "uyg env JWT_SECRET bak", "uyg env V1_TOKEN_AUDIENCE_MODE ayar", "uyg env ENCRYPTION_KEY bak",
 		"uyg env S3_ACCESS_KEY bak", "uyg env DEPO_URL bak", "uyg env KANCA_URL bak", "uyg env BAGLANTI_METNI bak", "uyg env (ad basılmadı) bak", "uyg buildArgs NPM_TOKEN bak"}
 	if adlar := yaz(r.SirAdlari); !slices.Equal(adlar, want) {
 		t.Fatalf("adlar %v, beklenen %v", adlar, want)
@@ -107,7 +111,7 @@ func TestDuzSirSay(t *testing.T) {
 			}
 		}
 	}
-	for _, x := range []string{"DÜZ SIR TOPLAM: 9 satır", "TANINMADI uyg env: OZEL_AYAR", "TANINMAYAN TOPLAM: 2 satır"} {
+	for _, x := range []string{"DÜZ SIR TOPLAM: 11 satır", "DB_PASSWORD (bak, yorum satırı)", "ATLANAN YORUM: 1 satır", "TANINMADI uyg env: OZEL_AYAR", "TANINMAYAN TOPLAM: 2 satır"} {
 		if !strings.Contains(cikti.String(), x) {
 			t.Errorf("çıktıda %q yok:\n%s", x, cikti.String())
 		}

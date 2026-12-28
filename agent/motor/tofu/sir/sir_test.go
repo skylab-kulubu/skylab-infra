@@ -98,6 +98,43 @@ func TestSinifla(t *testing.T) {
 		{"DATABASE_URL", "postgres://app:${{vault.kv/a#x}}@db:5432/x?sslmode=disable", Temiz},
 		{"AYAR", `{"host":"db","password":"${{vault.kv/a#x}}"}`, Temiz},
 		{"BAGLANTI", "Server=db;Password=${{vault.kv/a#x}}", Temiz},
+		// Komut satırı.
+		{"JAVA_OPTS", "-Xmx512m -Ddb.password=gizli", Duz},
+		{"JAVA_OPTS", "-Dkey=gizli", Duz},
+		{"ARGS", "--token=gizli", Duz},
+		{"ARGS", "--port 80 --password gizli", Duz},
+		{"ARGS", "--PASSWORD gizli", Duz},
+		{"ARGS", `["--password", "gizli"]`, Duz},
+		{"ARGS", "--password ${{vault.kv/a#x}}", Temiz},
+		{"ARGS", "--port 80 --host db", Temiz},
+		// Adı ve değeri ayrı alanlarda.
+		{"AYAR", `[{"name":"PORT","value":"80"},{"name":"DB_PASSWORD","value":"gizli"}]`, Duz},
+		{"AYAR", `[{"value":"gizli","name":"DB_PASSWORD"}]`, Duz},
+		{"AYAR", "- name: DB_PASSWORD\n  value: gizli", Duz},
+		{"AYAR", `[{"name":"DB_PASSWORD","value":"${{vault.kv/a#x}}"},{"name":"PORT","value":"80"}]`, Temiz},
+		// Kısa ve Türkçe adlar.
+		{"ADMIN_PIN", "1234", Duz},
+		{"RECOVERY_CODE", "gizli", Duz},
+		{"COUNTRY_CODE", "TR", Temiz},
+		{"DB_ŞİFRE", "gizli", Duz},
+		{"db_şifre", "gizli", Duz},
+		{"PAROLA", "gizli", Duz},
+		{"AYAR", `{"şifre":"gizli"}`, Duz},
+		// Şablon anahtarı ve açık/kapalı anahtarı ayardır; öbür her değer sır sayılır.
+		{"ONAY_TEMPLATE_KEY", "basvuru.onay_iletisi", Ayar},
+		{"ONAY_TEMPLATE_KEY", "gizlideger", Duz},
+		{"ONAY_TEMPLATE_KEY", "a1b2.c3d4", Duz},
+		{"ENCRYPTION_KEY", "basvuru.onay", Duz},
+		{"USE_KEY", "true", Ayar},
+		{"USE_KEY", "1", Duz},
+		{"USE_KEY", "truegizli", Duz},
+		// Sıradan adda rastgele görünen değer.
+		{"DEGER", "abcd efgh ijkl mnop", Duz},
+		{"DEGER", "qwrtpsdfghjklzxcvbnm", Taninmadi},
+		{"DEGER", strings.Repeat("abeci", 8), Taninmadi},
+		{"DEGER", "482915730264", Taninmadi},
+		{"BOYUT", "268435456", Temiz},
+		{"SURE", "30000000000", Temiz},
 		// Başvurunun yanındaki düz sır gizlenemez.
 		{"API_TOKEN", "${{vault.kv/a#x}}gizli", Duz},
 		{"DATABASE_URL", "postgres://u:${{vault.kv/a#x}}@db/x?password=gizli", Duz},
@@ -134,7 +171,9 @@ func TestSinifla(t *testing.T) {
 
 func TestSatirlar(t *testing.T) {
 	metin := strings.Join([]string{
-		"# SECRET=yorum", "", "NORMAL=1", "export NPM_TOKEN=x",
+		"# olagan aciklama", "#DB_PASSWORD=gizli", "", "NORMAL=1", "export NPM_TOKEN=x",
+		// "=" adresin içinde; "А" Kiril harfi.
+		"postgres://app:gizli@db/x?sslmode=disable", "https://x.example.org/?page=1", "DB_PАSSWORD=duz",
 		`AYAR="host: db`, `password: gizli"`,
 		`JSON='{`, `  "token": "gizli"`, `}'`,
 		// Kapanmayan tırnak sonraki değişkeni yutmaz.
@@ -144,15 +183,17 @@ func TestSatirlar(t *testing.T) {
 		"SON=1\r",
 	}, "\n")
 	type k struct {
-		ad string
-		s  Sinif
+		ad    string
+		s     Sinif
+		yorum bool
 	}
 	var l []k
 	for _, s := range Satirlar(metin) {
-		l = append(l, k{s.Ad, s.Sinif()})
+		l = append(l, k{s.Ad, s.Sinif(), s.Yorum})
 	}
-	want := []k{{"NORMAL", Temiz}, {"NPM_TOKEN", Duz}, {"AYAR", Duz}, {"JSON", Duz}, {"ACIK", Temiz}, {"DB_PASSWORD", Duz},
-		{"KACISLI", Taninmadi}, {"EKLI", Duz}, {"ANAHTAR", Duz}, {"", Taninmadi}, {"abcQ9x+/Zk", Taninmadi}, {"", Taninmadi}, {"SON", Temiz}}
+	want := []k{{"", Taninmadi, true}, {"DB_PASSWORD", Duz, true}, {"NORMAL", Temiz, false}, {"NPM_TOKEN", Duz, false},
+		{"postgres://app:gizli@db/x?sslmode", Duz, false}, {"https://x.example.org/?page", Taninmadi, false}, {"DB_PАSSWORD", Taninmadi, false}, {"AYAR", Duz, false}, {"JSON", Duz, false}, {"ACIK", Temiz, false}, {"DB_PASSWORD", Duz, false},
+		{"KACISLI", Taninmadi, false}, {"EKLI", Duz, false}, {"ANAHTAR", Duz, false}, {"", Taninmadi, false}, {"abcQ9x+/Zk", Taninmadi, false}, {"", Taninmadi, false}, {"SON", Temiz, false}}
 	if !slices.Equal(l, want) {
 		t.Fatalf("satırlar\n%v\nbeklenen\n%v", l, want)
 	}
