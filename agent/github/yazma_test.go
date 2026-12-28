@@ -49,6 +49,24 @@ func TestHazirlikTamamYaz(t *testing.T) {
 	}
 }
 
+// Ayar iş akışı açıklamayı ^plan [0-9a-f]{64}$ ile okur.
+func TestPlanOzetiYaz(t *testing.T) {
+	gh := sahtegithub.Yeni(t)
+	i := &Istemci{Taban: gh.URL, Sahip: "o", Depo: "r"}
+	ozet := strings.Repeat("0a", 32)
+	for _, yanlis := range []string{"", ozet[1:], ozet + "\n", strings.ToUpper(ozet), "x" + ozet[1:]} {
+		if err := i.PlanOzetiYaz(t.Context(), 5, yanlis); err == nil {
+			t.Errorf("%q yazıldı", yanlis)
+		}
+	}
+	if err := i.PlanOzetiYaz(t.Context(), 5, ozet); err != nil {
+		t.Fatal(err)
+	}
+	if len(gh.YazimGovdeleri) != 1 || gh.YazimGovdeleri[0] != `{"auto_inactive":false,"description":"plan `+ozet+`","state":"success"}` {
+		t.Fatalf("%v", gh.YazimGovdeleri)
+	}
+}
+
 func TestCanliIzinleri(t *testing.T) {
 	c := CanliIzinleri()
 	yazan := map[string]string{}

@@ -4,11 +4,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/skylab-kulubu/skylab-infra/agent/politika"
+	"github.com/skylab-kulubu/skylab-infra/agent/rapor"
 )
 
 func yeniGunluk(t *testing.T) (*Gunluk, *time.Time) {
@@ -160,11 +162,18 @@ func TestAyarPlani(t *testing.T) {
 	if _, _, ok, _ := g.AyarPlani(1, 1); ok {
 		t.Fatal("yokken var")
 	}
-	if err := g.AyarPlaniYaz(1, 1, "abc"); err != nil {
+	p := AyarPlanKaydi{Ozet: "abc", Motorlar: []MotorPlani{{"tofu", "def", true}}, Satirlar: []rapor.Satir{rapor.Yeni("plan", "tofu", rapor.Bilgi, "değişir")}}
+	if err := g.AyarPlaniYaz(1, 1, p); err != nil {
 		t.Fatal(err)
 	}
-	if err := g.AyarPlaniYaz(1, 1, "baska"); !errors.Is(err, ErrIslenmis) {
+	if err := g.AyarPlaniYaz(1, 1, AyarPlanKaydi{Ozet: "baska"}); !errors.Is(err, ErrIslenmis) {
 		t.Fatal("ayar planı üstüne yazıldı")
+	}
+	if l, _ := filepath.Glob(filepath.Join(g.Kok, "ayar-plan", "*")); len(l) != 1 {
+		t.Fatalf("geçici dosya kaldı: %v", l)
+	}
+	if o, _, err := g.AyarPlaniOku(1, 1); err != nil || !slices.Equal(o.Motorlar, p.Motorlar) || !slices.Equal(o.Satirlar, p.Satirlar) {
+		t.Fatalf("motorlar ve satırlar: %+v %v", o, err)
 	}
 	o, z, ok, err := g.AyarPlani(1, 1)
 	if !ok || err != nil || o != "abc" || !z.Equal(time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)) {

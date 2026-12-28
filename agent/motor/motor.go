@@ -34,17 +34,29 @@ type Plan struct {
 	Satirlar []rapor.Satir
 	// Bos: değişiklik yok.
 	Bos bool
+	// Durdu: canlıda motorun kendi başına gidermeyeceği bir fark var; Satirlar nedenini söyler. Böyle bir plan uygulanmaz.
+	// Hata değildir: aynı commit'in öteki motorlarının planı yine onaya gider.
+	Durdu bool
+	// Kapali: motor bu ajanda açılmamış; plan canlıya bakmadı, hiçbir şey uygulanmaz.
+	Kapali bool
 }
 
-// Ozet planın sha256'sıdır (motor adı + boş mu + ham plan). Onaylanan plan ile onaydan sonra yeniden hesaplanan plan bu özetle
+// ErrDurdu Uygula'nın hiçbir şey yazmadan durduğunu söyler (hatanın içinde sarılıdır). Başka her hata yazımın yarım
+// kalmış olabileceği anlamına gelir.
+var ErrDurdu = errors.New("motor durdu; hiçbir şey yazılmadı")
+
+// Ozet planın sha256'sıdır (motor adı + boş mu, durdu mu + ham plan). Onaylanan plan ile onaydan sonra yeniden hesaplanan plan bu özetle
 // karşılaştırılır; aynı değilse uygulanmaz (canlı arada değişti; yeni onay gerekir).
 func (p Plan) Ozet() string {
 	h := sha256.New()
 	h.Write([]byte(p.Motor))
 	h.Write([]byte{0})
-	if p.Bos {
+	switch {
+	case p.Durdu:
+		h.Write([]byte{'k'})
+	case p.Bos:
 		h.Write([]byte{'b'})
-	} else {
+	default:
 		h.Write([]byte{'d'})
 	}
 	h.Write(p.Ham)

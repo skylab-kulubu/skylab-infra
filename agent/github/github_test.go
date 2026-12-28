@@ -12,6 +12,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -218,6 +219,29 @@ func TestIlkEbeveynde(t *testing.T) {
 		if err != nil || got != d.bek {
 			t.Errorf("%s sınır %d: %v %v", d.sha[36:], d.sinir, got, err)
 		}
+	}
+}
+
+func TestSonDegisim(t *testing.T) {
+	yanit, sorgu := "", ""
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sorgu = r.URL.Path + "?" + r.URL.Query().Encode()
+		if yanit == "" {
+			w.WriteHeader(http.StatusBadGateway)
+		}
+		_, _ = io.WriteString(w, yanit)
+	}))
+	defer s.Close()
+	i := &Istemci{Taban: s.URL, Sahip: "skylab-kulubu", Depo: "skylab-infra"}
+	for y, bek := range map[string]string{`[{"sha":"abc"}]`: "abc", `[]`: "", "": ""} {
+		yanit = y
+		got, err := i.SonDegisim(t.Context(), "def", "rabbitmq/users.json")
+		if got != bek || (err != nil) != (y == "") {
+			t.Errorf("%q: %q %v", y, got, err)
+		}
+	}
+	if sorgu != "/repos/skylab-kulubu/skylab-infra/commits?path=rabbitmq%2Fusers.json&per_page=1&sha=def" {
+		t.Errorf("sorgu %s", sorgu)
 	}
 }
 

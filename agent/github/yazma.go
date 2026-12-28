@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -53,6 +54,17 @@ func (i *Istemci) DurumYaz(ctx context.Context, id int64, durum string, s rapor.
 		return errors.New("bilinmeyen dağıtım durumu")
 	}
 	return i.durumYaz(ctx, id, durum, rapor.DurumAciklamasi(temizSatir(s)))
+}
+
+var rePlanOzeti = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// PlanOzetiYaz plan kaydını, açıklamasında ayar planının tam özetiyle kapatır; ayar iş akışı özeti buradan okuyup ayar
+// kaydına koyar. DurumYaz 64 haneyi uzun tek parça diye gizler.
+func (i *Istemci) PlanOzetiYaz(ctx context.Context, id int64, ozet string) error {
+	if !rePlanOzeti.MatchString(ozet) {
+		return errors.New("plan özeti geçersiz")
+	}
+	return i.durumYaz(ctx, id, "success", "plan "+ozet)
 }
 
 func (i *Istemci) durumYaz(ctx context.Context, id int64, durum, aciklama string) error {

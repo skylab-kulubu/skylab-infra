@@ -67,6 +67,9 @@ func TestKayitVeOzet(t *testing.T) {
 	if (Plan{Motor: "a", Bos: true}).Ozet() == (Plan{Motor: "a"}).Ozet() {
 		t.Fatal("boş olma özete girmiyor")
 	}
+	if d := (Plan{Motor: "a", Durdu: true}).Ozet(); d == (Plan{Motor: "a"}).Ozet() || d == (Plan{Motor: "a", Bos: true}).Ozet() {
+		t.Fatal("durmuş olma özete girmiyor")
+	}
 	if a.uyg != 0 || b.uyg != 0 {
 		t.Fatal("planlama uyguladı")
 	}

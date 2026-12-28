@@ -1,0 +1,54 @@
+name: RabbitMQ
+
+# RabbitMQ motoru ve depodaki tanımlar, production'daki sürümde iki gerçek broker'da (sandbox ve production kılığında): boş
+# broker'a uygulanır, plan boşalır, genişler, siler ve sapmada durur. Broker'lar yalnız bu koşunun içinde yaşar.
+# Tanımların kendi denetimi ve sahte broker'lı testler Go iş akışında her PR'da koşar.
+on:
+  pull_request:
+    branches: [main]
+    paths: &yollar
+      - rabbitmq/**
+      - agent/motor/rabbitmq/**
+      - agent/motor/motor.go
+      - go.mod
+      - .github/workflows/rabbitmq.yml
+  push:
+    branches: [main]
+    paths: *yollar
+
+permissions: {}
+
+concurrency:
+  group: rabbitmq-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  motor:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: İki gerçek broker'da plan, uygulama ve durma
+        env:
+          IMAJ: rabbitmq:4.3.6-management-alpine@sha256:3505b6096cdbc083bcc363e74366f575ecd0c1a55be4dadcbc60fa08e34647e1
+        run: |
+          set -euo pipefail
+          for o in sandbox production; do
+            # Kabın adı değil, Swarm servis etiketi aranır.
+            docker run -d --name "rabbitmq-$o" --hostname "rabbitmq-$o" --label "com.docker.swarm.service.name=sky-lab-$o-rabbitmq-deneme" "$IMAJ" >/dev/null
+          done
+          for o in sandbox production; do
+            for _ in $(seq 1 60); do docker exec -u rabbitmq "rabbitmq-$o" rabbitmqctl -q await_startup --timeout 5 >/dev/null 2>&1 && break; sleep 2; done
+            docker exec -u rabbitmq "rabbitmq-$o" rabbitmqctl -q await_startup
+          done
+          go test -tags tumlesik -count=1 -run Tumlesik -v ./agent/motor/rabbitmq/

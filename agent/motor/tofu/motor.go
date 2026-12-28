@@ -68,6 +68,8 @@ type Motor struct {
 	mu         sync.Mutex
 	araclar    *arac.Araclar
 	temizlendi bool
+	// yedekBakildi YedekTazele'nin state'e son baktığı andır.
+	yedekBakildi time.Time
 }
 
 var _ motor.Motor = (*Motor)(nil)
@@ -236,6 +238,8 @@ func (m *Motor) Uygula(ctx context.Context, g motor.Girdi, p motor.Plan) error {
 	}
 	defer k.bitir()
 	s, err := k.kos(ctx, "apply", "-input=false", "-no-color", "-lock-timeout=120s", filepath.Join(k.calisma, "onaylanan.tfplan"))
+	// Düşen uygulama da bir kısmını yazmış ve state'i değiştirmiş olabilir.
+	m.yedekTazele(ctx)
 	if err != nil {
 		return err
 	}
@@ -245,7 +249,6 @@ func (m *Motor) Uygula(ctx context.Context, g motor.Girdi, p motor.Plan) error {
 		m.gunluk("apply çıkış %d: %s", s.Kod, kisalt(s.Hata))
 		return fmt.Errorf("tofu apply çıkış kodu %d", s.Kod)
 	}
-	m.yedekle(ctx)
 	k.bitir()
 	// Geri okuma: uygulamadan sonra plan boş olmalı (yalnız okuma).
 	k2, err := m.hazirla(ctx, g, true, nil)
@@ -544,7 +547,7 @@ func yazAtomik(hedef string, b []byte) error {
 }
 
 // yedekle şifreli state'in kopyasını yedek kovasına koyar. Düşmesi uygulamayı başarısız yapmaz (state sunucuda
-// durur), ama tam günlüğe yazılır ve bir sonraki planda yeniden denenir.
+// durur), ama tam günlüğe yazılır ve yeniden denenir (YedekTazele).
 func (m *Motor) yedekle(ctx context.Context) {
 	if m.Yedek == nil {
 		return
@@ -559,15 +562,15 @@ func (m *Motor) yedekle(ctx context.Context) {
 		return
 	}
 	// Yüklenen, denetlenen baytların ajan dizinindeki kopyasıdır (yalıtımlı dizindeki dosya arada değişemez).
-	s := sha256.Sum256(b)
-	ad := fmt.Sprintf("%s/%s/%s-%s.tfstate", m.Kok.Ad, m.simdi().UTC().Format("2006-01-02"),
-		m.simdi().UTC().Format("150405Z"), hex.EncodeToString(s[:])[:12])
+	ad := fmt.Sprintf("%s/%s/%s%s", m.Kok.Ad, m.simdi().UTC().Format("2006-01-02"), m.simdi().UTC().Format("150405Z"), yedekSonu(b))
 	gecici := filepath.Join(m.State, "yedek-gecici.tfstate")
 	if err := yazAtomik(gecici, b); err != nil {
 		m.gunluk("yedek: geçici kopya yazılamadı: %v", err)
 		return
 	}
 	defer os.Remove(gecici)
+	ctx, birak := context.WithTimeout(ctx, yedekSuresi)
+	defer birak()
 	if err := m.Yedek.Yukle(ctx, gecici, ad); err != nil {
 		m.gunluk("yedek: yüklenemedi: %v", err)
 		return
@@ -575,9 +578,32 @@ func (m *Motor) yedekle(ctx context.Context) {
 	_ = yazAtomik(filepath.Join(m.State, "son-yedek"), []byte(m.simdi().UTC().Format(time.RFC3339)+" "+ad+"\n"))
 }
 
-// yedekTazeleme: yedek kovası eski kopyaları siler; state değişmese de en az bu sıklıkta yeni kopya konur.
-const yedekTazeleme = 7 * 24 * time.Hour
+// yedekSonu nesne adının state'in özetini taşıyan sonudur; son-yedek dosyasındaki ad bununla karşılaştırılır.
+func yedekSonu(b []byte) string {
+	s := sha256.Sum256(b)
+	return "-" + hex.EncodeToString(s[:])[:12] + ".tfstate"
+}
 
+const (
+	// yedekTazeleme: yedek kovası eski kopyaları siler; state değişmese de en az bu sıklıkta yeni kopya konur.
+	yedekTazeleme = 7 * 24 * time.Hour
+	// yedekAraligi: ajan her turda sorar; state'e bu sıklıkta bakılır, düşen yükleme bu sıklıkta yeniden denenir.
+	yedekAraligi = 10 * time.Minute
+	yedekSuresi  = 5 * time.Minute
+)
+
+// YedekTazele ajanın her turunda çağrılır: düşen yedek sonraki ayar değişikliğini beklemez.
+func (m *Motor) YedekTazele(ctx context.Context) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.simdi().Sub(m.yedekBakildi) < yedekAraligi {
+		return
+	}
+	m.yedekBakildi = m.simdi()
+	m.yedekTazele(ctx)
+}
+
+// yedekTazele state'i son yedekten farklıysa hemen, aynıysa yedekTazeleme dolunca kopyalar.
 func (m *Motor) yedekTazele(ctx context.Context) {
 	if m.Yedek == nil {
 		return
@@ -585,8 +611,13 @@ func (m *Motor) yedekTazele(ctx context.Context) {
 	if _, err := os.Lstat(m.statePath()); err != nil {
 		return
 	}
-	if fi, err := os.Lstat(filepath.Join(m.State, "son-yedek")); err == nil && m.simdi().Sub(fi.ModTime()) < yedekTazeleme {
-		return
+	son := filepath.Join(m.State, "son-yedek")
+	if fi, err := os.Lstat(son); err == nil && m.simdi().Sub(fi.ModTime()) < yedekTazeleme {
+		kayit, err := guvenliOku(son)
+		state, err2 := guvenliOku(m.statePath())
+		if err == nil && err2 == nil && strings.HasSuffix(string(kayit), yedekSonu(state)+"\n") {
+			return
+		}
 	}
 	m.yedekle(ctx)
 }
