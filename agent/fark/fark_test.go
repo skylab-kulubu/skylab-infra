@@ -195,6 +195,28 @@ func TestOkunamayanKaynak(t *testing.T) {
 	}
 }
 
+// Yazım öğleden önceki son denemenin sınırını aşsa da okunamayan kaynak ya postalanır ya yeniden denenir.
+func TestYazimSaatSinirinda(t *testing.T) {
+	d := yeniDunya(t)
+	d.hata["a"] = errors.New("yok")
+	d.Defter = yavasDefter{d.defter, func() { d.saat = sabah.Add(4*time.Hour + 15*time.Second) }}
+	d.saat = sabah.Add(4*time.Hour - 15*time.Second)
+	d.bak()
+	if len(d.posta.konular) == 0 && d.d.Sonraki.After(sabah.Add(5*time.Hour)) {
+		t.Fatalf("okunamayan kaynak o gün ne postalandı ne yeniden denenecek: %s", d.d.Sonraki)
+	}
+}
+
+type yavasDefter struct {
+	*defter
+	bekle func()
+}
+
+func (y yavasDefter) AcikIssuelar(ctx context.Context) (map[string]int64, error) {
+	y.bekle()
+	return y.defter.AcikIssuelar(ctx)
+}
+
 func TestKapaliKaynak(t *testing.T) {
 	d := yeniDunya(t)
 	d.sonuc["a"] = Sonuc{Durum: Kapali, Neden: "motor yok"}
@@ -210,7 +232,14 @@ func TestKapaliKaynak(t *testing.T) {
 	}
 	d.hata["a"] = nil
 	d.gece(3)
+	if len(d.posta.konular) != 1 {
+		t.Fatal("bir kez okunamayan kapalı kaynağın yine kapalı olması haber sayıldı")
+	}
+	d.sonuc["a"] = Sonuc{Durum: FarkYok}
 	d.gece(4)
+	d.sonuc["a"] = Sonuc{Durum: Kapali, Neden: "motor yok"}
+	d.gece(5)
+	d.gece(6)
 	if len(d.posta.konular) != 2 || !strings.Contains(d.posta.govde[1], "fark a: ATLANDI — kapalı: motor yok") {
 		t.Fatalf("açık kaynağın kapanması bir kez bildirilmeli: %v", d.posta.govde)
 	}
@@ -360,7 +389,7 @@ func TestPostadanSonraOlum(t *testing.T) {
 	d := yeniDunya(t)
 	d.sonuc["a"] = farkli("x")
 	d.saat = sabah
-	d.Toplayici.isle(t.Context(), []Sonuc{d.sonuc["a"], d.sonuc["b"]})
+	d.Toplayici.isle(t.Context(), sabah, []Sonuc{d.sonuc["a"], d.sonuc["b"]})
 	d.Toplayici.d = nil
 	d.gece(0)
 	if len(d.posta.konular) != 1 {

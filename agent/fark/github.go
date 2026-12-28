@@ -93,10 +93,14 @@ func githubFarklari(ctx context.Context, gh Okuyucu, i istenenGitHub) ([]string,
 	}
 
 	var y struct {
+		Toplam   int     `json:"total_count"`
 		Ortamlar []nesne `json:"environments"`
 	}
 	if err := gh.Oku(ctx, "/environments?per_page=100", &y); err != nil {
 		return nil, err
+	}
+	if len(y.Ortamlar) != y.Toplam {
+		return nil, errors.New("ortam listesi eksik")
 	}
 	canli := nesne{}
 	for _, o := range y.Ortamlar {
@@ -104,10 +108,14 @@ func githubFarklari(ctx context.Context, gh Okuyucu, i istenenGitHub) ([]string,
 		dallar := []any{}
 		if o["deployment_branch_policy"] != nil {
 			var p struct {
+				Toplam int   `json:"total_count"`
 				Dallar []any `json:"branch_policies"`
 			}
 			if err := gh.Oku(ctx, "/environments/"+url.PathEscape(ad)+"/deployment-branch-policies?per_page=100", &p); err != nil {
 				return nil, err
+			}
+			if len(p.Dallar) != p.Toplam {
+				return nil, errors.New("ortamın dal listesi eksik")
 			}
 			dallar = p.Dallar
 		}

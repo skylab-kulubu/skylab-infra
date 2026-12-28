@@ -126,8 +126,9 @@ type Toplayici struct {
 	d     *durum
 	olcum chan []Sonuc
 	bozuk bool
-	// yazim doluyken t.d yalnız yaz'ın iş parçasınındır.
-	yazim chan bool
+	// yazim doluyken t.d yalnız yaz'ın iş parçasınındır; yazim'in başladığı an yazimAni'dir.
+	yazim    chan bool
+	yazimAni time.Time
 }
 
 // Tur ajanın döngüsünün her turunda çağrılır ve beklemez: ölçüm de, sonuçların yazımı da ayrı iş parçasında koşar.
@@ -141,7 +142,7 @@ func (t *Toplayici) Tur(ctx context.Context, islendi, suren bool) {
 		select {
 		case tamam := <-t.yazim:
 			t.yazim = nil
-			t.bitir(simdi, tamam)
+			t.bitir(t.yazimAni, tamam) // sonraki denemeye isle ile aynı saatte karar verilir
 		default:
 		}
 		return
@@ -156,8 +157,8 @@ func (t *Toplayici) Tur(ctx context.Context, islendi, suren bool) {
 				return
 			}
 			kanal := make(chan bool, 1)
-			t.yazim = kanal
-			go func() { kanal <- t.yaz(ctx, l) }()
+			t.yazim, t.yazimAni = kanal, simdi
+			go func() { kanal <- t.yaz(ctx, simdi, l) }()
 		default:
 		}
 		return
@@ -229,8 +230,8 @@ func korumali[T any](f func() (T, error)) (v T, err error) {
 	return f()
 }
 
-func (t *Toplayici) yaz(ctx context.Context, l []Sonuc) bool {
-	tamam, err := korumali(func() (bool, error) { return t.isle(ctx, l), nil })
+func (t *Toplayici) yaz(ctx context.Context, simdi time.Time, l []Sonuc) bool {
+	tamam, err := korumali(func() (bool, error) { return t.isle(ctx, simdi, l), nil })
 	if err != nil {
 		t.Ayrinti("gece farkı yazılamadı: %v", err)
 	}
@@ -239,8 +240,7 @@ func (t *Toplayici) yaz(ctx context.Context, l []Sonuc) bool {
 
 // isle sonuçları postaya ve issue'lara çevirir. Eksik kalan (okunamayan kaynak, düşen yazım) varsa false döner; tur
 // yeniden denenir.
-func (t *Toplayici) isle(ctx context.Context, sonuclar []Sonuc) bool {
-	simdi := t.Saat()
+func (t *Toplayici) isle(ctx context.Context, simdi time.Time, sonuclar []Sonuc) bool {
 	// Kısa bir kesinti postalanmasın: okunamayan kaynak o sabah yeniden denenecekse son denemeye kadar susulur.
 	sonDeneme := yenidenDene(simdi).Equal(sonrakiSabah(simdi))
 	tamam := true
@@ -264,7 +264,7 @@ func (t *Toplayici) isle(ctx context.Context, sonuclar []Sonuc) bool {
 			// Kendi postasını gönderen denetim hiç koşmadıysa postası da gitmemiştir; bu yüzden o da yazılır.
 			tamam = false
 			haber = sonDeneme && simdi.Sub(e.Okunamayan) >= hatirlatma
-			y.Postalanan, y.Okunamayan = e.Postalanan, e.Okunamayan
+			y.Postalanan, y.Okunamayan, y.Kapali = e.Postalanan, e.Okunamayan, e.Kapali
 			if haber {
 				y.Okunamayan = simdi
 			}
