@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # ansible/ rollerini boş bir Ubuntu kabında dener (yalnız CI; gerçek sunucuya dokunmaz):
+# Oyun, ajanın sözleşmesindeki komut ve ortamla koşar (ansible/README.md).
 #   1. Depo dışı değer dosyası yokken oyun durur.
 #   2. Denetim kipi fark gösterir ama hiçbir şey yazmaz; iki koşunun planı aynıdır.
-#   3. Uygulama, ardından denetim kipi: 0 değişiklik.
+#   3. Uygulama, ardından denetim kipi: 0 değişiklik. CORS listesi tamamlanmamışken cors.yml yazılmaz.
 #   4. Depo dışı değerler hiçbir çıktıda görünmez.
 #   5. Çıkan dosyaları gerçek Traefik yükler; ön-istek cevapları ortamına uyar.
-#   6. Dizinde boş bölümlü bir dosya varken oyun durur (Traefik o durumda bütün dinamik dosyaları bırakır).
+#   6. Traefik'in bütün dinamik dosyaları bırakmasına yol açan her örnekte oyun da durur.
 # Kullanım: ci/ansible-kap.sh
 set -euo pipefail
 export LC_ALL=C.UTF-8
@@ -15,6 +16,8 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 UBUNTU=ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
 TRAEFIK=traefik:v3.8.2@sha256:941d9c397e4e3a22376d0c7d188c441375f42ff6314330a67ab9ea5a21c32968
 DINAMIK=/etc/dokploy/traefik/dynamic
+KURULUM=/var/lib/skylab-deployer/ansible
+OYUN=/opt/oyun
 SUNUCU=ansible-deneme-$$
 VEKIL=traefik-deneme-$$
 d=$(mktemp -d)
@@ -26,27 +29,36 @@ dur() { printf '::error::%s\n' "$*" >&2; exit 1; }
 tamam() { printf 'tamam: %s\n' "$*"; }
 kap() { docker exec "$SUNUCU" "$@"; }
 
-# oyna ÇIKTI [bağımsız değişken…]: oyunu kapta koşar.
+# oyna ÇIKTI [--check]: oyunu kapta, ajanın kullanacağı komutla koşar.
 oyna() {
   local cikti=$d/$1.json; shift
-  docker exec -w /depo/ansible -e LC_ALL=C.UTF-8 -e ANSIBLE_COLLECTIONS_PATH=/opt/ansible/koleksiyonlar "$SUNUCU" \
-    /opt/ansible/venv/bin/ansible-playbook --diff "$@" sunucu.yml >"$cikti" 2>"$cikti.hata"
+  docker exec -w "$OYUN" "$SUNUCU" env -i PATH=/usr/bin:/bin LC_ALL=C.UTF-8 ANSIBLE_HOME="$KURULUM/ev" \
+    ANSIBLE_COLLECTIONS_PATH="$KURULUM/koleksiyonlar" \
+    "$KURULUM/venv/bin/ansible-playbook" "$@" --diff sunucu.yml >"$cikti" 2>"$cikti.hata"
+}
+ileti() { jq -r '.plays[].tasks[].hosts.sunucu | select(.failed) | .msg' "$d/$1.json"; }
+# durmali ÇIKTI NEDEN: oyun denetim kipinde bu iletiyle durmalı.
+durmali() {
+  ! oyna "$1" --check || dur "$1: oyun durmadı"
+  ileti "$1" | grep -qF "$2" || { ileti "$1" >&2; dur "$1: duruş nedeni beklenen değil: $2"; }
 }
 basarili() { local ad=$1; oyna "$@" || { jq -r '.. | .msg? // empty' "$d/$ad.json" >&2 || true; cat "$d/$ad.json.hata" >&2; dur "$ad: oyun başarısız"; }; }
 degisen() { jq -e '.stats.sunucu.changed' "$d/$1.json"; }
-# Plan yalnız değişiklik gösteren görevlerdir (ansible/README.md, "Ajan için sözleşme").
-sade() {
+# Plan: değişen görevlerin adı, değişen öğeleri ve fark metni (ansible/README.md, "Ajan için sözleşme").
+plan() {
   jq -S '[.plays[].tasks[] | select(.hosts.sunucu.changed)
-    | {gorev: .task.name, sonuc: (.hosts.sunucu | walk(if type == "object" then del(.after_header, .before_header) else . end))}]' "$d/$1.json"
+    | {gorev: .task.name, sonuc: [.hosts.sunucu | (.results // [.])[] | select(.changed)
+        | {oge: .item, fark: [.diff // [] | if type == "array" then .[] else . end | {before, after}]}]}]' "$d/$1.json"
 }
 
 docker run -d --name "$SUNUCU" -v "$PWD:/depo:ro" "$UBUNTU" sleep infinity >/dev/null
 kap sh -c 'export DEBIAN_FRONTEND=noninteractive; apt-get -qq update && apt-get -qq install -y --no-install-recommends python3 python3-venv git ca-certificates' >/dev/null 2>&1 \
   || dur 'kaba paket kurulamadı'
-kap /depo/ci/ansible.sh kur /opt/ansible
+kap /depo/ci/ansible.sh kur "$KURULUM"
+kap cp -r /depo/ansible "$OYUN"
 kap mkdir -p "$DINAMIK"
 
-! oyna degersiz --check || dur 'depo dışı değer dosyası yokken oyun durmadı'
+durmali degersiz 'Depo dışı değer dosyası yok'
 tamam 'depo dışı değer dosyası olmadan durur'
 
 kap install -d -m 0700 /etc/skylab-infra/ansible
@@ -56,12 +68,18 @@ basarili denetim1 --check
 basarili denetim2 --check
 (( $(degisen denetim1) > 0 )) || dur 'boş sistemde fark görünmedi'
 [[ -z $(kap ls -A "$DINAMIK") ]] || dur 'denetim kipi dosya yazdı'
-diff <(sade denetim1) <(sade denetim2) >&2 || dur 'aynı durumda iki plan farklı'
+(( $(plan denetim1 | jq length) == $(degisen denetim1) )) || dur 'plan değişen görev sayısını tutmuyor'
+diff <(plan denetim1) <(plan denetim2) >&2 || dur 'aynı durumda iki plan farklı'
 tamam "denetim kipi $(degisen denetim1) fark gösterir, dosya yazmaz, iki koşu aynı"
 
+basarili yarim
+! kap test -e "$DINAMIK/cors.yml" || dur 'CORS listesi tamamlanmamışken cors.yml yazıldı'
+tamam 'CORS listesi tamamlanmamışken cors.yml yazılmaz'
+
+kap sed -i 's/^traefik_cors_ice_aktarildi: false$/traefik_cors_ice_aktarildi: true/' "$OYUN/envanter/group_vars/all/traefik.yml"
 basarili uygulama
 basarili denetim3 --check
-[[ $(degisen denetim3) == 0 ]] || { sade denetim3 >&2; dur 'uygulamadan sonra fark kaldı'; }
+[[ $(degisen denetim3) == 0 ]] || { plan denetim3 >&2; dur 'uygulamadan sonra fark kaldı'; }
 tamam 'uygulamadan sonra denetim kipi 0 değişiklik'
 
 # deneme/depo-disi.yml'deki belge örneği adresler.
@@ -73,7 +91,7 @@ docker cp -q "$SUNUCU:$DINAMIK" "$d/dinamik"
 cp ansible/deneme/traefik.yml "$d/dinamik/deneme.yml"
 chmod -R a+rX "$d"
 docker run -d --name "$VEKIL" -p 127.0.0.1::8080 -v "$d/dinamik:/dinamik:ro" "$TRAEFIK" \
-  --entryPoints.web.address=:8080 --providers.file.directory=/dinamik --log.level=ERROR >/dev/null
+  --entryPoints.web.address=:8080 --providers.file.directory=/dinamik --log.level=ERROR --ping=true --ping.entryPoint=web >/dev/null
 
 # izin ORTAM KÖKEN: ön-isteğe dönen Access-Control-Allow-Origin değeri (yoksa boş).
 izin() {
@@ -109,12 +127,37 @@ beklenen ortak "$sandbox" evet
 beklenen ortak http://localhost:3000 hayir
 tamam 'Traefik dosyaları yükler, ön-istek cevapları ortamına uyar'
 
-printf 'http:\n  routers: {}\n' >"$d/dinamik/bos.yml"
-chmod a+r "$d/dinamik/bos.yml"
-docker restart "$VEKIL" >/dev/null
-sleep 5
-[[ -z $(izin production "$app") ]] || dur 'Traefik boş bölümü artık sorun etmiyor; bu denetim gözden geçirilmeli'
-docker cp -q "$d/dinamik/bos.yml" "$SUNUCU:$DINAMIK/bos.yml"
-! oyna bos --check || dur 'dizinde boş bölüm varken oyun durmadı'
-jq -r '.. | .msg? // empty' "$d/bos.json" | grep -qF 'bos.yml içinde boş bölüm: http.routers' || dur 'boş bölümün yeri söylenmedi'
-tamam 'boş bölümlü dosya varken oyun durur'
+# ornek AD İÇERİK gecer|durur: aynı dosyayı hem Traefik'e hem role gösterir. Traefik'in öbür dosyaları bıraktığı her yerde
+# rol durmalı; rol daha sıkı olabilir.
+ornek() {
+  local ad=$1 vekil=birakir rol=gecer
+  printf '%b' "$2" >"$d/dinamik/ornek.yml"; chmod a+r "$d/dinamik/ornek.yml"
+  docker cp -q "$d/dinamik/ornek.yml" "$SUNUCU:$DINAMIK/ornek.yml"
+  docker restart -t 1 "$VEKIL" >/dev/null
+  curl -fsS -o /dev/null --retry 20 --retry-delay 1 --retry-all-errors "http://$(docker port "$VEKIL" 8080/tcp | head -1)/ping" 2>/dev/null \
+    || dur 'Traefik yeniden açılmadı'
+  for _ in 1 2 3; do [[ -z $(izin production "$app") ]] || { vekil=yukler; break; }; sleep 1; done
+  oyna ornek --check || rol=durur
+  printf 'örnek: %-34s Traefik %-8s rol %s\n' "$ad" "$vekil" "$rol"
+  [[ $rol == "$3" ]] || { ileti ornek >&2; dur "$ad: rol $3 olmalıydı"; }
+  [[ $vekil == yukler || $rol == durur ]] || dur "$ad: Traefik dosyaları bıraktı ama rol durmadı"
+  [[ $rol == gecer ]] || ileti ornek | grep -qF 'Boş bölüm: ornek.yml içinde ' || dur "$ad: duruş nedeni boş bölüm değil"
+}
+ornek 'routers: {}' 'http:\n  routers: {}\n' durur
+ornek 'değersiz http' 'http:\n' durur
+ornek 'değersiz routers' 'http:\n  routers:\n' durur
+ornek 'middleware altında headers: {}' 'http:\n  middlewares:\n    a:\n      headers: {}\n' durur
+ornek 'middleware altında değersiz headers' 'http:\n  middlewares:\n    a:\n      headers:\n' durur
+ornek 'boş middleware' 'http:\n  middlewares:\n    a: {}\n' durur
+ornek 'üst düzeyde tls: {}' 'tls: {}\n' durur
+ornek 'yönlendirmede tls: {}' 'http:\n  routers:\n    a:\n      rule: Host(`a.example`)\n      service: yok\n      tls: {}\n' gecer
+ornek 'compress: {}' 'http:\n  middlewares:\n    a:\n      compress: {}\n' gecer
+ornek 'yalnız yorum' '# yorum\n' gecer
+kap rm "$DINAMIK/ornek.yml"
+tamam 'Traefik dosyaları bırakıyorsa oyun da durur'
+
+kap mkdir "$DINAMIK/alt"; kap cp "$DINAMIK/cors.yml" "$DINAMIK/alt/cors.yml"
+durmali altdizin 'denetlenemeyen dosya'
+kap rm -r "$DINAMIK/alt"; kap touch "$DINAMIK/a.toml"
+durmali toml 'denetlenemeyen dosya'
+tamam 'denetlenemeyen dosya varken oyun durur'
