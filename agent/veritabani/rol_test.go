@@ -12,7 +12,8 @@ import (
 
 // ayrilmis göçü ayrı işte uygulanan bir ürünün veritabanıdır; katalogda henüz böyle bir ürün yok.
 var ayrilmis = politika.Veritabani{Ad: "skynotify", Duzen: politika.GocAyriIs, AracKilidi: "skynotify-backend migrations",
-	UygulamaRolu: "skynotify", SahipRolu: "skynotify_owner", GocTablosu: "schema_migrations"}
+	UygulamaRolu: "skynotify", SahipRolu: "skynotify_owner", GocTablosu: "schema_migrations",
+	GocKomutu: []string{"./skynotify-backend", "migrate"}}
 
 // Geçiş sihirbazı aynı dosyayı bu özetle kullanır: dosya değişirse oradaki özet de aynı değişiklikle güncellenir.
 func TestRolDenetimiOzeti(t *testing.T) {

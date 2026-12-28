@@ -8,6 +8,7 @@
 //	skylab-deployer calis   -bao-adresi http://127.0.0.1:8200   servis döngüsü
 //	skylab-deployer bir-kez -bao-adresi …                      bir yoklama, süren işler, sonra çık
 //	skylab-deployer surum                                       sürümü yaz
+//	skylab-deployer urunler                                     derlemedeki ürünleri ve göç düzenlerini yaz
 //	skylab-deployer dokploy-olc -bao-adresi …                  Dokploy sağlayıcısının salt okur içe aktarma ölçümü
 package main
 
@@ -69,13 +70,16 @@ func main() {
 
 func komutSatiri(calistir func(context.Context, string, ayar, io.Writer) error) {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "kullanım: skylab-deployer calis|bir-kez|surum [seçenekler]")
+		fmt.Fprintln(os.Stderr, "kullanım: skylab-deployer calis|bir-kez|surum|urunler [seçenekler]")
 		os.Exit(64)
 	}
 	komut := os.Args[1]
 	if komut == "surum" {
 		fmt.Println(surum)
 		return
+	}
+	if komut == "urunler" {
+		os.Exit(urunler(os.Args[2:], os.Stdout, os.Stderr))
 	}
 	if komut == "tofu-sarmal" {
 		// OpenTofu'nun yalıtımlı biriminin içinde: ortamı standart girişten alıp OpenTofu'yu başlatır.
@@ -127,6 +131,29 @@ func komutSatiri(calistir func(context.Context, string, ayar, io.Writer) error) 
 		fmt.Fprintln(os.Stderr, "skylab-deployer:", err)
 		os.Exit(1)
 	}
+}
+
+// urunler derlemeye gömülü ürünleri "ad|ortam|göç düzeni" satırlarıyla yazar. Sunucudaki betikler ajanın hangi ürünün göçünü
+// nasıl uyguladığını buradan öğrenir ve satırı bütün olarak karşılaştırır: yeni bilgi yeni bir komutla verilir, satıra alan
+// eklenmez. Hiçbir ayar, sır ya da servis okumaz.
+func urunler(fazla []string, cikti, hata io.Writer) int {
+	if len(fazla) > 0 {
+		fmt.Fprintln(hata, "skylab-deployer: urunler seçenek almaz")
+		return 64
+	}
+	var b strings.Builder
+	for _, u := range politika.Urunler() {
+		duzen := "yok"
+		if u.Goc {
+			duzen = string(u.Veritabani.Duzen)
+		}
+		fmt.Fprintf(&b, "%s|%s|%s\n", u.Ad, u.Ortam, duzen)
+	}
+	if _, err := io.WriteString(cikti, b.String()); err != nil {
+		fmt.Fprintln(hata, "skylab-deployer: ürünler yazılamadı")
+		return 1
+	}
+	return 0
 }
 
 func calistir(ctx context.Context, komut string, a ayar, cikti io.Writer) error {

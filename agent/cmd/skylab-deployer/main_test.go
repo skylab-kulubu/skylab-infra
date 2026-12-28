@@ -95,6 +95,42 @@ func TestKipAnahtarlari(t *testing.T) {
 	}
 }
 
+// Sunucudaki betikler bu çıktıyı satır satır, bütün olarak karşılaştırır: biçim, sıra ve çıkış kodları sözleşmedir. Komut
+// ortamsız bir süreçte koşar: hiçbir ayar, sır ya da servis istemez.
+func TestUrunler(t *testing.T) {
+	if fazla, var_ := os.LookupEnv("URUNLER_TEST"); var_ {
+		os.Args = append([]string{"skylab-deployer", "urunler"}, strings.Fields(fazla)...)
+		main()
+		return
+	}
+	liste := "skymail-frontend|production|yok\nskynotify-backend|production|acilista\n"
+	for _, o := range []struct {
+		fazla, cikti, hata string
+		kod                int
+	}{
+		{"", liste, "", 0},
+		{"skynotify-backend", "", "skylab-deployer: urunler seçenek almaz\n", 64},
+		{"-h", "", "skylab-deployer: urunler seçenek almaz\n", 64},
+	} {
+		c := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestUrunler$")
+		c.Env = []string{"URUNLER_TEST=" + o.fazla}
+		var cikti, hata bytes.Buffer
+		c.Stdout, c.Stderr = &cikti, &hata
+		if err := c.Run(); err != nil && c.ProcessState == nil {
+			t.Fatal(err)
+		}
+		if kod := c.ProcessState.ExitCode(); kod != o.kod || cikti.String() != o.cikti || hata.String() != o.hata {
+			t.Errorf("%q: çıkış %d\n%s%s", o.fazla, kod, cikti.String(), hata.String())
+		}
+	}
+	oku, yaz := io.Pipe()
+	_ = oku.Close()
+	var hata bytes.Buffer
+	if kod := urunler(nil, yaz, &hata); kod != 1 || hata.Len() == 0 {
+		t.Errorf("yazılamayan liste %d koduyla bitti", kod)
+	}
+}
+
 func TestDokployAdresi(t *testing.T) {
 	var port, kesif, anahtar, istek atomic.Int32
 	dk := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
