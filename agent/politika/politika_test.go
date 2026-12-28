@@ -81,3 +81,107 @@ func TestListeler(t *testing.T) {
 		t.Fatalf("pilot ürün %+v", u)
 	}
 }
+
+// Canlı kipe açılabilen tek ürün pilottur; göçlü ürün kataloğa kapalı girer ve bu sürümün koşturabildiği düzendedir.
+func TestKatalog(t *testing.T) {
+	uygulamalar := map[string]bool{}
+	for _, u := range katalog {
+		if u.CanliOlabilir != (u.Ad == "skymail-frontend") {
+			t.Errorf("%s canlı kipe açılabilir: %v", u.Ad, u.CanliOlabilir)
+		}
+		if u.Imaj != "ghcr.io/"+Sahip+"/"+u.Ad || u.Saglik == "" || u.SaglikKod == 0 || uygulamalar[u.Uygulama] {
+			t.Errorf("eksik ya da yinelenen ürün bilgisi: %+v", u)
+		}
+		uygulamalar[u.Uygulama] = true
+		v := u.Veritabani
+		if u.Goc != (v.Ad != "") || u.Goc && (v.Duzen != GocAcilista || v.AracKilidi == "" || !slices.Contains(v.DokumTablolari, "schema_migrations")) {
+			t.Errorf("%s veritabanı tanımı eksik: %+v", u.Ad, v)
+		}
+		// Ürün göçü ayrı işe yalnız Duzen değişerek geçer; o satırın geri kalanı bugünden doğru olmalı.
+		if v.Duzen = GocAyriIs; u.Goc && v.RolHatasi() != nil {
+			t.Errorf("%s ayrı göç işine geçemez: %v", u.Ad, v.RolHatasi())
+		}
+	}
+	if u, ok := UrunBul("skynotify-backend"); !ok || !u.Goc {
+		t.Fatalf("ilk göçlü ürün %+v", u)
+	}
+}
+
+// Ürün yalnız adıyla aranır ve göç kabı ürünün adını taşır: ad bütün ortamlarda tek olmalıdır. Biri öbürünün başı olan iki ad
+// da kabul edilmez; kabı ön ekle arayan bir komut yanlış kabı bulmasın.
+func TestUrunAdiTek(t *testing.T) {
+	satirlar := map[string]bool{}
+	for i, u := range katalog {
+		for _, x := range katalog[i+1:] {
+			if u.Ad == x.Ad {
+				t.Errorf("%s katalogda iki kez var (%s, %s)", u.Ad, u.Ortam, x.Ortam)
+			}
+			if a, b := GocKabi(u.Ad), GocKabi(x.Ad); strings.HasPrefix(a, b) || strings.HasPrefix(b, a) {
+				t.Errorf("göç kaplarının adları çakışıyor: %s, %s", a, b)
+			}
+			if v := u.Veritabani; v.Ad != "" && (v.Ad == x.Veritabani.Ad || v.SahipRolu == x.Veritabani.SahipRolu) {
+				t.Errorf("%s ile %s aynı veritabanını ya da sahibi paylaşıyor", u.Ad, x.Ad)
+			}
+		}
+		if b, ok := UrunBul(u.Ad); !ok || b.Uygulama != u.Uygulama || b.Ortam != u.Ortam {
+			t.Errorf("%s adıyla başka ürün bulunuyor: %+v", u.Ad, b)
+		}
+		satirlar[u.Ad] = true
+	}
+	if len(satirlar) != len(Urunler()) {
+		t.Errorf("%d ad, %d ürün", len(satirlar), len(Urunler()))
+	}
+}
+
+func TestDuzenHatasi(t *testing.T) {
+	v := skynotify
+	for d, kosar := range map[GocDuzeni]bool{GocAcilista: true, GocAyriIs: true, "": false, "elle": false} {
+		if v.Duzen = d; (v.DuzenHatasi() == nil) != kosar {
+			t.Errorf("%q: %v", d, v.DuzenHatasi())
+		}
+	}
+	v.Duzen, v.GocKomutu = GocAyriIs, nil
+	if v.DuzenHatasi() == nil {
+		t.Error("göç komutu olmayan ürün ayrı işte koşturuluyor")
+	}
+}
+
+func TestRolHatasi(t *testing.T) {
+	iyi := Veritabani{Ad: "deneme", Duzen: GocAyriIs, UygulamaRolu: "account_center", SahipRolu: "account_center_owner", GocTablosu: "account_center_schema_migrations",
+		GocKomutu: []string{"node", "scripts/migrate.mjs"}}
+	if err := iyi.RolHatasi(); err != nil {
+		t.Fatal(err)
+	}
+	for ad, boz := range map[string]func(v *Veritabani){
+		"açılışta göç düzeni":       func(v *Veritabani) { v.Duzen = GocAcilista },
+		"veritabanı yok":            func(v *Veritabani) { v.Ad = "" },
+		"roller boş":                func(v *Veritabani) { v.UygulamaRolu, v.SahipRolu = "", "" },
+		"yalnız ek":                 func(v *Veritabani) { v.UygulamaRolu, v.SahipRolu = "", "_owner" },
+		"_owner ile bitmeyen sahip": func(v *Veritabani) { v.SahipRolu = "account_center_admin" },
+		"sahip uygulama rolü":       func(v *Veritabani) { v.SahipRolu = v.UygulamaRolu },
+		"sahip uygulama girişi":     func(v *Veritabani) { v.SahipRolu = "account_center_a" },
+		"başka ürünün sahibi":       func(v *Veritabani) { v.SahipRolu = "core_owner" },
+		"sahip boşlukla":            func(v *Veritabani) { v.SahipRolu += " " },
+		"uygulama rolü _owner":      func(v *Veritabani) { v.UygulamaRolu, v.SahipRolu = "x_owner", "x_owner_owner" },
+		"uygulama rolü bir giriş":   func(v *Veritabani) { v.UygulamaRolu, v.SahipRolu = "core_a", "core_a_owner" },
+		"büyük harf":                func(v *Veritabani) { v.UygulamaRolu, v.SahipRolu = "Core", "Core_owner" },
+		"Türkçe harf":               func(v *Veritabani) { v.UygulamaRolu, v.SahipRolu = "kayıt", "kayıt_owner" },
+		"tırnak":                    func(v *Veritabani) { v.UygulamaRolu, v.SahipRolu = `a"b`, `a"b_owner` },
+		"satır sonu":                func(v *Veritabani) { v.UygulamaRolu, v.SahipRolu = "a\nb", "a\nb_owner" },
+		"rakamla başlayan":          func(v *Veritabani) { v.UygulamaRolu, v.SahipRolu = "1a", "1a_owner" },
+		"uzun ad": func(v *Veritabani) {
+			v.UygulamaRolu = strings.Repeat("a", 41)
+			v.SahipRolu = v.UygulamaRolu + "_owner"
+		},
+		"göç tablosu yok":      func(v *Veritabani) { v.GocTablosu = "" },
+		"göç tablosu şemalı":   func(v *Veritabani) { v.GocTablosu = "public.schema_migrations" },
+		"göç tablosu tırnaklı": func(v *Veritabani) { v.GocTablosu = "a'; DROP" },
+		"göç komutu yok":       func(v *Veritabani) { v.GocKomutu = nil },
+		"boş göç komutu":       func(v *Veritabani) { v.GocKomutu = []string{""} },
+	} {
+		v := iyi
+		if boz(&v); v.RolHatasi() == nil {
+			t.Errorf("%s kabul edildi: %+v", ad, v)
+		}
+	}
+}

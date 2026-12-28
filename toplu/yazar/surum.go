@@ -46,8 +46,7 @@ func (y *Yazar) Surum(ctx context.Context, k akis.Kanit, production string) (str
 	if err := y.akislar(ctx, u.KaynakSHA); err != nil {
 		return "", err
 	}
-	const imaj = "ghcr.io/" + politika.Sahip + "/" + pilot
-	if o, err := y.Ozet(ctx, imaj, politika.OrtamProduction); err != nil || o != u.HedefOzet {
+	if o, err := y.Ozet(ctx, y.hedef.Imaj(), politika.OrtamProduction); err != nil || o != u.HedefOzet {
 		return "", errors.New("production etiketi yayınlanan imajı göstermiyor")
 	}
 	bas := y.Simdi().Add(-saatPayi)
