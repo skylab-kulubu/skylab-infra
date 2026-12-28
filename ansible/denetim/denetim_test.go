@@ -62,7 +62,7 @@ func TestIzinliYazim(t *testing.T) {
 			gorevDosyasi:                       strings.Replace(sablonGorevi, "/etc/dokploy/traefik/dynamic/a.yml", `"/etc/dokploy/traefik/dynamic/{{ item.ad | basename }}"`, 1),
 			"roller/deneme/templates/a.yml.j2": "a: 1\n"},
 		"üyelik sorusu no_log istemez": {gorevDosyasi: "- name: Ad var mı\n  ansible.builtin.assert:\n    that: item in depo_disi\n"},
-		"belge adresi, döngü, yerel geliştirme kökeni": {"envanter/group_vars/sunucu/a.yml": "a:\n  - 192.0.2.0/24\n" +
+		"belge adresi, döngü, yerel geliştirme kökeni": {"envanter/group_vars/all/a.yml": "a:\n  - 192.0.2.0/24\n" +
 			"  - 2001:db8::/32\n  - 127.0.0.1\n  - ^http://(localhost|127\\.0\\.0\\.1)(:[0-9]{1,5})?$\n  - https://yildizskylab.com\n"},
 	}
 	for ad, dosyalar := range vakalar {
@@ -82,13 +82,14 @@ func TestYasaklar(t *testing.T) {
 		return map[string]string{gorevDosyasi: sablonGorevi, "roller/deneme/templates/a.yml.j2": s}
 	}
 	deger := func(s string) map[string]string {
-		return map[string]string{"envanter/group_vars/sunucu/a.yml": s}
+		return map[string]string{"envanter/group_vars/all/a.yml": s}
 	}
 	vakalar := []struct {
 		ad, kural string
 		dosyalar  map[string]string
 	}{
 		{"depoda host_vars", KuralDosya, map[string]string{"envanter/host_vars/sunucu.yml": "a: 1\n"}},
+		{"makine adıyla grup değişkeni (Ansible yüklemez)", KuralDosya, map[string]string{"envanter/group_vars/sunucu/a.yml": "a: 1\n"}},
 		{"eklenti", KuralDosya, map[string]string{"roller/deneme/library/x.py": "\n"}},
 		{"rol bağımlılığı", KuralDosya, map[string]string{"roller/deneme/meta/main.yml": "a: 1\n"}},
 		{"ansible.cfg'ye ek ayar", KuralAyar, map[string]string{"ansible.cfg": "[defaults]\nvault_password_file = x.sh\n"}},
@@ -154,7 +155,7 @@ func TestYasaklar(t *testing.T) {
 
 func TestSembolikBaglanti(t *testing.T) {
 	depo := kur(t, nil)
-	degiskenler := filepath.Join(depo, dizin, "envanter/group_vars/sunucu")
+	degiskenler := filepath.Join(depo, dizin, "envanter/group_vars/all")
 	if err := os.MkdirAll(degiskenler, 0o755); err != nil {
 		t.Fatal(err)
 	}

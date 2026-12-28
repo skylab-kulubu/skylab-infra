@@ -58,7 +58,7 @@ const (
 
 // izinliDosyalar ansible/ altında bulunabilecek dosyalardır. host_vars, eklenti ve modül dizinleri yoktur.
 var izinliDosyalar = regexp.MustCompile(`^(README\.md|ansible\.cfg|\.ansible-lint|\.yamllint|koleksiyonlar\.liste` +
-	`|(lint/)?gereksinimler\.(in|txt)|sunucu\.yml|envanter/sunucu\.yml|envanter/group_vars/sunucu/[a-z0-9_]+\.yml` +
+	`|(lint/)?gereksinimler\.(in|txt)|sunucu\.yml|envanter/sunucu\.yml|envanter/group_vars/all/[a-z0-9_]+\.yml` +
 	`|roller/[a-z0-9_]+/(defaults|tasks|handlers)/main\.yml|roller/[a-z0-9_]+/templates/[a-z0-9@._-]+\.j2` +
 	`|deneme/[a-z0-9._-]+|denetim/([a-z]+/)?[a-z_]+\.go)$`)
 

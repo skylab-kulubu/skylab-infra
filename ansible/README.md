@@ -6,7 +6,7 @@ hiçbir iş akışı sunucuya bağlanmaz ve hiçbir yer bu ayarları uygulamaz.
 | Yer | İçerik |
 |---|---|
 | `sunucu.yml` | Tek oyun; rollerin sırası |
-| `envanter/` | Tek makine, yerel bağlantı; herkese açık değerler `group_vars/sunucu/` altında |
+| `envanter/` | Tek makine, yerel bağlantı; herkese açık değerler `group_vars/all/` altında |
 | `roller/on_kosul/` | Depo dışı değer dosyasını denetler ve yükler; koşul tutmazsa hiçbir rol koşmaz |
 | `denetim/` | Güvenlik kuralları (Go) |
 | `gereksinimler.txt`, `lint/` | Özetle sabit Python paketleri; `ci/ansible.sh kilitle` üretir |
