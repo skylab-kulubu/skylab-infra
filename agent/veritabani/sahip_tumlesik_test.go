@@ -315,6 +315,9 @@ CREATE FUNCTION public.format(text, text) RETURNS text LANGUAGE sql AS $$ SELECT
 	}
 	// Ayrım geri alınmış: rol yok, kapatılacak bir şey de yok.
 	yaz(t, i, "ALTER DATABASE skynotify RESET search_path;\n"+rolleriSil)
+	if n := degeri(t, i, "SELECT count(*) FROM pg_roles WHERE rolname LIKE 'skynotify%'"); n != "0" {
+		t.Fatalf("%s rol silinmedi", n)
+	}
 	if d, err := i.SahipDurumu(t.Context(), "skynotify-backend"); err != nil || d.Acik() {
 		t.Errorf("%+v %v", d, err)
 	}

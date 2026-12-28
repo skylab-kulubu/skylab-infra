@@ -15,8 +15,8 @@ DECLARE r text;
 BEGIN
   FOR r IN SELECT rolname FROM pg_roles WHERE rolname IN ('skynotify_owner', 'skynotify_a', 'skynotify_b', 'skynotify') ORDER BY length(rolname) DESC LOOP
     PERFORM pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = r;
-    EXECUTE format('DROP OWNED BY %I CASCADE', r);
-    EXECUTE format('DROP ROLE %I', r);
+    EXECUTE pg_catalog.format('DROP OWNED BY %I CASCADE', r);
+    EXECUTE pg_catalog.format('DROP ROLE %I', r);
   END LOOP;
 END
 $$;
