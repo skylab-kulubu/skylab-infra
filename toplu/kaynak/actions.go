@@ -123,6 +123,9 @@ func (o *okuma) gizliKosular(ctx context.Context, sha, dal string, kayitlar []ko
 // Zorunlu iş listesi olmayan production koşusunda bütün işler alınır.
 func (o *okuma) isler(ctx context.Context, k imaj.Kosu) ([]imaj.Is, error) {
 	aranan := k.GerekliIsler(o.urun)
+	if ad := o.urun.Hat.KendiDagitimi; ad != "" && k.Dal == politika.AnaDal {
+		aranan = append(aranan, ad) // olmamalı; imaj.Denetle görürse durur
+	}
 	sonDeneme := map[string]int64{}
 	goruldu := map[int64]bool{}
 	var sonuc []imaj.Is

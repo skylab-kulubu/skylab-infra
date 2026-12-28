@@ -21,7 +21,7 @@ var (
 	hesapMerkeziOrnegi = gocluOrnek{ad: "account-center", dizin: "migrations/", ek: "_ornek.sql", dogrulama: "verify/<sürüm>.verify.sql", motor: "account-center",
 		belge: "README.md", belgeMetni: "**Daha yeni şema.** Veritabanı imajdan yeniyse imaj hiçbir\nmigration uygulamadan açılır.\n",
 		surumler: [3]string{"0010", "0011", "0012"},
-		akislar: []ornekAkis{{"CI", "ci.yml", []string{"scope", "verify", "image", "publish", "-promote", "gate", "-deploy"}},
+		akislar: []ornekAkis{{"CI", "ci.yml", []string{"scope", "verify", "image", "publish", "-promote", "gate"}},
 			{"Lint", "lint.yml", nil}, {"Migrations", "goc.yml", []string{"goc / denetim"}}}}
 )
 
@@ -184,16 +184,33 @@ func TestImajIsiUrununKendisinden(t *testing.T) {
 					o.akislar[j].isler[i] = d.yeni
 				}
 			}
-			g := yeniOrnek(t, o)
-			g.raporla()
-			u, _ := urun.Bul(o.ad)
-			i := Yeni("deneme", u)
-			i.tasiyici, i.dis = g, g
-			istek := gocluIstek("m3")
-			istek.Urunler[0].Ad = o.ad
-			if _, err := i.Oku(t.Context(), istek); kapi.Bul(err) != d.kapi {
+			if err := yeniOrnek(t, o).oku("m3"); kapi.Bul(err) != d.kapi {
 				t.Fatalf("kapı %q, %v", kapi.Adi(err), err)
 			}
 		})
+	}
+}
+
+// oku commit'in planını bütün denetimlerle hesaplar.
+func (g *goclu) oku(commit string) error {
+	g.raporla()
+	u, _ := urun.Bul(g.o.ad)
+	i := Yeni("deneme", u)
+	i.tasiyici, i.dis = g, g
+	istek := gocluIstek(commit)
+	istek.Urunler[0].Ad = g.o.ad
+	_, err := i.Oku(g.t.Context(), istek)
+	return err
+}
+
+// Yayınlanan kaynak kendisi de dağıtım istiyorsa plan durur. İşin daha eski bir commit'te durmuş olması engel değildir.
+func TestUrununKendiDagitimi(t *testing.T) {
+	for commit, durur := range map[string]bool{"m2": false, "m3": true} {
+		g := yeniOrnek(t, hesapMerkeziOrnegi)
+		g.ekIs = map[string]string{commit: "-deploy"}
+		err := g.oku("m3")
+		if (err != nil) != durur || durur && (kapi.Bul(err) != kapi.Imaj || !strings.Contains(kapi.AcikNeden(err), "ikinci bir dağıtım isterdi")) {
+			t.Errorf("%s: kapı %q, %v", commit, kapi.Adi(err), err)
+		}
 	}
 }

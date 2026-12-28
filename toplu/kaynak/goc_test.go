@@ -91,11 +91,12 @@ type goclu struct {
 	o                gocluOrnek
 	main, production []gocluCommit // Eskiden yeniye.
 	raporlar         map[string]map[string]any
-	kayitlar         map[int64]string // Koşu → ajanın yazdığı son durum.
-	ikinciDeneme     map[int64]string // Koşu → yeniden denemesinin kaydındaki durum.
-	baskaKayit       int              // Bu ürünün kayıtlarından yeni, başka yayınların kayıtları.
-	migrations       string           // Migrations koşusunun sonucu.
-	yapitlar         []map[string]any // Boşsa her commit'in tek raporu.
+	kayitlar         map[int64]string  // Koşu → ajanın yazdığı son durum.
+	ikinciDeneme     map[int64]string  // Koşu → yeniden denemesinin kaydındaki durum.
+	ekIs             map[string]string // Commit → main koşusunun ilk akışında fazladan duran iş.
+	baskaKayit       int               // Bu ürünün kayıtlarından yeni, başka yayınların kayıtları.
+	migrations       string            // Migrations koşusunun sonucu.
+	yapitlar         []map[string]any  // Boşsa her commit'in tek raporu.
 	kosan, etiketli  string
 	istekler         int
 	bozDosya         string
@@ -366,7 +367,11 @@ func (g *goclu) kosular(sha string) (*http.Response, error) {
 
 func (g *goclu) isler(id string) (*http.Response, error) {
 	l := []any{}
-	for i, ad := range g.o.akislar[id[len(id)-1]-'1'].isler {
+	isler := slices.Clone(g.o.akislar[id[len(id)-1]-'1'].isler)
+	if ek := g.ekIs[g.kosununu(id)]; ek != "" && id[len(id)-1] == '1' {
+		isler = append(isler, ek)
+	}
+	for i, ad := range isler {
 		sonuc := "success"
 		if kalan, atlandi := strings.CutPrefix(ad, "-"); atlandi {
 			ad, sonuc = kalan, "skipped"
