@@ -243,7 +243,7 @@ func (i *is) kos(ctx context.Context) (Sonuc, error) {
 	case errors.As(err, &gd):
 		i.satir(sunucu.GocDurdu(i.u, i.gocKaydi(ctx))...)
 		return i.yarim(sunucu.DonusGoc, "yeni imaj dağıtılmadı: "+gd.neden)
-	case errors.As(err, &ar):
+	case errors.As(err, &ar) || i.arayaGirmis(ctx, err):
 		return i.arayaGirdi(sunucu.DonusBaskaAlan, "yeni özet yayına alınamadı: "+ar.Error())
 	case errors.As(err, &u):
 		return i.yarim(sunucu.DonusUlasilmaz, "yeni özet koşuyor, geri dönülmedi: "+u.Error())
@@ -287,7 +287,7 @@ func (i *is) geri(ctx context.Context) (Sonuc, error) {
 	case ctx.Err() != nil:
 		return Sonuc{}, ctx.Err()
 	}
-	if ar := (*araya)(nil); errors.As(err, &ar) {
+	if ar := (*araya)(nil); errors.As(err, &ar) || i.arayaGirmis(ctx, err) {
 		return i.arayaGirdi(sunucu.DonusBaskaAlan, "geri dönüş yapılmadı: "+ar.Error())
 	}
 	return i.yarim(sunucu.DonusVar, "geri dönüş tamamlanamadı: "+err.Error())
@@ -297,6 +297,28 @@ func (i *is) geri(ctx context.Context) (Sonuc, error) {
 // yayın girmiştir: alanın üstüne yazılmaz, sıradaki iş de onundur ve silinmez.
 func (i *is) alanBizim(a dokploy.Uygulama) bool {
 	return slices.Contains([]string{i.u.Imaj + ":production", i.u.Imaj + "@" + i.p.OncekiOzet, i.u.Imaj + "@" + i.p.HedefOzet}, a.Imaj)
+}
+
+// tazeAlan uygulamayı yeniden okur ve alanın hâlâ bu yayının olduğuna bakar. Ajanın Dokploy'a her yazımından hemen önce
+// çağrılır: önceki okumadan beri imaj çekilmiş, süren bir dağıtım ya da kuyruk beklenmiş olabilir ve ortak kilit elle
+// yapılan bir yayını durdurmaz.
+func (i *is) tazeAlan(ctx context.Context) (a dokploy.Uygulama, err error) {
+	err = i.okuyana(ctx, func() (err error) { a, err = i.uygulama(ctx); return err })
+	if err == nil && !i.alanBizim(a) {
+		err = &araya{}
+	}
+	return a, err
+}
+
+// arayaGirmis tutmayan bir yazımdan sonra alana bakar: beklenirken elle yayın yapılmışsa neden odur ve operatöre önceki
+// imaja dönme adımları yazılmaz.
+func (i *is) arayaGirmis(ctx context.Context, neden error) bool {
+	_, err := i.tazeAlan(ctx)
+	if ar := (*araya)(nil); !errors.As(err, &ar) {
+		return false
+	}
+	i.ayrinti("araya giren yayından önceki neden: %v", neden)
+	return true
 }
 
 func (i *is) arayaGirdi(d sunucu.Donus, neden string) (Sonuc, error) {
@@ -321,7 +343,7 @@ func (i *is) iptal(ctx context.Context, y gunluk.Yarim, neden string) (Sonuc, er
 			return &araya{}
 		}
 		i.bekleyeniSil(ctx, a.ID)
-		if err := i.imajAlani(ctx, a, i.p.OncekiOzet); err != nil {
+		if err := i.imajAlani(ctx, i.p.OncekiOzet); err != nil {
 			return err
 		}
 		dokunulmadi, err := i.dokunulmadi(ctx)
@@ -394,7 +416,7 @@ func (i *is) eskiHaline(ctx context.Context, y gunluk.Yarim) error {
 		return dur("koşan görevler yayın öncesi özette değil")
 	}
 	if !eski {
-		if err := i.imajAlani(ctx, a, i.p.OncekiOzet); err != nil {
+		if err := i.imajAlani(ctx, i.p.OncekiOzet); err != nil {
 			return err
 		}
 	}
@@ -462,11 +484,8 @@ func (i *is) getir(ctx context.Context, yon string) error {
 		if yon == gunluk.YonIleri && yarim.Goc == gunluk.GocBitti && !yarim.DagitimIstendi {
 			return &baslamadi{"ajan dağıtımdan önce durmuştu"}
 		}
-		if err := i.okuyana(ctx, func() error { a, err = i.uygulama(ctx); return err }); err != nil {
+		if a, err = i.tazeAlan(ctx); err != nil { // ajan ölüyken elle yayın yapıldıysa sıradaki ya da biten dağıtım da onundur
 			return err
-		}
-		if !i.alanBizim(a) { // ajan ölüyken elle yayın yapılmış: sıradaki ya da biten dağıtım da onundur
-			return &araya{}
 		}
 		if yon == gunluk.YonGeri && !yarim.DagitimIstendi {
 			// İleri yönün hâlâ sırada bekleyen isteği varsa silinir; başlamışsa aşağıda bitmesi beklenir.
@@ -501,7 +520,7 @@ func (i *is) getir(ctx context.Context, yon string) error {
 		}
 	}
 	i.id = a.ID
-	if err := i.imajAlani(ctx, a, ozet); err != nil {
+	if err := i.imajAlani(ctx, ozet); err != nil {
 		return err
 	}
 	if !dagitimBitti {
@@ -532,6 +551,11 @@ func (i *is) okuyana(ctx context.Context, is func() error) error {
 
 // ilkKapilar ilk yazımdan önceki kapılardır; hiçbirinde kilit altında beklenmez.
 func (i *is) ilkKapilar(ctx context.Context) (dokploy.Uygulama, error) {
+	if i.ayri() { // imajın inmesi dakikalar sürebilir: kapılar ondan sonra okunur
+		if err := i.gocHazirla(ctx); err != nil {
+			return dokploy.Uygulama{}, err
+		}
+	}
 	a, err := i.kapilar(ctx, gunluk.YonIleri, false)
 	if err != nil {
 		return a, err
@@ -549,11 +573,6 @@ func (i *is) ilkKapilar(ctx context.Context) (dokploy.Uygulama, error) {
 	}
 	if var_ && son.Durum == "running" || sira.Toplam > 0 {
 		return a, okunmadi("Dokploy'da başka bir dağıtım sürüyor")
-	}
-	if i.ayri() {
-		if err := i.gocHazirla(ctx); err != nil {
-			return a, err
-		}
 	}
 	s := i.Denetci.YazimOncesi(ctx, i.u, i.p)
 	switch {
@@ -583,8 +602,7 @@ func (i *is) ilkKapilar(ctx context.Context) (dokploy.Uygulama, error) {
 // ayri göçün dağıtımdan önce ayrı bir işte uygulandığını söyler.
 func (i *is) ayri() bool { return i.u.Goc && i.u.Veritabani.Duzen == politika.GocAyriIs }
 
-// gocHazirla kayda göre bekleyen göç varsa yeni imajı çeker. İmaj öbür göç kapılarından önce iner: onların baktığı an ilk
-// yazıma yakın kalsın. Kayıt plana uymuyorsa bir şey yapmaz, onu kapılar söyler.
+// gocHazirla kayda göre bekleyen göç varsa yeni imajı çeker. Kayıt plana uymuyorsa bir şey yapmaz, onu kapılar söyler.
 func (i *is) gocHazirla(ctx context.Context) error {
 	k := i.gocKaydi(ctx)
 	if k == nil {
@@ -612,7 +630,7 @@ func (i *is) gocHazirla(ctx context.Context) error {
 // alanı eski özete sabitlenir: iş yarıda kalırsa ondan sonraki hiçbir dağıtım (ör. gece sır yenilemesi) yeni imajı açmaz.
 // Hata dönen hiçbir yolda dağıtım istenmez.
 func (i *is) gocKos(ctx context.Context, a dokploy.Uygulama, y gunluk.Yarim) (dokploy.Uygulama, gunluk.Yarim, error) {
-	if err := i.imajAlani(ctx, a, i.p.OncekiOzet); err != nil {
+	if err := i.imajAlani(ctx, i.p.OncekiOzet); err != nil {
 		if ctx.Err() != nil {
 			return a, y, ctx.Err()
 		}
@@ -836,7 +854,11 @@ func (i *is) okunamadi(kaynak string) {
 }
 
 // imajAlani alanı yazar ve geri okur. Yanıtı gelmeyen istek de geri okumayla sonuçlanır.
-func (i *is) imajAlani(ctx context.Context, a dokploy.Uygulama, ozet string) error {
+func (i *is) imajAlani(ctx context.Context, ozet string) error {
+	a, err := i.tazeAlan(ctx)
+	if err != nil {
+		return err
+	}
 	alan := i.u.Imaj + "@" + ozet
 	if a.Imaj == alan {
 		i.yaz(rapor.Gecti, "Dokploy imaj alanı zaten "+rapor.KisaOzet(ozet))
@@ -846,7 +868,7 @@ func (i *is) imajAlani(ctx context.Context, a dokploy.Uygulama, ozet string) err
 		i.ayrinti("imaj alanı yazımı: %v", yazma)
 	}
 	var son dokploy.Uygulama
-	err := i.okuyana(ctx, func() (err error) { son, err = i.uygulama(ctx); return err })
+	err = i.okuyana(ctx, func() (err error) { son, err = i.uygulama(ctx); return err })
 	if err != nil {
 		return err
 	}
@@ -928,6 +950,9 @@ func (i *is) dagit(ctx context.Context, id string, y gunluk.Yarim, ozet string) 
 			i.yaz(rapor.Gecti, "koşan görevler zaten "+rapor.KisaOzet(ozet)+"; dağıtım istenmedi")
 			return nil
 		}
+	}
+	if _, err := i.tazeAlan(ctx); err != nil {
+		return err
 	}
 	y.DagitimIstendi, y.OncekiDagitim = true, son.Olusturma
 	if err := i.isaret.YarimYaz(y); err != nil {
@@ -1029,6 +1054,9 @@ func (i *is) istenen(ctx context.Context, id, sinir, yon string) (bool, error) {
 				if yon == gunluk.YonGeri {
 					return false, dur("Dokploy kuyruğu %d dakikada boşalmadı; bekleyen istek eski imajı dağıtacak", int(i.Sureler.Sira.Minutes()))
 				}
+				if _, err := i.tazeAlan(ctx); err != nil {
+					return false, err
+				}
 				if silindi = i.sil(ctx, id); silindi {
 					i.yaz(rapor.Bilgi, fmt.Sprintf("Dokploy kuyruğu %d dakikada boşalmadı; istek kuyruktan silindi", int(i.Sureler.Sira.Minutes())))
 				}
@@ -1040,6 +1068,9 @@ func (i *is) istenen(ctx context.Context, id, sinir, yon string) (bool, error) {
 		if !i.simdi().Before(son) {
 			if yon == gunluk.YonGeri && !basladi {
 				return false, dur("geri dönüş dağıtımı süresinde başlamadı; bekleyen istek varsa eski imajı dağıtacak")
+			}
+			if _, err := i.tazeAlan(ctx); err != nil {
+				return false, err
 			}
 			// Hiç başlamadıysa (kuyruk da okunamıyor) istek önce silinir; bekleyen bir istek yayından sonra çalışmasın.
 			if basladi || silindi || !i.sil(ctx, id) {

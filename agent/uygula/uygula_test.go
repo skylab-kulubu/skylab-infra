@@ -62,6 +62,7 @@ type dunya struct {
 	yutulan       bool             // Dokploy alanı kaydetmiyor
 	dagit         func() (al bool, err error)
 	olum          func() bool     // her beklemede: süreç burada ölsün mü
+	kapida        func()          // yazımdan önceki son kapı okunurken
 	ctx           context.Context // boşsa testin bağlamı; iptal edilirse kosPlan süreç ölmüş gibi döner
 	disKesik      time.Time       // bu ana dek siteye dışarıdan bağlanılamıyor
 	izOkuma       int
@@ -250,6 +251,9 @@ func (d *dunya) Derleme(context.Context, string) (string, error) {
 
 func (d *dunya) ProductionKonusu(context.Context, string) (string, error) {
 	d.izOkuma++
+	if d.kapida != nil {
+		d.kapida()
+	}
 	return d.konu, d.hata["iz"]
 }
 
