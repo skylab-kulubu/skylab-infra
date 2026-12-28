@@ -679,7 +679,7 @@ const (
 	DonusUlasilmaz
 	// DonusGoc: göç işi tutmadı, yeni imaj hiç dağıtılmadı; önceki imaj zaten koşuyor.
 	DonusGoc
-	// DonusAraya: göç işinden sonra ürün ajanın bıraktığı gibi değildi ya da okunamadı. Ajan ne yazdı ne dağıttı.
+	// DonusAraya: göç işinden sonra ürün ajanın bıraktığı gibi değildi ya da okunamadı. Ajan yeni imajı dağıtmadı.
 	DonusAraya
 )
 
@@ -696,7 +696,7 @@ func (d Donus) String() string {
 	case DonusGoc:
 		return "göç işi tamamlanmadı; yeni imaj dağıtılmadı, önceki imaj koşuyor"
 	case DonusAraya:
-		return "göç işi sürerken araya başka bir yayın girmiş ya da ürün okunamadı; ajan dağıtmadı"
+		return "göç işi sürerken araya başka bir yayın girmiş, önceki imaj sağlığını yitirmiş ya da ürün okunamadı; ajan dağıtmadı"
 	}
 	return "ajan yayını nerede bıraktığını okuyamadı"
 }

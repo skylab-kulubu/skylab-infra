@@ -93,6 +93,8 @@ func (d *Denetci) GeriAlmaKomutlari(ctx context.Context, u politika.Urun, p plan
 		yaz("     %s@%s", u.Imaj, p.OncekiOzet)
 		yaz("   Dokploy, %s, Docker Image alanı başkaysa onu yapan yayınını bitirir, üstüne yazılmaz. Aynıysa Deploy'a basılmaz.", u.Ad)
 		denetim("o yayının özeti, alan değişmediyse " + p.OncekiOzet)
+		yaz("   Alan aynıysa ve görevler sağlıklı değilse önceki imajın günlüğüne bakılır; bu yayının imajı sunucuda hiç açılmadı:")
+		yaz("     docker service logs --tail 100 '%s'", u.Uygulama)
 		yaz("")
 		yaz(kapanma)
 		kapan("geri-donuldu")
