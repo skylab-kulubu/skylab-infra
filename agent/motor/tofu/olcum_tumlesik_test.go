@@ -181,8 +181,8 @@ func TestTumlesikDokployOlcumu(t *testing.T) {
 	if r.DuzSir["sky-lab-production-skymail-frontend-abc123 env"] != 1 || r.DuzSir["proje production env"] != 1 || r.DuzSir["ortam production env"] != 1 || r.OrtakOlculemedi["ortam"] != 1 {
 		t.Fatalf("düz sır sayımı: %v", r.DuzSir)
 	}
-	if !slices.Contains(r.SirAdlari, SirAdi{"ortam production", "env", "ORTAM_PASSWORD", "bak"}) ||
-		!slices.Contains(r.SirAdlari, SirAdi{"ortam production", "env", "V1_TOKEN_AUDIENCE_MODE", "ayar"}) {
+	if !slices.Contains(r.SirAdlari, SirAdi{"ortam production", "env", "ORTAM_PASSWORD", "bak", false}) ||
+		!slices.Contains(r.SirAdlari, SirAdi{"ortam production", "env", "V1_TOKEN_AUDIENCE_MODE", "ayar", false}) {
 		t.Fatalf("sır gibi görünen adlar: %+v", r.SirAdlari)
 	}
 	veri, err := os.ReadFile(rapor)
