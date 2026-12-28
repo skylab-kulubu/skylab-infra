@@ -206,7 +206,7 @@ ornek 'middleware altında headers: {}' 'http:\n  middlewares:\n    a:\n      he
 ornek 'middleware altında değersiz headers' 'http:\n  middlewares:\n    a:\n      headers:\n' durur
 ornek 'boş middleware' 'http:\n  middlewares:\n    a: {}\n' durur
 ornek 'üst düzeyde tls: {}' 'tls: {}\n' durur
-ornek 'yönlendirmede tls: {}' 'http:\n  routers:\n    a:\n      rule: Host(`a.example`)\n      service: yok\n      tls: {}\n' gecer
+ornek 'yönlendirmede tls: {}' 'http:\n  routers:\n    a:\n      rule: Path("/a")\n      service: yok\n      tls: {}\n' gecer
 ornek 'compress: {}' 'http:\n  middlewares:\n    a:\n      compress: {}\n' gecer
 ornek 'yalnız yorum' '# yorum\n' gecer
 kap rm "$DINAMIK/ornek.yml"
