@@ -21,6 +21,8 @@ import (
 // Dizin tanımların depodaki yeridir.
 const Dizin = "rabbitmq"
 
+var tanimDosyalari = []string{"topology.json", "users.json"}
+
 // Ortamlar broker'ı olan ortamlardır, uygulama sırasıyla.
 var Ortamlar = []string{Sandbox, Production}
 

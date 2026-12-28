@@ -421,9 +421,12 @@ func planSatirlari(planlar []motor.Plan, ozet string) []rapor.Satir {
 	degisen, durdu := 0, ""
 	var satirlar []rapor.Satir
 	for _, p := range planlar {
-		if p.Durdu {
+		switch {
+		case p.Kapali:
+			durdu += p.Motor + " kapalı, uygulanmaz; "
+		case p.Durdu:
 			durdu += p.Motor + " durdu, uygulanmaz; "
-		} else if !p.Bos {
+		case !p.Bos:
 			degisen++
 		}
 		satirlar = append(satirlar, p.Satirlar...)
@@ -539,6 +542,7 @@ func (a *Ajan) Calis(ctx context.Context, aralik time.Duration) error {
 		a.SurenleriSur(ctx, islenen)
 		a.SonraKos(ctx)
 		a.dokumTemizle()
+		a.yedekleriTazele(ctx)
 		select {
 		case <-ctx.Done():
 			return ctx.Err()

@@ -380,7 +380,7 @@ func (m *Motor) sandboxUygulandi(istenen uygulama) error {
 // tanimOzeti iki tanım dosyasının içeriğinin özetidir.
 func tanimOzeti(depo string) (string, error) {
 	h := sha256.New()
-	for _, ad := range []string{"topology.json", "users.json"} {
+	for _, ad := range tanimDosyalari {
 		b, err := os.ReadFile(filepath.Join(depo, Dizin, ad))
 		if err != nil {
 			return "", fmt.Errorf("%s okunamadı", ad)

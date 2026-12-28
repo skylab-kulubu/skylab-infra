@@ -709,6 +709,30 @@ func TestDepodakiTanimlarinSatirlari(t *testing.T) {
 	}
 }
 
+// Kapalı ortam her planda görünür; yalnız iki tanım dosyasından birini değiştiren commit onu durmuş sayar.
+func TestKapali(t *testing.T) {
+	commit := strings.Repeat("c", 40)
+	for degisen, durdu := range map[string]bool{"": false, "rabbitmq/README.md": false, "rabbitmq/topology.json": true, "rabbitmq/users.json": true} {
+		k := &Kapali{Ortam: Production, SonDegisim: func(_ context.Context, c, yol string) (string, error) {
+			if c == commit && yol == degisen {
+				return commit, nil
+			}
+			return strings.Repeat("d", 40), nil
+		}}
+		p, err := k.Planla(t.Context(), motor.Girdi{Commit: commit})
+		if err != nil || !p.Kapali || p.Durdu != durdu || p.Bos == durdu || !strings.Contains(iletiler(p), "kapalı; ") || k.Ad() != "rabbitmq-production" {
+			t.Errorf("%q: %+v %v", degisen, p, err)
+		}
+		if err := k.Uygula(t.Context(), motor.Girdi{Commit: commit}, p); !errors.Is(err, motor.ErrDurdu) {
+			t.Errorf("kapalı motor uygulamamalı: %v", err)
+		}
+	}
+	k := &Kapali{Ortam: Sandbox, SonDegisim: func(context.Context, string, string) (string, error) { return "", errors.New("yok") }}
+	if _, err := k.Planla(t.Context(), motor.Girdi{Commit: commit}); err == nil {
+		t.Error("okunamayan geçmiş değişmemiş sayılmamalı")
+	}
+}
+
 // Depodaki servislerin hiçbirinin girişi açılmamışken de her biri özette yazar.
 func TestBekleyenGirislerGorunur(t *testing.T) {
 	d := depodan(t, Production)

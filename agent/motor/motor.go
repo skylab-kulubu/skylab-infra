@@ -37,6 +37,8 @@ type Plan struct {
 	// Durdu: canlıda motorun kendi başına gidermeyeceği bir fark var; Satirlar nedenini söyler. Böyle bir plan uygulanmaz.
 	// Hata değildir: aynı commit'in öteki motorlarının planı yine onaya gider.
 	Durdu bool
+	// Kapali: motor bu ajanda açılmamış; plan canlıya bakmadı, hiçbir şey uygulanmaz.
+	Kapali bool
 }
 
 // ErrDurdu Uygula'nın hiçbir şey yazmadan durduğunu söyler (hatanın içinde sarılıdır). Başka her hata yazımın yarım

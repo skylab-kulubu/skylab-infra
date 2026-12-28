@@ -23,7 +23,8 @@ import (
 // verilen sırayla tek tek, her birini ortak kilit altında uygular: planla, özeti onaylananla karşılaştır, uygula. Boş
 // planda da uygular, çünkü motor başarısını orada kaydeder (RabbitMQ'nun production motoru sandbox'ın kaydını arar,
 // OpenTofu state'ini yazar). Motor düşerse sonrakilere geçilmez. Yazmadan duran motor (Durdu, ErrDurdu) atlanır; öbürleri
-// uygulanır, iş yine de KALDI ile biter.
+// uygulanır, iş yine de KALDI ile biter. Ajanda kapalı olan motor da atlanır; iş ancak commit onun tanımlarını
+// değiştiriyorsa KALDI ile biter.
 //
 // Yarıda kalan uygulama kendiliğinden sürdürülmez: kalan iş artık onaylanan plan değildir, yeni koşu ve yeni onay ister.
 
@@ -34,9 +35,10 @@ const (
 )
 
 const (
-	planFarkli = "plan onaylanandan farklı; canlı arada değişti, yeni onay gerekir"
-	motorDurdu = "motor durdu, hiçbir şey yazmadı"
-	yeniKosu   = "yeni koşu ve yeni onay gerekir"
+	planFarkli  = "plan onaylanandan farklı; canlı arada değişti, yeni onay gerekir"
+	motorDurdu  = "motor durdu, hiçbir şey yazmadı"
+	motorKapali = "motor kapalı, değişiklikleri uygulanmaz"
+	yeniKosu    = "yeni koşu ve yeni onay gerekir"
 	// enBuyukOzet: GitHub check run özetinin sınırı 65535 karakterdir. Kesilmiş bir plan onaya sunulmaz.
 	enBuyukOzet = 60000
 )
@@ -121,7 +123,17 @@ func (a *Ajan) planBildirAdimi(k *gunluk.Kayit, b gunluk.Bilgi) adim.Adim {
 				return "", err
 			}
 			m := turMetni(b.Tur)
-			baslik := rapor.Yeni(m.adim, "", rapor.Gecti, "plan özeti "+rapor.KisaOzet(p.Ozet))
+			var duran []string
+			for _, x := range p.Motorlar {
+				if x.Durdu {
+					duran = append(duran, x.Motor)
+				}
+			}
+			metin := "plan özeti " + rapor.KisaOzet(p.Ozet)
+			if len(duran) > 0 {
+				metin += "; uygulanmayacak: " + strings.Join(duran, ", ")
+			}
+			baslik := rapor.Yeni(m.adim, "", rapor.Gecti, metin)
 			if err := a.Canli.GitHub.KontrolYaz(ctx, b.SHA, m.kontrol, true, baslik, p.Satirlar); err != nil {
 				a.tam("[%d] plan check run'a yazılamadı: %v", k.ID, err)
 				if a.simdi().Before(b.Alindi.Add(bildirimDenemes)) {
@@ -233,6 +245,10 @@ func (a *Ajan) motoruUygula(ctx context.Context, k *gunluk.Kayit, b gunluk.Bilgi
 	if a.simdi().Sub(onayli.Zaman) > politika.EnUzunPlanOmru {
 		return dur("onaylanan planın süresi doldu")
 	}
+	// Ajan iki motorun arasında ölmüş ve o sırada bir ürün yayını yarım kalmış olabilir.
+	if err := a.yarimYayinYok(k.ID, b); err != nil {
+		return err
+	}
 	g, err := a.girdi(ctx, k.ID, b, adimUygula+m.Ad())
 	if err != nil {
 		return err
@@ -246,6 +262,10 @@ func (a *Ajan) motoruUygula(ctx context.Context, k *gunluk.Kayit, b gunluk.Bilgi
 	switch uyar, durdu := motorOnayi(onayli, p); {
 	case !uyar:
 		return dur(planFarkli)
+	case p.Kapali && p.Durdu:
+		return yaz(adimUrunSonuc, gunluk.SonucKaldi, motorKapali)
+	case p.Kapali:
+		return yaz(adimUrunSonuc, gunluk.SonucAtlandi, motorKapali)
 	case p.Durdu:
 		return yaz(adimUrunSonuc, gunluk.SonucKaldi, motorDurdu)
 	case durdu:
@@ -272,17 +292,26 @@ func (a *Ajan) motoruUygula(ctx context.Context, k *gunluk.Kayit, b gunluk.Bilgi
 
 // motorlarinSonucu bütün adımları tamamlanmış ayar kaydının sonucudur.
 func (a *Ajan) motorlarinSonucu(k *gunluk.Kayit, b gunluk.Bilgi) (sonuc, neden string) {
-	satirlar := a.motorOzeti(k, b)
-	var kalan []string
-	for _, s := range satirlar {
-		if s.Sonuc != rapor.Gecti {
+	uygulanan := 0
+	var kapali, kalan []string
+	for _, s := range a.motorOzeti(k, b) {
+		switch {
+		case s.Sonuc == rapor.Gecti:
+			uygulanan++
+		case s.Sonuc == rapor.Atlandi && s.Ileti == motorKapali:
+			kapali = append(kapali, s.Urun)
+		default:
 			kalan = append(kalan, s.Urun)
 		}
 	}
-	if len(satirlar) > 0 && len(kalan) == 0 {
-		return gunluk.SonucGecti, fmt.Sprintf("%d motor uygulandı", len(satirlar))
+	sonuc, neden = gunluk.SonucGecti, fmt.Sprintf("%d motor uygulandı", uygulanan)
+	if len(kapali) > 0 {
+		neden += "; kapalı: " + strings.Join(kapali, ", ")
 	}
-	return gunluk.SonucKaldi, fmt.Sprintf("%d motor uygulandı; uygulanmayan: %s", len(satirlar)-len(kalan), strings.Join(kalan, ", "))
+	if uygulanan == 0 || len(kalan) > 0 {
+		sonuc, neden = gunluk.SonucKaldi, neden+"; uygulanmayan: "+strings.Join(kalan, ", ")
+	}
+	return sonuc, neden
 }
 
 // motorOzeti ayar kaydının motor motor sonucudur (check run ve posta için).
@@ -292,8 +321,11 @@ func (a *Ajan) motorOzeti(k *gunluk.Kayit, b gunluk.Bilgi) []rapor.Satir {
 	for _, m := range p.Motorlar {
 		sonuc, ileti := rapor.Atlandi, "hiç başlamadı"
 		if s, var_, _ := k.SonAdim(adimUrunSonuc + m.Motor); var_ {
-			sonuc, ileti = rapor.Gecti, s.Kanit
-			if s.Sonuc != gunluk.SonucGecti {
+			ileti = s.Kanit
+			switch s.Sonuc {
+			case gunluk.SonucGecti:
+				sonuc = rapor.Gecti
+			case gunluk.SonucKaldi:
 				sonuc = rapor.Kaldi
 			}
 		} else if _, var_, _ := k.SonAdim(adimYazim + m.Motor); var_ {
@@ -302,4 +334,13 @@ func (a *Ajan) motorOzeti(k *gunluk.Kayit, b gunluk.Bilgi) []rapor.Satir {
 		l = append(l, rapor.Yeni("uygula", m.Motor, sonuc, ileti))
 	}
 	return l
+}
+
+// yedekleriTazele motorların uzak yedeklerini günceller: düşen bir yedek sonraki ayar değişikliğini beklemez.
+func (a *Ajan) yedekleriTazele(ctx context.Context) {
+	for _, m := range a.Motorlar {
+		if y, var_ := m.(interface{ YedekTazele(context.Context) }); var_ {
+			y.YedekTazele(ctx)
+		}
+	}
 }

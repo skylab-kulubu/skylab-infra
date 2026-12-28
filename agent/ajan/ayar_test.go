@@ -47,6 +47,7 @@ type sahteMotor struct {
 	w                  *ayarDunya
 	ad, ham            string
 	bos, durdu, cokuk  bool
+	kapali             bool
 	planlaninca        func()
 	uygulaninca        func() error
 	planlama, uygulama int
@@ -63,7 +64,7 @@ func (m *sahteMotor) Planla(context.Context, motor.Girdi) (motor.Plan, error) {
 	if m.cokuk {
 		return motor.Plan{}, errors.New("ulaşılamadı")
 	}
-	return motor.Plan{Ham: []byte(m.ham), Bos: m.bos, Durdu: m.durdu,
+	return motor.Plan{Ham: []byte(m.ham), Bos: m.bos, Durdu: m.durdu, Kapali: m.kapali,
 		Satirlar: slices.Repeat([]rapor.Satir{rapor.Yeni("plan", m.ad, rapor.Bilgi, "kaynak değişir")}, max(m.satir, 1))}, nil
 }
 
@@ -481,13 +482,7 @@ func TestAyarBaslamaz(t *testing.T) {
 
 	w = ayarKur(t)
 	w.onayla()
-	urun, err := w.a.Gunluk.Sahiplen(gunluk.Bilgi{ID: 77, Tur: politika.Gorev, Kosu: 1, Deneme: 1, Kip: gunluk.KipGolge}, nil)
-	if err == nil {
-		err = errors.Join(urun.YarimYaz(gunluk.Yarim{Urun: "skymail-frontend", Yon: gunluk.YonIleri, Ozet: hedef}), urun.DurumYaz(gunluk.DurumKaldi, ""))
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
+	w.yarimYayin()
 	w.tur()
 	if w.motorlar[0].uygulama != 0 || len(w.durumlar[ayarNo]) != 0 {
 		t.Errorf("yarım yayın varken beklemeli: %v", w.olaylar)
@@ -495,6 +490,77 @@ func TestAyarBaslamaz(t *testing.T) {
 	w.simdi = w.simdi.Add(time.Hour)
 	w.tur()
 	w.bek(gunluk.DurumKaldi, "", "önceki bir yayın yarım kalmış")
+
+	// Ajan iki motorun arasında öldü, yeniden başlayana dek bir ürün yayını yarım kaldı.
+	w = ayarKur(t)
+	w.onayla()
+	w.motorlar[1].planlaninca = func() {
+		if w.motorlar[0].uygulama == 1 {
+			panic(surecOldu{})
+		}
+	}
+	w.tur()
+	w.motorlar[1].planlaninca = nil
+	w.yarimYayin()
+	w.yenidenBaslat()
+	w.tur()
+	if len(w.durumlar[ayarNo]) != 0 {
+		t.Errorf("yarım yayın varken beklemeli: %v", w.olaylar)
+	}
+	w.simdi = w.simdi.Add(time.Hour)
+	w.tur()
+	w.bek(gunluk.DurumKaldi, "rabbitmq-sandbox", "önceki bir yayın yarım kalmış", "rabbitmq-production: ATLANDI — hiç başlamadı")
+}
+
+// yarimYayin günlüğe yarım kalmış bir ürün yayını koyar.
+func (w *ayarDunya) yarimYayin() {
+	w.t.Helper()
+	urun, err := w.a.Gunluk.Sahiplen(gunluk.Bilgi{ID: 77, Tur: politika.Gorev, Kosu: 1, Deneme: 1, Kip: gunluk.KipGolge}, nil)
+	if err == nil {
+		err = errors.Join(urun.YarimYaz(gunluk.Yarim{Urun: "skymail-frontend", Yon: gunluk.YonIleri, Ozet: hedef}), urun.DurumYaz(gunluk.DurumKaldi, ""))
+	}
+	if err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+type yedekliMotor struct {
+	*sahteMotor
+	n int
+}
+
+func (m *yedekliMotor) YedekTazele(context.Context) { m.n++ }
+
+// Yedek her turda sorulur; ayar kaydı beklemez.
+func TestAyarYedekTurda(t *testing.T) {
+	w := ayarKur(t)
+	y := &yedekliMotor{sahteMotor: w.motorlar[2]}
+	w.a.Motorlar[2] = y
+	ctx, dur := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer dur()
+	_ = w.a.Calis(ctx, time.Minute)
+	if y.n != 1 {
+		t.Errorf("%d kez soruldu", y.n)
+	}
+}
+
+// Ajanda kapalı motor planda ve sonuçta görünür, hiç uygulanmaz. Commit onun tanımlarını değiştiriyorsa iş başarılı bitmez.
+func TestAyarMotorKapali(t *testing.T) {
+	for _, degisti := range []bool{false, true} {
+		w := ayarKur(t)
+		w.motorlar[0].kapali, w.motorlar[0].durdu, w.motorlar[0].bos = true, degisti, !degisti
+		w.onayla()
+		if p := w.kontroller["skylab-deployer-plan"]; !strings.Contains(p, "2 motorda değişiklik; rabbitmq-sandbox kapalı, uygulanmaz") ||
+			strings.Contains(strings.SplitN(p, "\n", 2)[0], "uygulanmayacak: rabbitmq-sandbox") != degisti {
+			t.Errorf("plan check run'ı:\n%s", p)
+		}
+		w.tur()
+		if degisti {
+			w.bek(gunluk.DurumKaldi, "rabbitmq-production tofu-dokploy", "2 motor uygulandı; uygulanmayan: rabbitmq-sandbox", "rabbitmq-sandbox: KALDI — motor kapalı, değişiklikleri uygulanmaz")
+		} else {
+			w.bek(gunluk.DurumBitti, "rabbitmq-production tofu-dokploy", "2 motor uygulandı; kapalı: rabbitmq-sandbox", "rabbitmq-sandbox: ATLANDI — motor kapalı, değişiklikleri uygulanmaz")
+		}
+	}
 }
 
 // Ayar anahtarı kapalıyken plan sunucuda hesaplanır, GitHub'a hiçbir şey yazılmaz, onaylı ayar uygulanmaz.

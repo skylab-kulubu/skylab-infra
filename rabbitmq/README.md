@@ -89,4 +89,5 @@ Sırayla:
 3. Sandbox'ta bir deneme kuyruğu eklenip silinerek bütün akış bir kez denenir.
 
 Broker okunamazsa plan bir bütün olarak çıkmaz; OpenTofu'nunki de beklemiş olur. Beklemeyecek bir ayar değişikliği varsa ajan
-`-rabbitmq` olmadan yeniden başlatılır ve iş akışı yeniden koşturulur; broker düzelince seçenek geri konur.
+`-rabbitmq` olmadan yeniden başlatılır ve iş akışı yeniden koşturulur; broker düzelince seçenek geri konur. Verilmeyen ortam
+planda ve sonuçta "kapalı" görünür; commit bu dizindeki tanımları da değiştiriyorsa iş KALDI ile biter.

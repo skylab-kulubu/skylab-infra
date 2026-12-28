@@ -443,7 +443,7 @@ kayıt `failure` olur, onay istenmez.
 Onaydan sonra açılan ayar kaydında, her adım ortak kilit altında:
 
 1. **Karşılaştırma:** bütün motorlar yeniden planlar; biri onaylanandan farklıysa hiçbir şey yazılmaz. Yarım kalmış bir ürün
-   yayını varsa en çok bir saat beklenir.
+   yayını varsa en çok bir saat beklenir; buna her motordan önce de bakılır.
 2. **Uygulama:** motorlar tek tek, sabit sırayla: RabbitMQ sandbox, RabbitMQ production, OpenTofu. Her biri uygulanmadan hemen
    önce yeniden planlar ve özeti onaylananla karşılaştırılır. Planı boş olan motor da çağrılır: RabbitMQ sandbox'ı başarısını
    orada kaydeder (production bu kaydı arar), OpenTofu state'ini orada yazar. Biri düşerse sonrakiler başlamaz.
@@ -451,6 +451,8 @@ Onaydan sonra açılan ayar kaydında, her adım ortak kilit altında:
 
 - **Duran motor.** Motor kendisinin gidermeyeceği bir fark görürse durur ve hiçbir şey yazmaz. Yalnız o motor atlanır, öbürleri
   uygulanır; iş yine de KALDI ile biter. Onaya durmuş olarak sunulan motor, nedeni sonradan kalksa da uygulanmaz.
+- **Kapalı motor.** Ajan RabbitMQ'yu (`-rabbitmq`) o ortam için açmadan başlatıldıysa planda ve sonuçta "kapalı" satırı çıkar,
+  broker'a hiç bakılmaz. Commit `rabbitmq/` tanımlarını değiştiriyorsa iş KALDI ile biter, öbür motorlar yine uygulanır.
 - **Yarıda kalan uygulama sürdürülmez.** Motor hata verirse ya da ajan o sırada ölürse kayıt KALDI ile kapanır: kalan iş artık
   onaylanan plan değildir. İş akışı yeniden koşturulur, yeni plan yeniden onaylanır. İki motorun arasında ya da kilit
   beklerken ölen ajan ise kaldığı yerden sürer.
@@ -531,8 +533,9 @@ Ayar planı ve ayar kayıtlarında ajan şunları yapar (`motor/tofu`, `icerik`)
    aynı değilse hiçbir şey uygulamaz. Aynıysa o taze şifreli planı `tofu apply` ile uygular (OpenTofu, plandan sonra
    state değiştiyse reddeder). Uygulamadan önce planın kopyası (yenilenmiş canlı değerleri şifreli taşır) saklanır;
    uygulama düşerse OpenTofu'nun bütün hata çıktısı (kurtarma için basılan şifreli state dahil) ajan dizinine yazılır.
-   Uygulamadan sonra plan boş olmalı. Yedekleyici verilen motor, şifreli state'i uygulama sonrasında
-   kopyalar. Son yedek yoksa veya en az yedi günlükse başarılı bir planda da kopyayı yenileyebilir.
+   Uygulamadan sonra plan boş olmalı. Yedekleyici verilen motor, değişen şifreli state'i
+   uygulamadan hemen sonra kopyalar; uygulama düşse de. Yükleme düşerse ajan on dakikada bir yeniden dener. State
+   değişmese de kopya yedi günde bir yenilenir.
 
 **Ayar anahtarı kapalıyken uzak yedekleme de kapalıdır.** Ajan motora yedekleyici vermez ve `-tofu-yedek-ayari` dosyasını
 okumaz. `-tofu-yedek-hedefi` varsayılan olarak boştur. Dolu bir hedef, istemciler kurulmadan reddedilir.

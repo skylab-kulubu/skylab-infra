@@ -97,6 +97,27 @@ func TestKipAnahtarlari(t *testing.T) {
 	}
 }
 
+// Sunucudaki sihirbazlar bu satırları birebir arar (canlıya alma, kurulum ve yükseltme): bulamayan sihirbaz ajanı gölgeye
+// döndürür. Metin değişmez, yeni bilgi yalnız sona eklenir.
+func TestBaslangicMetni(t *testing.T) {
+	for _, d := range []struct {
+		canli   bool
+		urunler []string
+		ayar    bool
+		bek     string
+	}{
+		{false, nil, false, "gölge kipte başladı (yazım yok)"},
+		{true, []string{"skymail-frontend"}, false, "canlı kipte başladı (yazılabilen ürünler: skymail-frontend)"},
+		{true, []string{"a", "b"}, false, "canlı kipte başladı (yazılabilen ürünler: a, b)"},
+		{true, []string{"skymail-frontend"}, true, "canlı kipte başladı (yazılabilen ürünler: skymail-frontend); ayar planını uygular"},
+		{true, nil, true, "canlı kipte başladı (yazılabilen ürünler: yok); ayar planını uygular"},
+	} {
+		if m := baslangicMetni(d.canli, d.urunler, d.ayar); m != d.bek {
+			t.Errorf("%q, beklenen %q", m, d.bek)
+		}
+	}
+}
+
 // Ayar anahtarı ayrıdır: tek başına canlı kipi açar ve ürün açmaz; state'in yedek hedefi olmadan açılmaz.
 func TestAyarAnahtari(t *testing.T) {
 	const hedef = "ornek:ornek-kova/state"

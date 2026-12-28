@@ -49,7 +49,8 @@ var surecBaslatan = []string{
 const komutYazan = "sunucu/gerialma.go"
 
 // Ajanın Docker'a bütün çağrıları: docker paketi yalnız GET atar (hepsi al'dan geçer); göç kabını gocisi paketi docker
-// komutuyla açar ve yalnız bu alt komutları koşar. Kabın içinde komut koşan "exec" yalnız bu paketin psql ve dökümüdür.
+// komutuyla açar ve yalnız bu alt komutları koşar. Kabın içinde komut koşan "exec" iki yerdedir: bu paketin
+// psql ve dökümü, bir de RabbitMQ motorunun rabbitmqctl'i (motor/rabbitmq/broker.go).
 var (
 	dockerGet  = map[string][]string{"NewRequestWithContext": {"al"}, "MethodGet": {"al"}, "Do": {"al"}}
 	gocKomutu  = map[string][]string{"run": {"Kos"}, "pull": {"Hazirla"}, "logs": {"ciktisi"}, "rm": {"sil"}}

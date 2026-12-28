@@ -335,6 +335,17 @@ func tekDosya(arsiv []byte, ad string, sinir int64) ([]byte, error) {
 	return b, nil
 }
 
+// SonDegisim yolu en son değiştiren commit'tir; sha'dan geriye doğru aranır. Yolu hiçbir commit değiştirmemişse boştur.
+func (i *Istemci) SonDegisim(ctx context.Context, sha, yol string) (string, error) {
+	var c []struct {
+		SHA string `json:"sha"`
+	}
+	if err := i.al(ctx, i.depoYolu()+"/commits?per_page=1&sha="+url.QueryEscape(sha)+"&path="+url.QueryEscape(yol), &c); err != nil || len(c) == 0 {
+		return "", err
+	}
+	return c[0].SHA, nil
+}
+
 // IlkEbeveynde sha'nın dal'ın doğrudan geçmişinde (her commit'in ilk ebeveyni izlenerek; birleşmelerde dalın kendi
 // tarafı), dalın başından en çok sinir commit geride olup olmadığını söyler. Birleşmemiş bir dalın commit'i ya da bir
 // birleştirmenin öbür tarafından gelen commit hiçbir zaman dalın bir anki durumu olmamıştır; zincirde sayılmaz.

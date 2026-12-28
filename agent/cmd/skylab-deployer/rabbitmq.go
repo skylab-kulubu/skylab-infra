@@ -20,15 +20,17 @@ import (
 // rabbitmqYonetim broker'ın yönetim kullanıcılarının adlarıdır; depo herkese açık olduğu için yalnız sunucuda durur.
 const rabbitmqYonetim = "/etc/skylab-infra/rabbitmq-yerel.json"
 
-// rabbitmqMotorlari -rabbitmq ile verilen ortamların motorlarıdır; sandbox hep önce gelir. -canli-ayar yokken yalnız planlarlar.
-func rabbitmqMotorlari(a ayar, kapilar kilit.Kapilar, gunluk func(string, ...any)) ([]motor.Motor, error) {
-	if a.rabbitmq == "" {
-		return nil, nil
+// rabbitmqMotorlari -rabbitmq ile verilen ortamların motorlarıdır; sandbox hep önce gelir. -canli-ayar yokken yalnız
+// planlarlar. -canli-ayar varken verilmeyen ortamın yerini Kapali tutar: tanımı değişen ama uygulanmayan ortam planda ve
+// sonuçta görünür.
+func rabbitmqMotorlari(a ayar, kapilar kilit.Kapilar, sonDegisim rabbitmq.SonDegisim, gunluk func(string, ...any)) ([]motor.Motor, error) {
+	var istenen []string
+	if a.rabbitmq != "" {
+		istenen = strings.Split(a.rabbitmq, ",")
 	}
-	if !a.tofu {
+	if len(istenen) > 0 && !a.tofu {
 		return nil, errors.New("-rabbitmq, -tofu kapalıyken çalışmaz")
 	}
-	istenen := strings.Split(a.rabbitmq, ",")
 	var l []motor.Motor
 	for _, o := range rabbitmq.Ortamlar {
 		if i := slices.Index(istenen, o); i >= 0 {
@@ -44,6 +46,8 @@ func rabbitmqMotorlari(a ayar, kapilar kilit.Kapilar, gunluk func(string, ...any
 				}
 			}
 			l = append(l, m)
+		} else if a.canliAyar {
+			l = append(l, &rabbitmq.Kapali{Ortam: o, SonDegisim: sonDegisim})
 		}
 	}
 	if len(istenen) > 0 {

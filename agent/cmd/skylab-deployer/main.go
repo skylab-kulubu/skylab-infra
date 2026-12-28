@@ -206,7 +206,7 @@ func calistir(ctx context.Context, komut string, a ayar, cikti io.Writer) error 
 	gh := &github.Istemci{Jeton: uyg, Sahip: politika.Sahip, Depo: politika.Depo}
 
 	kapilar := kilit.Kapilar{Birimler: kilit.Systemd{}}
-	rmq, err := rabbitmqMotorlari(a, kapilar, func(f string, x ...any) { _ = tam.Yaz(f, x...) })
+	rmq, err := rabbitmqMotorlari(a, kapilar, gh.SonDegisim, func(f string, x ...any) { _ = tam.Yaz(f, x...) })
 	if err != nil {
 		return err
 	}
@@ -281,16 +281,12 @@ func calistir(ctx context.Context, komut string, a ayar, cikti io.Writer) error 
 		Cikti:          cikti,
 		YenidenDenetle: a.yenidenDenetle,
 	}
-	basladi := "gölge kipte başladı (yazım yok)"
 	if canli {
 		ag.Canli = &ajan.Canli{Urunler: canliUrunler, Ayar: a.canliAyar, GitHub: gh, Dokploy: dp, Sureler: uygula.UrunSureleri,
 			Uyari: rapor.RotatorUyarisi{}, Dokum: dokum, SahipDosyasi: kilit.SahipDosyasi, Bekleme: kilit.VarsayilanBekleme(),
 			GocIsi: gocIsi}
-		if a.canliAyar {
-			canliUrunler = append(canliUrunler, "ayarlar")
-		}
-		basladi = "canlı kipte başladı (yazılabilenler: " + strings.Join(canliUrunler, ", ") + ")"
 	}
+	basladi := baslangicMetni(canli, canliUrunler, a.canliAyar)
 	fmt.Fprintf(cikti, "skylab-deployer %s %s\n", surum, basladi)
 	_ = tam.Yaz("sürüm %s %s", surum, basladi)
 	if komut == "bir-kez" {
@@ -300,6 +296,23 @@ func calistir(ctx context.Context, komut string, a ayar, cikti io.Writer) error 
 		return nil
 	}
 	return ag.Calis(ctx, a.aralik)
+}
+
+// baslangicMetni ajanın açılışta yazdığı kiptir. Kurulum, yükseltme ve canlıya alma sihirbazları ajanın beklenen kipte
+// açıldığını bu metni birebir arayarak anlar: var olan biçim değişmez, yeni bilgi sona eklenir.
+func baslangicMetni(canli bool, urunler []string, ayar bool) string {
+	if !canli {
+		return "gölge kipte başladı (yazım yok)"
+	}
+	l := strings.Join(urunler, ", ")
+	if l == "" {
+		l = "yok"
+	}
+	metin := "canlı kipte başladı (yazılabilen ürünler: " + l + ")"
+	if ayar {
+		metin += "; ayar planını uygular"
+	}
+	return metin
 }
 
 // kipDenetle anahtarları birlikte okur; ajanın yazabileceği ürünler döner. Belirsiz ya da eksik bir ayar gölgeye düşmez,
