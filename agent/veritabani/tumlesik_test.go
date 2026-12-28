@@ -44,7 +44,7 @@ func yaz(t *testing.T, i *Istemci, sql string) {
 
 func yazan(t *testing.T, i *Istemci, sql string) *exec.Cmd {
 	t.Helper()
-	kap, err := i.Kap(t.Context())
+	kap, err := i.Kap(context.WithoutCancel(t.Context())) // test bitince de temizler
 	if err != nil {
 		t.Fatal(err)
 	}

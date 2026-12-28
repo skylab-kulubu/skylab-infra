@@ -39,6 +39,11 @@ func (v *vt) TabloBoylari(context.Context, string, []string) (veritabani.Boylar,
 func (v *vt) Indeksler(context.Context, string) (veritabani.Indeksler, error) {
 	return veritabani.Indeksler{}, v.hata
 }
+
+// RolDenetimi bu düzende koşmaz; koşarsa testler düşer.
+func (v *vt) RolDenetimi(context.Context, politika.Veritabani) error {
+	return errors.New("rol denetimi beklenmiyordu")
+}
 func (v *vt) OrtamdaMi(context.Context, string, string, string) (bool, error) { return true, nil }
 func (v *vt) SaglikPayi(context.Context, string) (time.Duration, error)       { return time.Minute, nil }
 func (v *vt) KokDizin(context.Context) (string, error)                        { return "/", nil }

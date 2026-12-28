@@ -97,8 +97,48 @@ func TestKatalog(t *testing.T) {
 		if u.Goc != (v.Ad != "") || u.Goc && (v.Duzen != GocAcilista || v.AracKilidi == "" || !slices.Contains(v.DokumTablolari, "schema_migrations")) {
 			t.Errorf("%s veritabanı tanımı eksik: %+v", u.Ad, v)
 		}
+		if err := v.RolHatasi(); v.Duzen == GocAyriIs && err != nil {
+			t.Errorf("%s: %v", u.Ad, err)
+		}
 	}
 	if u, ok := UrunBul("skynotify-backend"); !ok || !u.Goc {
 		t.Fatalf("ilk göçlü ürün %+v", u)
+	}
+}
+
+func TestRolHatasi(t *testing.T) {
+	iyi := Veritabani{Ad: "deneme", Duzen: GocAyriIs, UygulamaRolu: "account_center", SahipRolu: "account_center_owner", GocTablosu: "account_center_schema_migrations"}
+	if err := iyi.RolHatasi(); err != nil {
+		t.Fatal(err)
+	}
+	for ad, boz := range map[string]func(v *Veritabani){
+		"açılışta göç düzeni":       func(v *Veritabani) { v.Duzen = GocAcilista },
+		"veritabanı yok":            func(v *Veritabani) { v.Ad = "" },
+		"roller boş":                func(v *Veritabani) { v.UygulamaRolu, v.SahipRolu = "", "" },
+		"yalnız ek":                 func(v *Veritabani) { v.UygulamaRolu, v.SahipRolu = "", "_owner" },
+		"_owner ile bitmeyen sahip": func(v *Veritabani) { v.SahipRolu = "account_center_admin" },
+		"sahip uygulama rolü":       func(v *Veritabani) { v.SahipRolu = v.UygulamaRolu },
+		"sahip uygulama girişi":     func(v *Veritabani) { v.SahipRolu = "account_center_a" },
+		"başka ürünün sahibi":       func(v *Veritabani) { v.SahipRolu = "core_owner" },
+		"sahip boşlukla":            func(v *Veritabani) { v.SahipRolu += " " },
+		"uygulama rolü _owner":      func(v *Veritabani) { v.UygulamaRolu, v.SahipRolu = "x_owner", "x_owner_owner" },
+		"uygulama rolü bir giriş":   func(v *Veritabani) { v.UygulamaRolu, v.SahipRolu = "core_a", "core_a_owner" },
+		"büyük harf":                func(v *Veritabani) { v.UygulamaRolu, v.SahipRolu = "Core", "Core_owner" },
+		"Türkçe harf":               func(v *Veritabani) { v.UygulamaRolu, v.SahipRolu = "kayıt", "kayıt_owner" },
+		"tırnak":                    func(v *Veritabani) { v.UygulamaRolu, v.SahipRolu = `a"b`, `a"b_owner` },
+		"satır sonu":                func(v *Veritabani) { v.UygulamaRolu, v.SahipRolu = "a\nb", "a\nb_owner" },
+		"rakamla başlayan":          func(v *Veritabani) { v.UygulamaRolu, v.SahipRolu = "1a", "1a_owner" },
+		"uzun ad": func(v *Veritabani) {
+			v.UygulamaRolu = strings.Repeat("a", 41)
+			v.SahipRolu = v.UygulamaRolu + "_owner"
+		},
+		"göç tablosu yok":      func(v *Veritabani) { v.GocTablosu = "" },
+		"göç tablosu şemalı":   func(v *Veritabani) { v.GocTablosu = "public.schema_migrations" },
+		"göç tablosu tırnaklı": func(v *Veritabani) { v.GocTablosu = "a'; DROP" },
+	} {
+		v := iyi
+		if boz(&v); v.RolHatasi() == nil {
+			t.Errorf("%s kabul edildi: %+v", ad, v)
+		}
 	}
 }

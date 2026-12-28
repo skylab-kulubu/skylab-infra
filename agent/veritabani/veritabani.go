@@ -115,6 +115,10 @@ func postgresHatasi(ctx context.Context, err error, metin string) error {
 		if m[1] != "42601" { // sözdizimi hatası sorgunun parçasını taşır
 			return pgHatasi{m[1], fmt.Sprintf("%.160s", strings.ToValidUTF8(m[2], "?"))}
 		}
+	case "P0":
+		if m[1] == durKodu {
+			return pgHatasi{m[1], reDur.FindString(m[2])}
+		}
 	}
 	return pgHatasi{kod: m[1]}
 }

@@ -21,6 +21,7 @@ type Veritabani interface {
 	Mesgul(ctx context.Context, veritabani string, tablolar []string) (veritabani.Mesguliyet, error)
 	TabloBoylari(ctx context.Context, veritabani string, tablolar []string) (veritabani.Boylar, error)
 	Indeksler(ctx context.Context, veritabani string) (veritabani.Indeksler, error)
+	RolDenetimi(ctx context.Context, v politika.Veritabani) error
 }
 
 // GocKaynaklari veritabanı olan ürünün göç kapılarının okuduklarıdır (testte sahte).
@@ -95,6 +96,7 @@ func (d *Denetci) gocOncesi(ctx context.Context, u politika.Urun, p plan.Urun, a
 	if kayit.Surum != p.Gocler.ProductionSon {
 		t.bilgi("göç kaydı production dalındaki son göçten (%s) farklı; plan bu sürümü biliyor", p.Gocler.ProductionSon)
 	}
+	d.roller(ctx, t, vt)
 	d.gocDogrula(ctx, t, vt, p.Gocler, kayit.Surum)
 	if len(kalan) == 0 {
 		t.iyi("uygulanacak göç yok")
@@ -167,6 +169,7 @@ func (d *Denetci) gocSonrasi(ctx context.Context, u politika.Urun, p plan.Urun, 
 		return t.s
 	}
 	t.iyi("göç kaydı %s ve temiz", kayit.Surum)
+	d.roller(ctx, t, u.Veritabani)
 	d.gocDogrula(ctx, t, u.Veritabani, p.Gocler, kayit.Surum)
 	if x, err := d.Goc.Veritabani.Indeksler(ctx, u.Veritabani.Ad); err != nil {
 		t.okunamadi("indeksler okunamadı (%s)", hataSinifi(err))
@@ -249,6 +252,11 @@ func (k *kilitBakan) Indeksler(ctx context.Context, ad string) (veritabani.Indek
 	return bosken(k, func() (veritabani.Indeksler, error) { return k.v.Indeksler(ctx, ad) })
 }
 
+func (k *kilitBakan) RolDenetimi(ctx context.Context, v politika.Veritabani) error {
+	_, err := bosken(k, func() (struct{}, error) { return struct{}{}, k.v.RolDenetimi(ctx, v) })
+	return err
+}
+
 // gocKaydi kaydı okur ve temiz olduğunu denetler. "dirty" işareti koşan göçte de vardır; araç kilidi boşken art arda iki
 // okumada aynı sürümde duruyorsa göç yarıda kalmıştır.
 func (d *Denetci) gocKaydi(ctx context.Context, t *toplayici, vt politika.Veritabani) (veritabani.GocKaydi, bool) {
@@ -315,6 +323,23 @@ func (d *Denetci) gocDogrula(ctx context.Context, t *toplayici, vt politika.Veri
 	}
 	if len(g.Liste())+len(g.Yasak) > 0 {
 		t.bilgi("doğrulama sorguları: %d göç yerinde, %d göç bekliyor, %d yasak göç yok", uygulanan, bekleyen, yasak)
+	}
+}
+
+// roller göçü ayrı işte uygulanan ürünün veritabanı rollerini denetler. Öbür ürünlerde veritabanına gitmez, satır yazmaz.
+func (d *Denetci) roller(ctx context.Context, t *toplayici, vt politika.Veritabani) {
+	if vt.Duzen != politika.GocAyriIs {
+		return
+	}
+	err := d.Goc.Veritabani.RolDenetimi(ctx, vt)
+	var s *veritabani.RolSapmasi
+	switch {
+	case errors.As(err, &s):
+		t.kotu("veritabanı rolleri ayrılmış düzende değil: %s", s.Kisa())
+	case err != nil:
+		t.okunamadi("veritabanı rolleri denetlenemedi (%s)", hataSinifi(err))
+	default:
+		t.iyi("veritabanı rolleri ayrılmış düzende")
 	}
 }
 
