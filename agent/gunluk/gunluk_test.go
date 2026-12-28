@@ -162,7 +162,7 @@ func TestAyarPlani(t *testing.T) {
 	if _, _, ok, _ := g.AyarPlani(1, 1); ok {
 		t.Fatal("yokken var")
 	}
-	p := AyarPlanKaydi{Ozet: "abc", Motorlar: []MotorPlani{{"tofu", "def", true}}, Satirlar: []rapor.Satir{rapor.Yeni("plan", "tofu", rapor.Bilgi, "değişir")}}
+	p := AyarPlanKaydi{Ozet: "abc", Motorlar: []MotorPlani{{Motor: "tofu", Ozet: "def", Durdu: true}}, Satirlar: []rapor.Satir{rapor.Yeni("plan", "tofu", rapor.Bilgi, "değişir")}}
 	if err := g.AyarPlaniYaz(1, 1, p); err != nil {
 		t.Fatal(err)
 	}

@@ -348,6 +348,8 @@ type MotorPlani struct {
 	Ozet  string `json:"ozet"`
 	// Durdu: motor onaya sunulan planda durmuştu; onay onu kapsamaz.
 	Durdu bool `json:"durdu,omitempty"`
+	// Kapali: motor plan hesaplanırken ajanda kapalıydı.
+	Kapali bool `json:"kapali,omitempty"`
 }
 
 func (g *Gunluk) ayarPlaniYolu(kosu int64, deneme int) string {

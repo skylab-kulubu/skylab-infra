@@ -453,6 +453,7 @@ Onaydan sonra açılan ayar kaydında, her adım ortak kilit altında:
   uygulanır; iş yine de KALDI ile biter. Onaya durmuş olarak sunulan motor, nedeni sonradan kalksa da uygulanmaz.
 - **Kapalı motor.** Ajan RabbitMQ'yu (`-rabbitmq`) o ortam için açmadan başlatıldıysa planda ve sonuçta "kapalı" satırı çıkar,
   broker'a hiç bakılmaz. Commit `rabbitmq/` tanımlarını değiştiriyorsa iş KALDI ile biter, öbür motorlar yine uygulanır.
+  Bekleyen bir onay varken `-rabbitmq` değiştirilmez: ajan "motor ayarı onaydan sonra değişti" deyip durur, yeni koşu açılır.
 - **Yarıda kalan uygulama sürdürülmez.** Motor hata verirse ya da ajan o sırada ölürse kayıt KALDI ile kapanır: kalan iş artık
   onaylanan plan değildir. İş akışı yeniden koşturulur, yeni plan yeniden onaylanır. İki motorun arasında ya da kilit
   beklerken ölen ajan ise kaldığı yerden sürer.
@@ -534,8 +535,9 @@ Ayar planı ve ayar kayıtlarında ajan şunları yapar (`motor/tofu`, `icerik`)
    state değiştiyse reddeder). Uygulamadan önce planın kopyası (yenilenmiş canlı değerleri şifreli taşır) saklanır;
    uygulama düşerse OpenTofu'nun bütün hata çıktısı (kurtarma için basılan şifreli state dahil) ajan dizinine yazılır.
    Uygulamadan sonra plan boş olmalı. Yedekleyici verilen motor, değişen şifreli state'i
-   uygulamadan hemen sonra kopyalar; uygulama düşse de. Yükleme düşerse ajan on dakikada bir yeniden dener. State
-   değişmese de kopya yedi günde bir yenilenir.
+   uygulamadan hemen sonra kopyalar; uygulama düşse de. Yükleme düşerse ajan önce on dakika, sonra bir saate dek
+   uzayan aralıklarla yeniden dener; üçüncü düşüşte, sonra günde bir posta gönderir. Ürün yayınları yüklemeyi beklemez.
+   State değişmese de kopya yedi günde bir yenilenir.
 
 **Ayar anahtarı kapalıyken uzak yedekleme de kapalıdır.** Ajan motora yedekleyici vermez ve `-tofu-yedek-ayari` dosyasını
 okumaz. `-tofu-yedek-hedefi` varsayılan olarak boştur. Dolu bir hedef, istemciler kurulmadan reddedilir.

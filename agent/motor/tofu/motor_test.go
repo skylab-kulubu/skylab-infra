@@ -574,7 +574,7 @@ func TestYedekSifresizStateKopyalanmaz(t *testing.T) {
 	}
 }
 
-// State değişince yedek beklemez; düşen yükleme ajanın sonraki turlarında, on dakikada bir yeniden denenir.
+// State değişince yedek beklemez; düşen yükleme ajanın sonraki turlarında, bir saate dek uzayan aralıkla yeniden denenir.
 func TestYedekDurumDegisince(t *testing.T) {
 	simdi := time.Now()
 	m := sahteMotor(t, &sahteTofu{})
@@ -584,26 +584,36 @@ func TestYedekDurumDegisince(t *testing.T) {
 		_ = os.MkdirAll(m.tofuDizini(), 0o700)
 		_ = os.WriteFile(m.statePath(), []byte(`{"encrypted_data":"`+x+`","encryption_version":"v0"}`), 0o600)
 	}
-	tur := func(ileri time.Duration, bek int, ne string) {
+	tur := func(ileri time.Duration, bek, dusus int, ne string) {
 		t.Helper()
 		simdi = simdi.Add(ileri)
-		if m.YedekTazele(t.Context()); y.n != bek {
-			t.Fatalf("%s: %d yükleme, beklenen %d", ne, y.n, bek)
+		if d := m.YedekTazele(t.Context()); y.n != bek || d != dusus {
+			t.Fatalf("%s: %d yükleme (beklenen %d), %d düşüş (beklenen %d)", ne, y.n, bek, d, dusus)
 		}
 	}
-	tur(0, 0, "state yok")
+	tur(0, 0, 0, "state yok")
 	yaz("a")
-	tur(time.Hour, 1, "ilk state")
-	tur(time.Hour, 1, "aynı state")
+	tur(time.Hour, 1, 0, "ilk state")
+	tur(time.Hour, 1, 0, "aynı state")
 	yaz("b")
 	y.hata = errors.New("ulaşılamadı")
-	tur(time.Hour, 2, "değişen state, düşen yükleme")
-	tur(time.Minute, 2, "hemen yeniden denenmez")
-	tur(10*time.Minute, 3, "yine düştü")
+	tur(10*time.Minute, 2, 1, "değişen state, düşen yükleme")
+	tur(19*time.Minute, 2, 0, "yirmi dakika dolmadı")
+	tur(time.Minute, 3, 2, "ikinci düşüş")
+	tur(40*time.Minute, 4, 3, "üçüncü düşüş")
+	for i := range 80 {
+		tur(59*time.Minute, 4+i, 0, "saat dolmadı")
+		tur(time.Minute, 5+i, 4+i, "saatte bir")
+	}
 	y.hata = nil
-	tur(10*time.Minute, 4, "düzelen yükleme")
-	tur(time.Hour, 4, "aynı state")
-	tur(yedekTazeleme, 5, "haftalık kopya")
+	tur(time.Hour, 85, 0, "düzelen yükleme")
+	tur(10*time.Minute, 85, 0, "aynı state")
+	tur(yedekTazeleme, 86, 0, "haftalık kopya")
+	yaz("c")
+	m.mu.Lock()
+	tur(time.Hour, 86, 0, "motor meşgul")
+	m.mu.Unlock()
+	tur(0, 87, 0, "motor boşaldı")
 }
 
 // Düşen uygulama da state'i değiştirmiş olabilir: yedeklenir ve uygulama yine düşer.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -36,6 +37,7 @@ const (
 
 const (
 	planFarkli  = "plan onaylanandan farklı; canlı arada değişti, yeni onay gerekir"
+	ayarDegisti = "ajanın motor ayarı onaydan sonra değişti; yeni koşu ve yeni onay gerekir"
 	motorDurdu  = "motor durdu, hiçbir şey yazmadı"
 	motorKapali = "motor kapalı, değişiklikleri uygulanmaz"
 	yeniKosu    = "yeni koşu ve yeni onay gerekir"
@@ -165,16 +167,33 @@ func (a *Ajan) onaylananPlan(id int64, b gunluk.Bilgi) (gunluk.AyarPlanKaydi, er
 	return p, nil
 }
 
-// motorOnayi motorun şimdiki planının onaylanan plana uyup uymadığını söyler. Onayda ya da şimdi durmuş motor uyar
-// sayılır ama uygulanmaz.
-func motorOnayi(onayli gunluk.AyarPlanKaydi, p motor.Plan) (uyar, durdu bool) {
-	for _, o := range onayli.Motorlar {
-		if o.Motor == p.Motor {
-			durdu = o.Durdu || p.Durdu
-			return durdu || o.Ozet == p.Ozet(), durdu
-		}
+// motorOnayi motorun onaylanan plandaki halini ve şimdiki planının ona uymama nedenini (uyuyorsa boş) döner. Onayda ya
+// da şimdi durmuş motor uyar sayılır ama uygulanmaz.
+func motorOnayi(onayli gunluk.AyarPlanKaydi, p motor.Plan) (o gunluk.MotorPlani, neden string) {
+	i := slices.IndexFunc(onayli.Motorlar, func(o gunluk.MotorPlani) bool { return o.Motor == p.Motor })
+	if i < 0 {
+		return o, ayarDegisti
 	}
-	return false, false
+	switch o = onayli.Motorlar[i]; {
+	case o.Durdu || p.Durdu || o.Ozet == p.Ozet():
+		return o, ""
+	case o.Kapali != p.Kapali:
+		return o, ayarDegisti
+	}
+	return o, planFarkli
+}
+
+// onaylananDurmalar onaydan sonra, onaylanan plandaki motorların durmuş olup olmadığıdır. Plan kaydında nil'dir.
+func (a *Ajan) onaylananDurmalar(b gunluk.Bilgi) map[string]bool {
+	if b.Tur != politika.Ayar {
+		return nil
+	}
+	l := map[string]bool{}
+	p, _, _ := a.Gunluk.AyarPlaniOku(b.Kosu, b.Deneme) // okunamayan kayıt karşılaştırmada zaten durdurur
+	for _, m := range p.Motorlar {
+		l[m.Motor] = m.Durdu
+	}
+	return l
 }
 
 // ayarAdimlari: plan yeniden hesaplanır (yarım kalmış bir ürün yayını varken beklenir), sonra motorlar sırayla uygulanır.
@@ -259,16 +278,18 @@ func (a *Ajan) motoruUygula(ctx context.Context, k *gunluk.Kayit, b gunluk.Bilgi
 		return dur("planlanamadı")
 	}
 	p.Motor = m.Ad()
-	switch uyar, durdu := motorOnayi(onayli, p); {
-	case !uyar:
-		return dur(planFarkli)
+	switch o, neden := motorOnayi(onayli, p); {
+	case neden != "":
+		return dur(neden)
 	case p.Kapali && p.Durdu:
 		return yaz(adimUrunSonuc, gunluk.SonucKaldi, motorKapali)
 	case p.Kapali:
 		return yaz(adimUrunSonuc, gunluk.SonucAtlandi, motorKapali)
 	case p.Durdu:
 		return yaz(adimUrunSonuc, gunluk.SonucKaldi, motorDurdu)
-	case durdu:
+	case o.Durdu && o.Kapali:
+		return yaz(adimUrunSonuc, gunluk.SonucKaldi, "motor onaylanan planda kapalıydı, sonra açıldı; "+yeniKosu)
+	case o.Durdu:
 		return yaz(adimUrunSonuc, gunluk.SonucKaldi, "onaylanan planda durmuştu; "+yeniKosu)
 	}
 	if err := yaz(adimYazim, gunluk.SonucBasladi, ""); err != nil {
@@ -336,11 +357,30 @@ func (a *Ajan) motorOzeti(k *gunluk.Kayit, b gunluk.Bilgi) []rapor.Satir {
 	return l
 }
 
-// yedekleriTazele motorların uzak yedeklerini günceller: düşen bir yedek sonraki ayar değişikliğini beklemez.
+// yedekleyen motorun durumunun sunucu dışında bir kopyası vardır. YedekTazele kopyanın art arda kaçıncı kez
+// alınamadığını döner; alındıysa ya da daha sırası gelmediyse 0.
+type yedekleyen interface{ YedekTazele(ctx context.Context) int }
+
+// yedekleriTazele düşen bir yedeği sonraki ayar değişikliğini beklemeden yeniden dener. Döngü de yedeği beklemez: asılı
+// kalan bir yükleme ürün yayınını geciktirmemeli.
 func (a *Ajan) yedekleriTazele(ctx context.Context) {
 	for _, m := range a.Motorlar {
-		if y, var_ := m.(interface{ YedekTazele(context.Context) }); var_ {
-			y.YedekTazele(ctx)
+		if y, var_ := m.(yedekleyen); var_ {
+			go a.yedekTazele(ctx, m.Ad(), y)
 		}
+	}
+}
+
+// yedekTazele üçüncü düşüşte posta gönderir, düşmeye devam ederse günde bir yineler (motor saatte bir dener).
+func (a *Ajan) yedekTazele(ctx context.Context, ad string, y yedekleyen) {
+	n := y.YedekTazele(ctx)
+	if n < 3 || (n-3)%24 != 0 || a.Canli == nil || a.Canli.Uyari == nil {
+		return
+	}
+	c, iptal := context.WithTimeout(ctx, 2*time.Minute)
+	defer iptal()
+	s := rapor.Yeni("yedek", ad, rapor.Kaldi, fmt.Sprintf("uzak yedek art arda %d kez alınamadı; son state yalnız sunucuda", n))
+	if err := a.Canli.Uyari.Gonder(c, "Ayar state'inin yedeği alınamıyor", []rapor.Satir{s}); err != nil {
+		a.tam("%s: yedek uyarısı gönderilemedi: %v", ad, err)
 	}
 }

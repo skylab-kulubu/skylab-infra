@@ -731,6 +731,13 @@ func TestKapali(t *testing.T) {
 	if _, err := k.Planla(t.Context(), motor.Girdi{Commit: commit}); err == nil {
 		t.Error("okunamayan geçmiş değişmemiş sayılmamalı")
 	}
+	// Onaydan sonra sormaz; onaylanan plandaki yanıtı kullanır.
+	for _, durdu := range []bool{false, true} {
+		p, err := k.Planla(t.Context(), motor.Girdi{Commit: commit, Onayli: map[string]bool{k.Ad(): durdu}})
+		if err != nil || p.Durdu != durdu || p.Bos == durdu {
+			t.Errorf("onaydan sonra: %+v %v", p, err)
+		}
+	}
 }
 
 // Depodaki servislerin hiçbirinin girişi açılmamışken de her biri özette yazar.

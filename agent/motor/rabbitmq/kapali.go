@@ -22,24 +22,24 @@ type Kapali struct {
 // Ad motorun adıdır.
 func (k *Kapali) Ad() string { return Yeni(k.Ortam).Ad() }
 
-// Planla commit'in tanımları değiştirip değiştirmediğine bakar.
+// Planla commit'in tanımları değiştirip değiştirmediğini GitHub'a yalnız plan kaydında sorar. Onaydan sonra onaylanan
+// plandaki yanıt geçerlidir: hiçbir şey uygulamayacak motor, GitHub yanıt vermedi diye öbürlerini durdurmamalı.
 func (k *Kapali) Planla(ctx context.Context, g motor.Girdi) (motor.Plan, error) {
-	p := motor.Plan{Motor: k.Ad(), Ham: []byte("kapalı"), Bos: true, Kapali: true}
-	for _, d := range tanimDosyalari {
-		c, err := k.SonDegisim(ctx, g.Commit, Dizin+"/"+d)
-		if err != nil {
-			return motor.Plan{}, err
-		}
-		if c == g.Commit {
-			p.Bos, p.Durdu = false, true
+	degisti := g.Onayli[k.Ad()]
+	if g.Onayli == nil {
+		for _, d := range tanimDosyalari {
+			c, err := k.SonDegisim(ctx, g.Commit, Dizin+"/"+d)
+			if err != nil {
+				return motor.Plan{}, err
+			}
+			degisti = degisti || c == g.Commit
 		}
 	}
 	s := rapor.Yeni("plan", k.Ad(), rapor.Atlandi, "kapalı; "+Dizin+"/ değişiklikleri uygulanmaz")
-	if p.Durdu {
+	if degisti {
 		s = rapor.Yeni("plan", k.Ad(), rapor.Kaldi, "kapalı; bu commit'in "+Dizin+"/ değişikliği uygulanmaz")
 	}
-	p.Satirlar = []rapor.Satir{s}
-	return p, nil
+	return motor.Plan{Motor: k.Ad(), Ham: []byte("kapalı"), Satirlar: []rapor.Satir{s}, Bos: !degisti, Durdu: degisti, Kapali: true}, nil
 }
 
 // Uygula hiçbir zaman uygulamaz.

@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/skylab-kulubu/skylab-infra/agent/kayit"
 	"github.com/skylab-kulubu/skylab-infra/agent/kilit"
 	"github.com/skylab-kulubu/skylab-infra/agent/motor"
+	"github.com/skylab-kulubu/skylab-infra/agent/motor/rabbitmq"
 	"github.com/skylab-kulubu/skylab-infra/agent/politika"
 	"github.com/skylab-kulubu/skylab-infra/agent/rapor"
 )
@@ -433,7 +435,7 @@ func TestAyarPlanDegisti(t *testing.T) {
 	w.onayla()
 	w.a.Motorlar = w.a.Motorlar[:2] // ajan başka bir motor listesiyle yeniden başladı
 	w.tur()
-	w.bek(gunluk.DurumKaldi, "", "plan onaylanandan farklı")
+	w.bek(gunluk.DurumKaldi, "", "ajanın motor ayarı onaydan sonra değişti")
 }
 
 // Ajan uygulama sürerken ölürse kalan iş sürdürülmez; plan sonradan boş görünse de bitmiş sayılmaz.
@@ -526,22 +528,108 @@ func (w *ayarDunya) yarimYayin() {
 
 type yedekliMotor struct {
 	*sahteMotor
-	n int
+	n     atomic.Int32
+	dusus int
+	asili bool
 }
 
-func (m *yedekliMotor) YedekTazele(context.Context) { m.n++ }
-
-// Yedek her turda sorulur; ayar kaydı beklemez.
-func TestAyarYedekTurda(t *testing.T) {
-	w := ayarKur(t)
-	y := &yedekliMotor{sahteMotor: w.motorlar[2]}
-	w.a.Motorlar[2] = y
-	ctx, dur := context.WithTimeout(t.Context(), 50*time.Millisecond)
-	defer dur()
-	_ = w.a.Calis(ctx, time.Minute)
-	if y.n != 1 {
-		t.Errorf("%d kez soruldu", y.n)
+func (m *yedekliMotor) YedekTazele(ctx context.Context) int {
+	m.n.Add(1)
+	if m.asili {
+		<-ctx.Done()
 	}
+	return m.dusus
+}
+
+// Yedek her turda sorulur; asılı kalan yükleme döngüyü tutmaz.
+func TestAyarYedekDonguyuTutmaz(t *testing.T) {
+	w := ayarKur(t)
+	y := &yedekliMotor{sahteMotor: w.motorlar[2], asili: true}
+	w.a.Motorlar[2] = y
+	ctx, dur := context.WithTimeout(t.Context(), 10*time.Second)
+	defer dur()
+	bitti := make(chan struct{})
+	go func() { _ = w.a.Calis(ctx, time.Millisecond); close(bitti) }()
+	for y.n.Load() < 3 && ctx.Err() == nil {
+		time.Sleep(time.Millisecond)
+	}
+	if ctx.Err() != nil {
+		t.Errorf("döngü yüklemeyi bekledi: %d tur", y.n.Load())
+	}
+	dur()
+	<-bitti
+}
+
+// Üst üste düşen yedek postayla bildirilir: üçüncü düşüşte, sonra günde bir.
+func TestAyarYedekPostasi(t *testing.T) {
+	w := ayarKur(t)
+	var gonderilen []int
+	for n := range 60 {
+		once := len(w.olaylar)
+		w.a.yedekTazele(t.Context(), "tofu-dokploy", &yedekliMotor{dusus: n})
+		if len(w.olaylar) > once {
+			gonderilen = append(gonderilen, n)
+		}
+	}
+	if fmt.Sprint(gonderilen) != "[3 27 51]" || w.olaylar[0] != "posta Ayar state'inin yedeği alınamıyor" {
+		t.Errorf("%v %v", gonderilen, w.olaylar)
+	}
+	w.a.Canli = nil
+	w.a.yedekTazele(t.Context(), "tofu-dokploy", &yedekliMotor{dusus: 3})
+}
+
+// Kapalı RabbitMQ motoru GitHub'a yalnız plan kaydında sorar: onaydan sonraki bir GitHub hatası öbür motorları durdurmaz.
+func TestAyarKapaliMotorBirKezSorar(t *testing.T) {
+	for degisen, durum := range map[string]string{"": gunluk.DurumBitti, "rabbitmq/users.json": gunluk.DurumKaldi} {
+		w := ayarKur(t)
+		cokuk := false
+		w.a.Motorlar[1] = &rabbitmq.Kapali{Ortam: rabbitmq.Production, SonDegisim: func(_ context.Context, commit, yol string) (string, error) {
+			if cokuk {
+				return "", errors.New("GitHub yanıt vermiyor")
+			}
+			if yol == degisen {
+				return commit, nil
+			}
+			return "", nil
+		}}
+		w.onayla()
+		cokuk = true
+		w.yenidenBaslat()
+		w.tur()
+		w.bek(durum, "rabbitmq-sandbox tofu-dokploy", "motor kapalı, değişiklikleri uygulanmaz")
+	}
+}
+
+// Kayıt sürerken motor açılır ya da kapanırsa neden bunu söyler; canlının değiştiği sanılmaz.
+func TestAyarMotorAcilirKapanir(t *testing.T) {
+	const degisti = "ajanın motor ayarı onaydan sonra değişti; yeni koşu ve yeni onay gerekir"
+	kapat := func(m *sahteMotor, durdu bool) { m.kapali, m.durdu, m.bos, m.ham = true, durdu, !durdu, "kapalı" }
+	ac := func(m *sahteMotor, _ bool) { m.kapali, m.durdu, m.bos, m.ham = false, false, false, "fark" }
+	for ad, x := range map[string]struct {
+		once, sonra func(*sahteMotor, bool)
+		durdu       bool
+		uygulanan   string
+		satir       string
+	}{
+		"kapandı":               {ac, kapat, false, "", degisti},
+		"açıldı":                {kapat, ac, false, "", degisti},
+		"tanım değişti, açıldı": {kapat, ac, true, "rabbitmq-production tofu-dokploy", "rabbitmq-sandbox: KALDI — motor onaylanan planda kapalıydı, sonra açıldı"},
+	} {
+		w := ayarKur(t)
+		x.once(w.motorlar[0], x.durdu)
+		w.onayla()
+		x.sonra(w.motorlar[0], x.durdu)
+		w.tur()
+		w.bek(gunluk.DurumKaldi, x.uygulanan, x.satir)
+		if t.Failed() {
+			t.Fatal(ad)
+		}
+	}
+	w := ayarKur(t)
+	w.onayla()
+	w.motorlar[0].uygulaninca = func() error { kapat(w.motorlar[1], false); return nil }
+	w.tur()
+	w.bek(gunluk.DurumKaldi, "rabbitmq-sandbox", "rabbitmq-production: "+degisti)
 }
 
 // Ajanda kapalı motor planda ve sonuçta görünür, hiç uygulanmaz. Commit onun tanımlarını değiştiriyorsa iş başarılı bitmez.

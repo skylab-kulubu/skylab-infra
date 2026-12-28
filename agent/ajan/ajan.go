@@ -379,7 +379,7 @@ func (a *Ajan) planAdimi(id int64, b gunluk.Bilgi) adim.Adim {
 			return "", &durma{"plan GitHub'da gösterilemeyecek kadar uzun; değişiklik bölünmeli"}
 		}
 		for _, p := range planlar {
-			kayit.Motorlar = append(kayit.Motorlar, gunluk.MotorPlani{Motor: p.Motor, Ozet: p.Ozet(), Durdu: p.Durdu})
+			kayit.Motorlar = append(kayit.Motorlar, gunluk.MotorPlani{Motor: p.Motor, Ozet: p.Ozet(), Durdu: p.Durdu, Kapali: p.Kapali})
 		}
 		if err := a.Gunluk.AyarPlaniYaz(b.Kosu, b.Deneme, kayit); err != nil && !errors.Is(err, gunluk.ErrIslenmis) {
 			return "", err
@@ -399,7 +399,7 @@ func (a *Ajan) planlanamadi(id int64, adimAdi string, err error) error {
 // girdi motorların girdisini hazırlar: onaylı commit'in içeriği sunucuya alınır. GitHub'a o an ulaşılamıyorsa kayıt
 // alındıktan sonraki bir saat boyunca beklenir; sonra adım düşer.
 func (a *Ajan) girdi(ctx context.Context, id int64, b gunluk.Bilgi, adimAdi string) (motor.Girdi, error) {
-	g := motor.Girdi{Commit: b.SHA}
+	g := motor.Girdi{Commit: b.SHA, Onayli: a.onaylananDurmalar(b)}
 	if a.Icerik == nil {
 		return g, nil
 	}
@@ -451,17 +451,27 @@ func (a *Ajan) yenidenPlanAdimi(id int64, b gunluk.Bilgi) adim.Adim {
 		if err != nil {
 			return "", err
 		}
-		ayni, duran := onayli.Ozet == b.PlanSHA256 && len(onayli.Motorlar) == len(planlar), []string{}
+		var fark string
+		var duran []string
 		for _, p := range planlar {
-			onayi, durdu := motorOnayi(onayli, p)
-			ayni = ayni && onayi
-			if durdu {
+			o, neden := motorOnayi(onayli, p)
+			if fark == "" {
+				fark = neden
+			}
+			if o.Durdu || p.Durdu {
 				duran = append(duran, p.Motor)
 			}
 		}
-		if !ayni {
-			a.yaz(id, rapor.Yeni("yeniden-plan", "", rapor.Kaldi, planFarkli))
-			return "plan farklı", &durma{planFarkli}
+		switch {
+		case fark != "":
+		case len(onayli.Motorlar) != len(planlar):
+			fark = ayarDegisti
+		case onayli.Ozet != b.PlanSHA256:
+			fark = planFarkli
+		}
+		if fark != "" {
+			a.yaz(id, rapor.Yeni("yeniden-plan", "", rapor.Kaldi, fark))
+			return "plan farklı", &durma{fark}
 		}
 		metin := "plan onaylananla aynı"
 		if b.Kip != gunluk.KipCanli {

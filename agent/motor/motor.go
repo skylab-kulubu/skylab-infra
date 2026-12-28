@@ -22,6 +22,8 @@ type Girdi struct {
 	Commit string
 	// Dizin commit'in salt okur açıldığı yerel dizin (çekirdek hazırlar).
 	Dizin string
+	// Onayli onaydan sonraki planlamada, onaylanan plandaki her motorun durmuş olup olmadığıdır; plan kaydında nil'dir.
+	Onayli map[string]bool
 }
 
 // Plan bir motorun hesapladığı farktır.
