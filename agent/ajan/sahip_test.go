@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -153,6 +154,31 @@ func TestSahipAcilistaKapanir(t *testing.T) {
 	s.bek("sonra", 1, 1)
 }
 
+// Önceki süreç girişi açarken ölmüş, gönderdiği deyim ilk bakıştan sonra koşmuş: giriş ikinci bakışta, iki dakika dolmadan
+// kapatılır. Sonraki bakışlar on dakikada birdir.
+func TestSahipIkinciBakis(t *testing.T) {
+	s := yeniSahip(t)
+	bas := s.simdi
+	s.tur()
+	s.bek("ilk bakış", 0, 0)
+	s.durum.Giris = true
+	for s.kapatma == 0 && s.simdi.Sub(bas) < time.Hour {
+		s.tur()
+	}
+	if g := s.simdi.Sub(bas); g > 2*time.Minute || s.bakis != 2 {
+		t.Errorf("%s sonra, %d bakışta kapatıldı", g, s.bakis)
+	}
+	s.bek("ikinci bakış", 1, 1, "açık kalmış sahip girişi kapatıldı")
+
+	s = yeniSahip(t)
+	for range 60 {
+		s.tur()
+	}
+	if s.bakis != 4 { // 0, 1,5, 11,5 ve 21,5. dakikalar
+		t.Errorf("yarım saatte %d bakış", s.bakis)
+	}
+}
+
 // Göç işi koşuyorsa, ortak kilit başkasındaysa ya da durum bilinmiyorsa giriş kapatılmaz; engel kalkınca kapatılır. Uzarsa
 // uyarı gider ve altı saatte bir yinelenir.
 func TestSahipBeklerSonraKapatir(t *testing.T) {
@@ -277,6 +303,52 @@ func TestSahipYazmayaKapali(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Giriş, başka bir ajan sürecinin koşan göç işininse gölge kip ve "bir-kez" kimseye "elle kapat" demez. Bir anlığına bile
+// kilidi almaz.
+func TestSahipGolgeGocKosarken(t *testing.T) {
+	for ad, d := range map[string]struct {
+		boz   func(s *sahipDunya) (duzelt func())
+		neden string
+	}{
+		"göç kabı koşuyor": {func(s *sahipDunya) func() { s.kap = true; return func() { s.kap = false } }, "göç işi koşuyor"},
+		"kap okunamıyor":   {func(s *sahipDunya) func() { s.kapHata = errors.New("docker: yok"); return func() { s.kapHata = nil } }, "koşup koşmadığı okunamıyor"},
+		"ortak kilit başkasında": {func(s *sahipDunya) func() {
+			if err := errors.Join(os.WriteFile(s.a.OrtakKilit, nil, 0o644), os.WriteFile(s.a.ProcLocks, []byte(kilitSatiri(s.t, s.a.OrtakKilit)), 0o600)); err != nil {
+				s.t.Fatal(err)
+			}
+			return func() { _ = os.WriteFile(s.a.ProcLocks, nil, 0o600) }
+		}, "ortak kilit başka bir işte"},
+	} {
+		t.Run(ad, func(t *testing.T) {
+			s := yeniSahip(t)
+			s.a.Canli, s.durum.Giris = nil, true
+			duzelt := d.boz(s)
+			for range 20 {
+				s.tur()
+			}
+			s.bek("koşarken", 0, 0, "BEKLE — ", d.neden)
+			if strings.Contains(s.cikti.String(), "elle kapatılmalı") {
+				t.Errorf("koşan göç işinin girişi için uyarı\n%s", s.cikti)
+			}
+			duzelt()
+			s.tur()
+			s.bek("iş bitince hâlâ açık", 0, 0, "elle kapatılmalı")
+		})
+	}
+}
+
+// kilitSatiri dosyanın tutulduğunu söyleyen /proc/locks satırıdır.
+func kilitSatiri(t *testing.T, yol string) string {
+	t.Helper()
+	fi, err := os.Stat(yol)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := fi.Sys().(*syscall.Stat_t)
+	dev := uint64(st.Dev)
+	return fmt.Sprintf("1: FLOCK  ADVISORY  WRITE 1234 %02x:%02x:%d 0 EOF\n", ((dev>>8)&0xfff)|((dev>>32)&^0xfff), (dev&0xff)|((dev>>12)&0xffffff00), st.Ino)
 }
 
 // Bugünkü ürün listesinde göçü ayrı işte uygulanan ürün yok: veritabanına bakılmaz, hiçbir şey yazılmaz.

@@ -32,6 +32,8 @@ type yanit struct {
 	hata string
 	// kosar: hata dönse de deyim koşmuştur (yanıt yolda kaybolmuş).
 	kosar bool
+	// isaret: komut 0 ile biter, deyim koşmaz ve son satırdaki işaretin yerine bu gelir.
+	isaret *string
 }
 
 func (s *sahteSahip) istemci() *Istemci {
@@ -52,6 +54,10 @@ func (s *sahteSahip) kos(ctx context.Context, argv []string, girdi io.Reader, ci
 		}
 		y := (*l)[0]
 		*l = (*l)[1:]
+		if y.isaret != nil {
+			fmt.Fprint(cikti, *y.isaret)
+			return nil
+		}
 		if y.hata == "" || y.kosar {
 			is()
 		}
@@ -201,6 +207,7 @@ func TestSahipHerCikistaKapanir(t *testing.T) {
 	kisaKapatma(t)
 	kotu := errors.New("göç düştü")
 	const kopma = "psql: error: connection to server failed: gizli"
+	bos, yanlis := "", "acildi\nkapandi\n"
 	for ad, d := range map[string]struct {
 		s       sahteSahip
 		is      func(ctx context.Context, iptal func()) error
@@ -213,6 +220,9 @@ func TestSahipHerCikistaKapanir(t *testing.T) {
 		"ajan duruyor":               {is: func(ctx context.Context, iptal func()) error { iptal(); return ctx.Err() }, olaylar: "denetim ac is kapat", metin: "canceled"},
 		"açma ile göç arasında":      {s: sahteSahip{ac: []yanit{{hata: kopma, kosar: true}}}, olaylar: "denetim ac kapat", metin: "bağlanılamadı"},
 		"açma koşmadı":               {s: sahteSahip{ac: []yanit{{hata: kopma}}}, olaylar: "denetim ac kapat", metin: "bağlanılamadı"},
+		"açmanın işareti yok":        {s: sahteSahip{ac: []yanit{{isaret: &bos}}}, olaylar: "denetim ac kapat", metin: "yazıldığı doğrulanamadı"},
+		"açmanın işareti yanlış":     {s: sahteSahip{ac: []yanit{{isaret: &yanlis}}}, olaylar: "denetim ac kapat", metin: "yazıldığı doğrulanamadı"},
+		"kapatmanın işareti yok":     {s: sahteSahip{kapat: []yanit{{isaret: &bos}, {isaret: &yanlis}}}, olaylar: "denetim ac is kapat kapat kapat denetim"},
 		"giriş başkasının":           {s: sahteSahip{acik: true, ac: []yanit{{hata: dur + "DUR_SAHIP_ACIK:"}}}, olaylar: "denetim ac", metin: "zaten açık", sonda: true},
 		"rol denetimden sonra bozuk": {s: sahteSahip{ac: []yanit{{hata: dur + "DUR_SAHIP_UYGUNSUZ:"}}}, olaylar: "denetim ac", metin: "süper kullanıcı"},
 		"kapatma iki kez düştü":      {s: sahteSahip{kapat: []yanit{{hata: kopma}, {hata: dur + "DUR_SAHIP_OTURUMU: acik=1"}}}, olaylar: "denetim ac is kapat kapat kapat denetim"},
@@ -271,6 +281,12 @@ func TestSahipKapanamazsa(t *testing.T) {
 	var a *AcikKaldi
 	if !errors.As(err, &a) || !errors.Is(err, kotu) || !s.acik || len(s.olaylar) < 5 {
 		t.Fatalf("%v %v %d deneme", err, s.acik, len(s.olaylar))
+	}
+	// Komut hep başarıyla bitse de işaret hiç gelmiyorsa giriş kapanmış sayılmaz.
+	bos := ""
+	s = &sahteSahip{t: t, kapat: slices.Repeat([]yanit{{isaret: &bos}}, 1000)}
+	if err := s.istemci().SahipGirisiyle(t.Context(), "skynotify-backend", func(context.Context, SahipGirisi) error { return nil }); !errors.As(err, &a) || !s.acik {
+		t.Fatalf("%v %v", err, s.acik)
 	}
 	// Kap bulunamıyorsa açma gönderilmemiştir: kapatılacak bir şey yok, denenmez.
 	y := &sahteSahip{t: t}

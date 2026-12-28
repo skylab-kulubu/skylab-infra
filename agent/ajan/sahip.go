@@ -23,6 +23,9 @@ type SahipGirisi interface {
 const (
 	// sahipAraligi giriş kapalıyken iki bakış arasıdır; açıksa ya da bakılamadıysa her turda bakılır.
 	sahipAraligi = 10 * time.Minute
+	// sahipIkinci: ajan açıldıktan sonraki ikinci bakış. Önceki süreç girişi açarken öldüyse gönderdiği deyim kabın içinde
+	// biraz daha koşabilir ve giriş ilk bakıştan sonra açılır (veritabani.acmaSuresi bir dakikadır).
+	sahipIkinci = 90 * time.Second
 	// sahipSabri: açık giriş (ya da okunamayan durum) bu kadar sürerse bildirilir. Parolanın ömründen uzundur.
 	sahipSabri = 25 * time.Minute
 	// sahipYineleme aynı ürün için iki uyarı arasıdır.
@@ -31,6 +34,7 @@ const (
 
 // sahipIzi bir ürünün sahip girişinden bellekte kalandır.
 type sahipIzi struct {
+	bakildi   bool      // ilk bakış yapıldı
 	bakilacak time.Time // bundan önce bakılmaz
 	bekleyen  time.Time // açık girişin ya da okunamayan durumun ilk görüldüğü an
 	uyarildi  time.Time
@@ -85,9 +89,23 @@ func (a *Ajan) sahipDenetle(ctx context.Context, urun string) {
 		if !z.bekleyen.IsZero() {
 			a.yaz(0, rapor.Yeni("sahip-girisi", urun, rapor.Gecti, "sahip girişi kapalı"))
 		}
-		*z = sahipIzi{bakilacak: a.simdi().Add(sahipAraligi), posta: z.posta, postaSonu: z.postaSonu}
+		sonraki := sahipAraligi
+		if !z.bakildi {
+			sonraki = sahipIkinci
+		}
+		*z = sahipIzi{bakildi: true, bakilacak: a.simdi().Add(sonraki), posta: z.posta, postaSonu: z.postaSonu}
 		return
 	case !a.Canli.yazabilir(urun):
+		// Yazamayan ajan kilidi bir anlığına da almaz, yalnız durumuna bakar. Giriş, başka bir ajan sürecinin o an koşan göç
+		// işinindir belki: o zaman kimseye "elle kapat" denmez.
+		neden := a.gocKosuyor(ctx, urun)
+		if neden == "" && kilit.TutuluMu(a.OrtakKilit, a.ProcLocks) == kilit.Tutuluyor {
+			neden = "sahip girişi açık; ortak kilit başka bir işte"
+		}
+		if neden != "" {
+			a.sahipBekle(ctx, urun, z, neden)
+			return
+		}
 		a.sahipUyar(ctx, urun, z, "sahip girişi açık; ajan bu ürüne yazmıyor, elle kapatılmalı")
 		return
 	}
@@ -104,13 +122,8 @@ func (a *Ajan) sahipDenetle(ctx context.Context, urun string) {
 		a.sahipBekle(ctx, urun, z, "sahip girişi açık; çakışan iş bekleniyor: "+strings.Join(kr.Nedenler, ", "))
 		return
 	}
-	switch yasiyor, err := a.GocKabi(ctx, politika.GocKabi(urun)); {
-	case err != nil:
-		a.tam("sahip girişi %s: %v", urun, err)
-		a.sahipBekle(ctx, urun, z, "sahip girişi açık; göç işinin koşup koşmadığı okunamıyor")
-		return
-	case yasiyor:
-		a.sahipBekle(ctx, urun, z, "sahip girişi açık; göç işi koşuyor")
+	if neden := a.gocKosuyor(ctx, urun); neden != "" {
+		a.sahipBekle(ctx, urun, z, neden)
 		return
 	}
 	if err := kilit.SahipYaz(a.Canli.SahipDosyasi, "sahip-girisi "+urun, a.simdi()); err != nil {
@@ -121,8 +134,20 @@ func (a *Ajan) sahipDenetle(ctx context.Context, urun string) {
 		a.sahipUyar(ctx, urun, z, "açık kalmış sahip girişi kapatılamadı; yeniden denenecek")
 		return
 	}
-	*z = sahipIzi{bakilacak: a.simdi().Add(sahipAraligi)}
+	*z = sahipIzi{bakildi: true, bakilacak: a.simdi().Add(sahipAraligi)}
 	a.sahipBildir(ctx, urun, z, rapor.Yeni("sahip-girisi", urun, rapor.Bilgi, "göç işi koşmazken açık kalmış sahip girişi kapatıldı, oturumları sonlandırıldı"))
+}
+
+// gocKosuyor göç kabı yaşıyorsa ya da yaşayıp yaşamadığı okunamıyorsa girişe dokunmama nedenini verir.
+func (a *Ajan) gocKosuyor(ctx context.Context, urun string) string {
+	switch yasiyor, err := a.GocKabi(ctx, politika.GocKabi(urun)); {
+	case err != nil:
+		a.tam("sahip girişi %s: %v", urun, err)
+		return "sahip girişi açık; göç işinin koşup koşmadığı okunamıyor"
+	case yasiyor:
+		return "sahip girişi açık; göç işi koşuyor"
+	}
+	return ""
 }
 
 // sahipGirisiyle göç işini ürünün sahip girişiyle koşar (veritabani.Istemci.SahipGirisiyle). Giriş kapatılamazsa hemen
