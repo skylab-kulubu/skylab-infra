@@ -1,0 +1,52 @@
+{"surum":1,"tur":"toplu","ortam":"production","kosu":701,"deneme":2,"kaynak_commit":"ffffffffffffffffffffffffffffffffffffffff","ajan_surumu":"v0.6.0","olusturma":"2026-12-02T12:00:00Z","son_gecerlilik":"2026-12-03T12:00:00Z","urunler":[{"ad":"skymail-frontend","kaynak_sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","agac":"2222222222222222222222222222222222222222","hedef_ozet":"sha256:1111111111111111111111111111111111111111111111111111111111111111","onceki_ozet":"sha256:2222222222222222222222222222222222222222222222222222222222222222","onceki_production":"cccccccccccccccccccccccccccccccccccccccc","duzeltme":true}]}
+7a798d2a5e4336feb4b05bc646c377028db7745bdc01b73802d86ba5a274b1e1
+579a18c46abdca3bb516e2e007ebd79e8e89e0821da7dd6afd38c2b51c630555
+
+Plan SHA-256 `7a798d2a5e4336feb4b05bc646c377028db7745bdc01b73802d86ba5a274b1e1`
+
+Kanıt SHA-256 `579a18c46abdca3bb516e2e007ebd79e8e89e0821da7dd6afd38c2b51c630555`
+
+## Toplu yayın
+
+Koşu 701, deneme 2, ortam `production`, ajan `v0.6.0`. Plan 2026-12-03T12:00:00Z anına kadar geçerli.
+
+**Onay verilince bu plan canlıya çıkar.** Production dalı ilerler, test edilmiş imaj terfi eder, sunucu yeni imaja geçer.
+
+### skymail-frontend
+
+Kaynak `bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb`, ağaç `2222222222222222222222222222222222222222`.
+
+Production başı `cccccccccccccccccccccccccccccccccccccccc`.
+
+İmaj `sha256:2222222222222222222222222222222222222222222222222222222222222222` → `sha256:1111111111111111111111111111111111111111111111111111111111111111`.
+
+**Düzeltme yayını: site şu an sağlıksız.** Yayından önceki sağlık denetimi yalnız bilgi olarak yazılır, yayını durdurmaz. Yayın tutmazsa önceki imaja kendiliğinden dönülmez, bir kişinin bakması gerekir. Ajan siteyi sağlıklı bulursa yayını başlatmaz.
+
+**Kapsam**
+
+- [#11](https://github.com/skylab-kulubu/skymail-frontend/pull/11) · Yazar `ornekyazar` · Birleştiren `ornekekip` · `bbbbbbbbbbbb`
+
+**Başkasının değişikliği** #11 (`ornekyazar`, birleştiren `ornekekip`). Yayından önce sahibine sorun.
+
+**Girmeyen PR'lar** #12
+
+**Göçler ve lint** · Göç yok, lint gerekmiyor.
+
+**Kapı sonuçları** · Kaynak geçmişi, kapsam, etiketler, bağımlılıklar, CI, imaj kanıtı ve sandbox geçti. Uyarı sayısı 0.
+
+**Sürüm** · Yayın doğrulanınca `v1.0.1` açılır. Notun tam metni:
+
+```text
+production <birleşince belli olur> (ağaç 2222222222222222222222222222222222222222) = main bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+production özeti: ghcr.io/skylab-kulubu/skymail-frontend@sha256:1111111111111111111111111111111111111111111111111111111111111111
+
+### Düzeltme
+
+- örnek (#11)
+
+Önceki sürüm: v1.0.0 · https://github.com/skylab-kulubu/skymail-frontend/compare/v1.0.0...v1.0.1
+```
+
+**Beklenen kesinti** · Yeni kopya sağlıklı olunca eskisi kapanır, kesinti beklenmez.
+
+**Geri alma planı** · Yeni imaj sunucuda tutmazsa ajan önceki özete döner (düzeltme yayınında dönmez). Sonradan geri almak için iş akışı `geri_al` ile çalıştırılır.

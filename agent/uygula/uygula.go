@@ -1,4 +1,4 @@
-// Package uygula, yayın ajanının production'a yazan tek yeridir: bir ürünü onaylı plandaki özete getirir, doğrular;
+// Package uygula, yayın ajanının yayını production'a yazdığı tek yerdir: bir ürünü onaylı plandaki özete getirir, doğrular;
 // doğrulama tutmazsa ürünü yayın öncesi özete döndürür.
 //
 // Yazılan iki şey vardır ve ikisi de aynı makinedeki Dokploy API'sine kısa birer istektir: imaj alanı ve dağıtım.
@@ -14,6 +14,9 @@
 // Dokploy'un kuyruğu bütün uygulamalar için ortaktır. Kuyruk doluyken yazım başlamaz. İstekten sonra araya başka bir
 // uygulamanın dağıtımı girerse sırada geçen süre yayının süresinden sayılmaz; sıra Sira süresinde gelmezse istek kuyruktan
 // silinir, imaj alanı eski özete döner ve yayın sonra yeniden denenir (koşan görevlere hiç dokunulmamıştır).
+//
+// Göçü ayrı işte uygulanan üründe (politika.GocAyriIs) dağıtımdan önce göç işi koşar (gocKos). İş boyunca imaj alanı eski
+// özete sabittir; yeni özet ancak göç kaydı, nesneler ve roller doğrulanınca yazılır.
 package uygula
 
 import (
@@ -26,11 +29,13 @@ import (
 
 	"github.com/skylab-kulubu/skylab-infra/agent/docker"
 	"github.com/skylab-kulubu/skylab-infra/agent/dokploy"
+	"github.com/skylab-kulubu/skylab-infra/agent/gocisi"
 	"github.com/skylab-kulubu/skylab-infra/agent/gunluk"
 	"github.com/skylab-kulubu/skylab-infra/agent/plan"
 	"github.com/skylab-kulubu/skylab-infra/agent/politika"
 	"github.com/skylab-kulubu/skylab-infra/agent/rapor"
 	"github.com/skylab-kulubu/skylab-infra/agent/sunucu"
+	"github.com/skylab-kulubu/skylab-infra/agent/veritabani"
 )
 
 // Dokploy okunan ve yazılan uçlardır (testte sahte).
@@ -74,6 +79,8 @@ type Sonuc struct {
 	// Sagliksiz yalnız Bekle'de doludur: ilk yazımdan önce site dışarıdan yanıt verdi ama sağlıklı değil; denetimin
 	// satırlarıdır. Kısa sürebilir, ne kadar bekleneceğine çağıran karar verir.
 	Sagliksiz []rapor.Satir
+	// Donus yalnız Yarim'da anlamlıdır: önceki imaj için verilen karar.
+	Donus sunucu.Donus
 }
 
 // Sureler en uzun beklemelerdir.
@@ -95,11 +102,28 @@ type Sureler struct {
 }
 
 // UrunSureleri ürünün süreleridir; ortak kilit bir üründe iki Yon süresi kadar tutulur (kuyruk beklemesi ve süreyi aşan
-// son denetim hariç). Göçsüz üründe dağıtım 4, yerleşme 4, doğrulama 2 dakika: yön başına 10, toplam 20 dakika. Göçlü bir
-// ürün canlı kipe alınırken kendi değerini burada alır.
-func UrunSureleri(politika.Urun) Sureler {
-	return Sureler{Aralik: 10 * time.Second, Dagitim: 4 * time.Minute, Yerlesme: 4 * time.Minute, Dogrulama: 2 * time.Minute,
-		Sira: 5 * time.Minute, Yon: 10 * time.Minute}
+// son denetim hariç). Göçsüz üründe dağıtım 4, yerleşme 4, doğrulama 2 dakika: yön başına 10, toplam 20 dakika. Veritabanı
+// olan üründe yeni görev açılırken göçleri uygular; dağıtım ve yerleşme üç kat uzun beklenir, yön başına 26 dakika. Göçü ayrı
+// işte uygulanan üründe görev göç uygulamaz: süreler göçsüz üründeki gibidir, göç işi (en çok 15 dakika) ayrıca sürer.
+func UrunSureleri(u politika.Urun) Sureler {
+	s := Sureler{Aralik: 10 * time.Second, Dagitim: 4 * time.Minute, Yerlesme: 4 * time.Minute, Dogrulama: 2 * time.Minute,
+		Sira: 5 * time.Minute}
+	if u.Goc && u.Veritabani.Duzen != politika.GocAyriIs {
+		s.Dagitim, s.Yerlesme = 3*s.Dagitim, 3*s.Yerlesme
+	}
+	s.Yon = s.Dagitim + s.Yerlesme + s.Dogrulama
+	return s
+}
+
+// GocIsi göçü ayrı işte uygulanan ürünün göç işidir. Hataları *gocisi.Hata'dır; ajan duruyorsa bağlamın hatası da olabilir.
+type GocIsi interface {
+	// Hazirla ilk yazımdan önce yeni imajı çeker.
+	Hazirla(ctx context.Context, u politika.Urun, ozet string) error
+	// Kos göçleri sahip girişiyle uygular; döndüğünde göç kabı bitmiş, giriş kapanmıştır.
+	Kos(ctx context.Context, u politika.Urun, ozet string) error
+	// Topla ajan iş sürerken durduysa koşan aynı kabın bitmesini bekler, girişi kapatır ve sonucu Kos gibi söyler; yeni iş
+	// başlatmaz.
+	Topla(ctx context.Context, u politika.Urun) error
 }
 
 // kayipOkuma: kuyrukta da dağıtım kayıtlarında da olmayan bir istek art arda bu kadar okumadan sonra kaybolmuş sayılır.
@@ -110,6 +134,8 @@ type Uygulayici struct {
 	Dokploy Dokploy
 	Denetci *sunucu.Denetci
 	Sureler Sureler
+	// GocIsi yalnız göçü ayrı işte uygulanan üründe gerekir.
+	GocIsi GocIsi
 	// Yaz rapor satırlarını, Ayrinti yalnız sunucuda kalan ham hata metinlerini alır.
 	Yaz     func(...rapor.Satir)
 	Ayrinti func(format string, a ...any)
@@ -120,7 +146,8 @@ type Uygulayici struct {
 
 // gecici: o an yazılamıyor ya da okunamıyor. durdu: bir kapı ya da denetim tutmadı. baslamadi: Dokploy istenen dağıtımı
 // başlatmadı ve artık başlatmayacak. ulasilmaz: yeni görevler yerinde ve sağlıklı ama yönün süresi boyunca siteye
-// dışarıdan bağlanılamadı; eski imaj da aynı kesintinin arkasında olacağı için geri dönülmez.
+// dışarıdan bağlanılamadı; eski imaj da aynı kesintinin arkasında olacağı için geri dönülmez. gocDustu: göç işi tutmadı ve
+// veritabanına dokunmuş olabilir; yeni imaj hiç dağıtılmadı.
 type (
 	gecici struct {
 		neden     string
@@ -128,12 +155,14 @@ type (
 	}
 	durdu     struct{ neden string }
 	baslamadi struct{ neden string }
+	gocDustu  struct{ neden string }
 	ulasilmaz struct{}
 )
 
 func (g *gecici) Error() string    { return g.neden }
 func (d *durdu) Error() string     { return d.neden }
 func (b *baslamadi) Error() string { return b.neden }
+func (g *gocDustu) Error() string  { return g.neden }
 func (*ulasilmaz) Error() string {
 	return "görevler sağlıklı ama siteye dışarıdan bağlanılamıyor"
 }
@@ -154,6 +183,9 @@ type is struct {
 	bitis  time.Time // içinde olunan yönün süresinin sonu
 	// okunmayan: ilk yazımdan sonra okunamadığı bir kez yazılmış dış kaynaklar.
 	okunmayan map[string]bool
+	// isGocu göç işinin uygulayacağı göçlerin sayısı, isOncesi kaydın işten önceki sürümüdür (yalnız GocAyriIs).
+	isGocu   int
+	isOncesi string
 }
 
 // Kos ürünü plandaki özete getirir. Ortak kilit tutulurken çağrılır. Bağlam iptal edilirse (ajan duruyor) hata döner;
@@ -171,13 +203,17 @@ func (i *is) kos(ctx context.Context) (Sonuc, error) {
 	yarim, var_, err := i.isaret.YarimOku()
 	if err != nil || var_ && yarim.Urun != i.u.Ad {
 		i.ayrinti("yarım yayın işareti: %v", err)
-		return i.son(Yarim, "yarım yayın işareti okunamadı ya da başka bir ürünün")
+		return i.yarim(sunucu.DonusBelirsiz, "yarım yayın işareti okunamadı ya da başka bir ürünün")
 	}
 	if var_ && yarim.Yon == gunluk.YonGeri {
 		return i.geri(ctx)
 	}
 	if var_ && yarim.Yon == gunluk.YonIptal {
-		return i.iptal(ctx, yarim, "Dokploy istenen dağıtımı başlatmadı")
+		neden := "Dokploy istenen dağıtımı başlatmadı"
+		if yarim.Goc == gunluk.GocBasladi {
+			neden = "ajan göç işinden sonra durmuştu"
+		}
+		return i.iptal(ctx, yarim, neden)
 	}
 	err = i.getir(ctx, gunluk.YonIleri)
 	if err == nil {
@@ -190,9 +226,10 @@ func (i *is) kos(ctx context.Context) (Sonuc, error) {
 	var g *gecici
 	var b *baslamadi
 	var u *ulasilmaz
+	var gd *gocDustu
 	switch {
 	case okuma != nil:
-		return i.son(Yarim, "yarım yayın işareti okunamadı")
+		return i.yarim(sunucu.DonusBelirsiz, "yarım yayın işareti okunamadı")
 	case !basladi && errors.As(err, &g):
 		s, err := i.son(Bekle, g.neden)
 		s.Sagliksiz = g.sagliksiz
@@ -201,18 +238,21 @@ func (i *is) kos(ctx context.Context) (Sonuc, error) {
 		return i.son(Yazilmadi, err.Error())
 	case errors.As(err, &b):
 		return i.iptal(ctx, yarim, b.neden)
+	case errors.As(err, &gd):
+		i.satir(sunucu.GocDurdu(i.u, i.gocKaydi(ctx))...)
+		return i.yarim(sunucu.DonusGoc, "yeni imaj dağıtılmadı: "+gd.neden)
 	case errors.As(err, &u):
-		return i.son(Yarim, "yeni özet koşuyor, geri dönülmedi: "+u.Error())
+		return i.yarim(sunucu.DonusUlasilmaz, "yeni özet koşuyor, geri dönülmedi: "+u.Error())
 	}
 	i.yaz(rapor.Kaldi, "yeni özet yayına alınamadı: "+err.Error())
-	otomatik, satir := sunucu.GeriAlma(i.u, i.p)
-	i.satir(satir)
+	otomatik, satirlar := sunucu.GeriAlma(i.u, i.p, i.gocKaydi(ctx))
+	i.satir(satirlar...)
 	if !otomatik {
-		return i.son(Yarim, "geri dönüş elle: "+err.Error())
+		return i.yarim(sunucu.DonusKarari(i.p), "geri dönüş elle: "+err.Error())
 	}
 	neden := err.Error()
 	if err := i.don(yarim, gunluk.YonGeri); err != nil {
-		return i.son(Yarim, "geri dönüş başlamadı: "+err.Error())
+		return i.yarim(sunucu.DonusVar, "geri dönüş başlamadı: "+err.Error())
 	}
 	s, err := i.geri(ctx)
 	if err == nil && s.Tur == GeriAlindi {
@@ -223,7 +263,7 @@ func (i *is) kos(ctx context.Context) (Sonuc, error) {
 
 // don yönü diske yazar: ajan burada ölürse yeniden başlayınca yayını yeniden denemez, dönüşü sürdürür.
 func (i *is) don(y gunluk.Yarim, yon string) error {
-	if err := i.isaret.YarimYaz(gunluk.Yarim{Urun: i.u.Ad, Yon: yon, Ozet: i.p.OncekiOzet, Baslama: y.Baslama}); err != nil {
+	if err := i.isaret.YarimYaz(gunluk.Yarim{Urun: i.u.Ad, Yon: yon, Ozet: i.p.OncekiOzet, Baslama: y.Baslama, Goc: y.Goc}); err != nil {
 		i.ayrinti("yarım yayın işareti: %v", err)
 		return dur("yarım yayın işareti diske yazılamadı")
 	}
@@ -243,14 +283,23 @@ func (i *is) geri(ctx context.Context) (Sonuc, error) {
 	case ctx.Err() != nil:
 		return Sonuc{}, ctx.Err()
 	}
-	return i.son(Yarim, "geri dönüş tamamlanamadı: "+err.Error())
+	return i.yarim(sunucu.DonusVar, "geri dönüş tamamlanamadı: "+err.Error())
 }
 
 // iptal başlamamış bir dağıtımdan sonra imaj alanını eski özete döndürür. Görevlere dokunulmamış olmalı; dokunulmuşsa
 // (ör. iptal sırasında başlamış) ürün geri dönüşle toplanır.
 func (i *is) iptal(ctx context.Context, y gunluk.Yarim, neden string) (Sonuc, error) {
+	istenmedi := y.Goc != "" && y.Yon == gunluk.YonIleri && !y.DagitimIstendi
+	if istenmedi {
+		if err := i.arayaGirdi(ctx, y); ctx.Err() != nil {
+			return Sonuc{}, ctx.Err()
+		} else if err != nil {
+			i.satir(sunucu.ArayaGirdi(i.u)...)
+			return i.yarim(sunucu.DonusAraya, "yeni imaj dağıtılmadı: "+neden+"; "+err.Error())
+		}
+	}
 	if err := i.don(y, gunluk.YonIptal); err != nil {
-		return i.son(Yarim, "başlamayan dağıtım iptal edilemedi: "+err.Error())
+		return i.yarim(sunucu.DonusVar, "başlamayan dağıtım iptal edilemedi: "+err.Error())
 	}
 	i.bitis = i.simdi().Add(i.Sureler.Dogrulama)
 	err := i.okuyana(ctx, func() error {
@@ -258,7 +307,9 @@ func (i *is) iptal(ctx context.Context, y gunluk.Yarim, neden string) (Sonuc, er
 		if err != nil {
 			return err
 		}
-		i.bekleyeniSil(ctx, a.ID)
+		if !istenmedi { // istenmediyse sıradaki iş ajanın değildir
+			i.bekleyeniSil(ctx, a.ID)
+		}
 		if err := i.imajAlani(ctx, a, i.p.OncekiOzet); err != nil {
 			return err
 		}
@@ -272,14 +323,18 @@ func (i *is) iptal(ctx context.Context, y gunluk.Yarim, neden string) (Sonuc, er
 		return Sonuc{}, ctx.Err()
 	}
 	if err != nil {
-		if otomatik, _ := sunucu.GeriAlma(i.u, i.p); !otomatik {
-			return i.son(Yarim, "başlamayan dağıtım iptal edilemedi: "+err.Error())
+		if otomatik, satirlar := sunucu.GeriAlma(i.u, i.p, i.gocKaydi(ctx)); !otomatik {
+			i.satir(satirlar...)
+			return i.yarim(sunucu.DonusKarari(i.p), "başlamayan dağıtım iptal edilemedi: "+err.Error())
 		}
 		i.yaz(rapor.Kaldi, "başlamayan dağıtım iptal edilemedi: "+err.Error())
 		if err := i.don(y, gunluk.YonGeri); err != nil {
-			return i.son(Yarim, "geri dönüş başlamadı: "+err.Error())
+			return i.yarim(sunucu.DonusVar, "geri dönüş başlamadı: "+err.Error())
 		}
 		return i.geri(ctx)
+	}
+	if istenmedi || y.Goc == gunluk.GocBasladi {
+		return i.bitti(Baslamadi, neden+"; dağıtım istenmedi, koşan görevler değişmedi")
 	}
 	return i.bitti(Baslamadi, neden+"; istek geri alındı, koşan görevler değişmedi")
 }
@@ -290,6 +345,12 @@ func (i *is) bitti(t Tur, neden string) (Sonuc, error) {
 		i.ayrinti("yarım yayın işareti silinemedi: %v", err)
 	}
 	return i.son(t, neden)
+}
+
+func (i *is) yarim(d sunucu.Donus, neden string) (Sonuc, error) {
+	s, err := i.son(Yarim, neden)
+	s.Donus = d
+	return s, err
 }
 
 func (i *is) son(t Tur, neden string) (Sonuc, error) {
@@ -323,7 +384,16 @@ func (i *is) getir(ctx context.Context, yon string) error {
 			return dur("yarım yayın işareti diske yazılamadı")
 		}
 		i.bitis = i.simdi().Add(i.Sureler.Yon)
+		if i.isGocu > 0 {
+			if a, yarim, err = i.gocKos(ctx, a, yarim); err != nil {
+				return err
+			}
+		}
 	} else {
+		if yon == gunluk.YonIleri && yarim.Goc == gunluk.GocBasladi {
+			i.isOncesi = yarim.GocOncesi
+			return i.gocTopla(ctx)
+		}
 		if err := i.okuyana(ctx, func() error { a, err = i.uygulama(ctx); return err }); err != nil {
 			return err
 		}
@@ -343,6 +413,14 @@ func (i *is) getir(ctx context.Context, yon string) error {
 			if dagitimBitti {
 				i.yaz(rapor.Bilgi, "önceden istenmiş Dokploy dağıtımı bitmiş; ikinci kez istenmedi")
 			}
+		}
+		if yon == gunluk.YonIleri && !dagitimBitti && i.p.Gocler.Var() {
+			// Göçü dağıtım başlatır ve kapılar yazımdan hemen önceki an için geçerliydi: istek geri alınır, yayın baştan
+			// (taze döküm ve kapılarla) denenir. Göç ayrı işte bitmişse yeni deneme uygulanacak göç bulmaz.
+			if i.ayri() {
+				return &baslamadi{"ajan dağıtımdan önce durmuştu"}
+			}
+			return &baslamadi{"ajan göçü başlatacak dağıtımdan önce durmuştu"}
 		}
 		if err := i.okuyana(ctx, func() error { a, err = i.kapilar(ctx, yon, true); return err }); err != nil {
 			return err
@@ -401,6 +479,11 @@ func (i *is) ilkKapilar(ctx context.Context) (dokploy.Uygulama, error) {
 	if var_ && son.Durum == "running" || sira.Toplam > 0 {
 		return a, okunmadi("Dokploy'da başka bir dağıtım sürüyor")
 	}
+	if i.ayri() {
+		if err := i.gocHazirla(ctx); err != nil {
+			return a, err
+		}
+	}
 	s := i.Denetci.YazimOncesi(ctx, i.u, i.p)
 	switch {
 	case s.Gecici:
@@ -408,11 +491,199 @@ func (i *is) ilkKapilar(ctx context.Context) (dokploy.Uygulama, error) {
 	case !s.Gecti:
 		return a, &gecici{neden: "site dışarıdan sağlıklı yanıt vermiyor", sagliksiz: s.Satirlar}
 	}
+	if i.u.Goc {
+		g := i.Denetci.GocOncesi(ctx, i.u, i.p, "yazim-oncesi", false)
+		if g.Gecici {
+			return a, okunmadi("göç şimdi başlayamaz: " + g.Bekleten())
+		}
+		if !g.Gecti {
+			i.satir(g.Satirlar...)
+			return a, dur("göç kapısı tutmadı")
+		}
+		s.Satirlar = append(s.Satirlar, g.Satirlar...)
+	}
 	if err := i.izKapisi(ctx, false); err != nil {
 		return a, err
 	}
 	i.satir(s.Satirlar...)
 	return a, nil
+}
+
+// ayri göçün dağıtımdan önce ayrı bir işte uygulandığını söyler.
+func (i *is) ayri() bool { return i.u.Goc && i.u.Veritabani.Duzen == politika.GocAyriIs }
+
+// gocHazirla kayda göre bekleyen göç varsa yeni imajı çeker. İmaj öbür göç kapılarından önce iner: onların baktığı an ilk
+// yazıma yakın kalsın. Kayıt plana uymuyorsa bir şey yapmaz, onu kapılar söyler.
+func (i *is) gocHazirla(ctx context.Context) error {
+	k := i.gocKaydi(ctx)
+	if k == nil {
+		return okunmadi("göç kaydı okunamadı")
+	}
+	kalan, err := i.p.Gocler.Kalan(k.Surum)
+	if err != nil || len(kalan) == 0 {
+		return nil
+	}
+	if i.GocIsi == nil {
+		return dur("ajan göç işini koşturamıyor")
+	}
+	if err := i.GocIsi.Hazirla(ctx, i.u, i.p.HedefOzet); err != nil {
+		var h *gocisi.Hata
+		if errors.As(err, &h) && !h.Belirsiz {
+			return dur("%s", h.Neden)
+		}
+		return okunmadi("göç işi hazırlanamadı: " + err.Error())
+	}
+	i.isGocu, i.isOncesi = len(kalan), k.Surum
+	return nil
+}
+
+// gocKos bekleyen göçleri ayrı işte uygular ve sonucu doğrular; nil dönerse veritabanı yeni imaja hazırdır. İşten önce imaj
+// alanı eski özete sabitlenir: iş yarıda kalırsa ondan sonraki hiçbir dağıtım (ör. gece sır yenilemesi) yeni imajı açmaz.
+// Hata dönen hiçbir yolda dağıtım istenmez.
+func (i *is) gocKos(ctx context.Context, a dokploy.Uygulama, y gunluk.Yarim) (dokploy.Uygulama, gunluk.Yarim, error) {
+	if err := i.imajAlani(ctx, a, i.p.OncekiOzet); err != nil {
+		if ctx.Err() != nil {
+			return a, y, ctx.Err()
+		}
+		return a, y, &baslamadi{err.Error()}
+	}
+	a.Imaj = i.u.Imaj + "@" + i.p.OncekiOzet
+	y.Goc, y.GocOncesi = gunluk.GocBasladi, i.isOncesi
+	if err := i.isaret.YarimYaz(y); err != nil {
+		i.ayrinti("yarım yayın işareti: %v", err)
+		return a, y, &baslamadi{"yarım yayın işareti diske yazılamadı"}
+	}
+	i.yaz(rapor.Bilgi, fmt.Sprintf("göç işi başladı: %d göç, yeni imajın tek seferlik kabında; önceki imaj koşuyor", i.isGocu))
+	err := i.GocIsi.Kos(ctx, i.u, i.p.HedefOzet)
+	if ctx.Err() != nil {
+		return a, y, ctx.Err()
+	}
+	i.bitis = i.simdi().Add(i.Sureler.Dogrulama)
+	if err != nil {
+		return a, y, i.gocBitmedi(ctx, err)
+	}
+	var s sunucu.Sonuc
+	err = i.okuyana(ctx, func() error {
+		if s = i.Denetci.GocSonrasi(ctx, i.u, i.p, false); s.Gecici {
+			return okunmadi(s.Bekleten())
+		}
+		return nil
+	})
+	if ctx.Err() != nil {
+		return a, y, ctx.Err()
+	}
+	i.satir(s.Satirlar...)
+	if err != nil || !s.Gecti {
+		return a, y, &gocDustu{"göç işinden sonra veritabanı beklenen halde değil"}
+	}
+	i.yaz(rapor.Gecti, "göç işi bitti; sahip girişi kapalı")
+	i.bitis = i.simdi().Add(i.Sureler.Yon)
+	if a, err = i.dagitimaHazir(ctx); err != nil {
+		return a, y, err
+	}
+	y.Goc = gunluk.GocBitti
+	if err := i.isaret.YarimYaz(y); err != nil {
+		i.ayrinti("yarım yayın işareti: %v", err)
+		return a, y, &baslamadi{"yarım yayın işareti diske yazılamadı"}
+	}
+	return a, y, nil
+}
+
+// dagitimaHazir göç işinden sonra kapıları yeniden okur: iş dakikalar sürebilir ve ortak kilit elle yapılan bir yayını
+// durdurmaz. Biri tutmazsa dağıtım istenmez; ürünün bırakıldığı gibi olup olmadığına iptal bakar.
+func (i *is) dagitimaHazir(ctx context.Context) (a dokploy.Uygulama, err error) {
+	if err = i.okuyana(ctx, func() (err error) { a, err = i.kapilar(ctx, gunluk.YonIleri, true); return err }); err == nil {
+		err = i.izKapisi(ctx, true)
+	}
+	switch {
+	case ctx.Err() != nil:
+		return a, ctx.Err()
+	case err != nil:
+		return a, &baslamadi{"göç işinden sonra kapı tutmadı: " + err.Error()}
+	case a.Imaj != i.u.Imaj+"@"+i.p.OncekiOzet:
+		return a, &baslamadi{"göç işinden sonra imaj alanı değişmiş"}
+	}
+	return a, nil
+}
+
+// arayaGirdi göç işinden sonra, ajan dağıtım istemeden önce, ürünün ajanın bıraktığı gibi olup olmadığına bakar. Hata
+// dönerse araya başka bir yayın girmiş sayılır ve hiçbir şey yazılmaz: alanı eski özete döndürmek o yayını bozardı.
+func (i *is) arayaGirdi(ctx context.Context, y gunluk.Yarim) error {
+	i.bitis = i.simdi().Add(i.Sureler.Dogrulama)
+	return i.okuyana(ctx, func() error {
+		a, err := i.uygulama(ctx)
+		switch {
+		case err != nil:
+			return err
+		case a.Imaj == i.u.Imaj+"@"+i.p.OncekiOzet:
+		case a.Imaj == i.u.Imaj+"@"+i.p.HedefOzet && y.Goc == gunluk.GocBitti: // ajan alanı yazmış, dağıtımı isteyememiş
+		default:
+			return dur("imaj alanını başkası değiştirmiş")
+		}
+		dokunulmadi, err := i.dokunulmadi(ctx)
+		if err == nil && !dokunulmadi {
+			err = dur("koşan görevler yayın öncesi halinde değil")
+		}
+		return err
+	})
+}
+
+// gocTopla ajan göç işi sürerken durduktan sonraki ilk iştir: aynı kabın bitmesi beklenir, ikincisi başlatılmaz. Bu denemede
+// dağıtım istenmez; iş tutmuşsa yayın baştan, bütün kapılarla denenir ve uygulanacak göç bulmaz.
+func (i *is) gocTopla(ctx context.Context) error {
+	i.yaz(rapor.Bilgi, "ajan göç işi sürerken durmuştu; göç kabı koşuyorsa bitmesi bekleniyor")
+	if i.GocIsi == nil {
+		return &gocDustu{"ajan göç işini koşturamıyor"}
+	}
+	err := i.GocIsi.Topla(ctx, i.u)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	i.bitis = i.simdi().Add(i.Sureler.Dogrulama)
+	if err == nil {
+		err = &gocisi.Hata{Neden: "ajan göç işi sürerken durmuştu", Belirsiz: true}
+	}
+	return i.gocBitmedi(ctx, err)
+}
+
+// gocBitmedi başarılı sayılmayan göç işinden sonra ne yapılacağına veritabanından karar verir. Yayın yalnız kayıt temizse
+// yeniden denenir ve yalnız şu iki halde: iş hiçbir göç uygulamadı ya da nasıl bittiği bilinmiyor (yeni denemede bütün
+// kapılar kayda, nesnelere ve rollere yeniden bakar). İş göç uygulayıp hata verdiyse durulur.
+func (i *is) gocBitmedi(ctx context.Context, neden error) error {
+	var k *veritabani.GocKaydi
+	err := i.okuyana(ctx, func() error {
+		if k = i.gocKaydi(ctx); k == nil {
+			return okunmadi("göç kaydı okunamadı")
+		}
+		if k.KilitTutan > 0 { // girişi kapatılan oturum kilidini birazdan bırakır
+			return okunmadi("göç sürüyor")
+		}
+		return nil
+	})
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err != nil {
+		return &gocDustu{neden.Error() + "; göç kaydı okunamadı ya da göç hâlâ sürüyor"}
+	}
+	_, taninmayan := i.p.Gocler.Kalan(k.Surum)
+	var h *gocisi.Hata
+	switch belirsiz := errors.As(neden, &h) && h.Belirsiz; {
+	case k.Kirli:
+		return &gocDustu{fmt.Sprintf("%s; göç %s yarıda kaldı (dirty)", neden, k.Surum)}
+	case taninmayan == nil && (belirsiz || k.Surum == i.isOncesi):
+		return &baslamadi{neden.Error()}
+	}
+	return &gocDustu{fmt.Sprintf("%s; göç kaydı %s", neden, k.Surum)}
+}
+
+// gocKaydi göç kaydının o anki halidir; göçsüz üründe ve okunamazsa nil.
+func (i *is) gocKaydi(ctx context.Context) *veritabani.GocKaydi {
+	k, err := i.Denetci.GocKaydi(ctx, i.u)
+	if err != nil {
+		i.ayrinti("göç kaydı: %v", err)
+	}
+	return k
 }
 
 func okunmadi(neden string) error { return &gecici{neden: neden} }
@@ -746,7 +1017,19 @@ func (i *is) sil(ctx context.Context, id string) bool {
 
 // yerlesme Swarm güncellemesinin bitmesini, bütün görevlerin özete geçmesini ve sağlıklı olmasını bekler.
 func (i *is) yerlesme(ctx context.Context, yon, ozet string) error {
+	var yarim *veritabani.GocKaydi
 	return i.bekle(ctx, i.Sureler.Yerlesme, "görevler süresinde "+rapor.KisaOzet(ozet)+" özetine geçip sağlıklı olmadı", func() (bool, error) {
+		// Göçü yarıda kalan imaj hiç açılmaz; sürenin dolması beklenmez. İşaret koşan göçte de vardır: araç kilidi boşken
+		// art arda iki okumada aynı kalmalı.
+		k := i.gocKaydi(ctx)
+		if k != nil && k.Kirli && k.KilitTutan == 0 {
+			if yarim != nil && *yarim == *k {
+				return false, dur("göç %s yarıda kaldı (dirty)", k.Surum)
+			}
+			yarim = k
+		} else {
+			yarim = nil
+		}
 		s, err := i.Denetci.Docker.Servis(ctx, i.u.Uygulama)
 		if err != nil {
 			i.ayrinti("Swarm servisi: %v", err)

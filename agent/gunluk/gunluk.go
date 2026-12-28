@@ -11,7 +11,7 @@
 //	<kök>/<dağıtım>/yarim-yazim.json ajan production'a yazmaya başladı, sonuç henüz doğrulanmadı (yarim.go)
 //	<kök>/<dağıtım>/elle-kurtarildi kurtarma sihirbazının işareti: "tamamlandi" ya da "geri-donuldu"
 //	<kök>/sahip/<tür>-<koşu>-<deneme>  bir onayın (koşu + deneme) hangi kayda verildiği
-//	<kök>/ayar-plan/<koşu>-<deneme>.json  ajanın bu ayar koşusu için hesapladığı planın özeti ve anı
+//	<kök>/ayar-plan/<koşu>-<deneme>.json  ajanın bu ayar koşusu için hesapladığı plan: özeti, anı, motor motor özetler ve public satırlar
 //
 // Günlüğe sır, IP ya da kişi bilgisi yazılmaz: kanıtlar rapor paketinin izinli satırlarıdır.
 package gunluk
@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"github.com/skylab-kulubu/skylab-infra/agent/politika"
+	"github.com/skylab-kulubu/skylab-infra/agent/rapor"
 )
 
 // VarsayilanKok sunucudaki günlük kökü (systemd StateDirectory=skylab-deployer; kurulum bilet 07).
@@ -332,41 +333,69 @@ func (g *Gunluk) Bozuklar() ([]int64, error) {
 	return ids, nil
 }
 
-// AyarPlaniYaz ajanın bir ayar koşusu için hesapladığı planın özetini ve anını yazar (bir kez).
-func (g *Gunluk) AyarPlaniYaz(kosu int64, deneme int, ozet string) error {
-	yol := filepath.Join(g.Kok, "ayar-plan", fmt.Sprintf("%d-%d.json", kosu, deneme))
-	b, _ := json.Marshal(struct {
-		Ozet  string    `json:"ozet"`
-		Zaman time.Time `json:"zaman"`
-	}{ozet, g.simdi()})
-	f, err := os.OpenFile(yol, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+// AyarPlanKaydi ajanın bir ayar koşusu için hesapladığı plandır. Motorlar uygulanma sırasındadır.
+type AyarPlanKaydi struct {
+	Ozet     string       `json:"ozet"`
+	Zaman    time.Time    `json:"zaman"`
+	Motorlar []MotorPlani `json:"motorlar,omitempty"`
+	// Satirlar onaylayıcının gördüğü public satırlardır.
+	Satirlar []rapor.Satir `json:"satirlar,omitempty"`
+}
+
+// MotorPlani bir motorun planının özetidir; motor uygulanmadan hemen önce yeniden hesaplanan planla karşılaştırılır.
+type MotorPlani struct {
+	Motor string `json:"motor"`
+	Ozet  string `json:"ozet"`
+	// Durdu: motor onaya sunulan planda durmuştu; onay onu kapsamaz.
+	Durdu bool `json:"durdu,omitempty"`
+	// Kapali: motor plan hesaplanırken ajanda kapalıydı.
+	Kapali bool `json:"kapali,omitempty"`
+}
+
+func (g *Gunluk) ayarPlaniYolu(kosu int64, deneme int) string {
+	return filepath.Join(g.Kok, "ayar-plan", fmt.Sprintf("%d-%d.json", kosu, deneme))
+}
+
+// AyarPlaniYaz hesaplanan planı yazar (bir kez). Dosya içeriğiyle tek adımda oluşur; Zaman yazıldığı andır.
+func (g *Gunluk) AyarPlaniYaz(kosu int64, deneme int, p AyarPlanKaydi) error {
+	p.Zaman = g.simdi()
+	b, err := json.Marshal(p)
 	if err != nil {
-		if errors.Is(err, fs.ErrExist) {
-			return ErrIslenmis
-		}
 		return err
 	}
-	_, werr := f.Write(b)
-	return errors.Join(werr, f.Sync(), f.Close())
+	yol := g.ayarPlaniYolu(kosu, deneme)
+	gecici := yol + ".gecici"
+	if err := atomikYaz(gecici, b); err != nil {
+		return err
+	}
+	defer os.Remove(gecici)
+	if err := os.Link(gecici, yol); errors.Is(err, fs.ErrExist) {
+		return ErrIslenmis
+	} else if err != nil {
+		return err
+	}
+	return dizinSenkron(filepath.Dir(yol))
 }
 
 // AyarPlani ajanın bu ayar koşusu ve denemesi için hesapladığı planın özeti ve anı.
 func (g *Gunluk) AyarPlani(kosu int64, deneme int) (string, time.Time, bool, error) {
-	b, err := os.ReadFile(filepath.Join(g.Kok, "ayar-plan", fmt.Sprintf("%d-%d.json", kosu, deneme)))
+	p, var_, err := g.AyarPlaniOku(kosu, deneme)
+	return p.Ozet, p.Zaman, var_, err
+}
+
+// AyarPlaniOku AyarPlaniYaz'ın yazdığı kaydın tamamıdır.
+func (g *Gunluk) AyarPlaniOku(kosu int64, deneme int) (p AyarPlanKaydi, var_ bool, err error) {
+	b, err := os.ReadFile(g.ayarPlaniYolu(kosu, deneme))
 	if errors.Is(err, fs.ErrNotExist) {
-		return "", time.Time{}, false, nil
+		return p, false, nil
 	}
 	if err != nil {
-		return "", time.Time{}, false, err
+		return p, false, err
 	}
-	var v struct {
-		Ozet  string    `json:"ozet"`
-		Zaman time.Time `json:"zaman"`
+	if err := json.Unmarshal(b, &p); err != nil {
+		return AyarPlanKaydi{}, false, fmt.Errorf("ayar planı kaydı bozuk")
 	}
-	if err := json.Unmarshal(b, &v); err != nil {
-		return "", time.Time{}, false, fmt.Errorf("ayar planı kaydı bozuk")
-	}
-	return v.Ozet, v.Zaman, true, nil
+	return p, true, nil
 }
 
 // Bilgi kaydın özetini okur.
@@ -467,6 +496,15 @@ func (k *Kayit) SonAdim(adim string) (AdimKaydi, bool, error) {
 	}
 	return AdimKaydi{}, false, nil
 }
+
+// GeriAlmaYaz yarım kalan yayının elle izlenecek adımlarını kaydın klasörüne yazar ve dosyanın yolunu verir.
+func (k *Kayit) GeriAlmaYaz(metin string) (string, error) {
+	yol := filepath.Join(k.dir, "geri-alma.txt")
+	return yol, atomikYaz(yol, []byte(metin))
+}
+
+// KurtarmaYolu kurtarma işaretinin yoludur (KurtarmaIsareti).
+func (k *Kayit) KurtarmaYolu() string { return filepath.Join(k.dir, kurtarmaDosyasi) }
 
 // KurtarmaIsareti kurtarma sihirbazının bu kayda bıraktığı işareti okur: "tamamlandi" ya da "geri-donuldu". İşaret
 // yoksa ok false. İşaret düz bir dosya değilse, başkalarınca yazılabiliyorsa ya da değeri bilinmiyorsa hata döner
