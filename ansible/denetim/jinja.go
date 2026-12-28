@@ -19,17 +19,19 @@ var (
 	// islecler adından sonra "(" gelebilen sözcüklerdir; çağrı değildir.
 	islecler = []string{"and", "or", "not", "in", "is", "if", "elif", "else"}
 	// yasakAdlar çağrılmadan da (makroya verilerek gibi) kullanılamaz.
-	yasakAdlar = []string{"lookup", "query", "q", "vars", "varnames", "hostvars", "self", "environment"}
+	yasakAdlar = []string{"lookup", "query", "q", "now", "vars", "varnames", "hostvars", "self", "environment"}
+	// mapDisi süzgeçler map('ad') içinde kullanılamaz: from_yaml'ın girdisi orada görülmez, öbürleri ikinci bir ad alır.
+	mapDisi = []string{"from_yaml", "map", "reject", "rejectattr", "select", "selectattr"}
 
-	reIfade  = regexp.MustCompile(`\{\{|\{%|\{#`)
-	reBaslik = regexp.MustCompile(`(?i)#\s*jinja2`)
-	reDeyim  = regexp.MustCompile(`\{%[-+]?\s*([^\s%-]*)`)
-	reMakro  = regexp.MustCompile(`\{%[-+]?\s*macro\s+([a-z_]+)\(`)
-	reSuzgec = regexp.MustCompile(`\|\s*([^\s(|,)\]}%]*)`)
-	reSinama = regexp.MustCompile(`\bis\s+(?:not\s+)?([^\s(,)\]}%|]*)`)
-	reAd     = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_]*`)
-	reCagri  = regexp.MustCompile(`([^\s]?)(\s*)\(`)
-	reSonAd  = regexp.MustCompile(`(^|[^A-Za-z0-9_.])([A-Za-z_][A-Za-z0-9_]*)$`)
+	reIfade   = regexp.MustCompile(`\{\{|\{%|\{#`)
+	reBaslik  = regexp.MustCompile(`(?i)#\s*jinja2`)
+	reDeyim   = regexp.MustCompile(`\{%[-+]?\s*([^\s%-]*)`)
+	reSuzgec  = regexp.MustCompile(`\|\s*([^\s(|,)\]}%]*)`)
+	reSinama  = regexp.MustCompile(`\bis\s+(?:not\s+)?([^\s(,)\]}%|]*)`)
+	reAd      = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_]*`)
+	reCagri   = regexp.MustCompile(`([^\s]?)(\s*)\(`)
+	reCozulen = regexp.MustCompile(`\|\s*b64decode\s*$`)
+	reSonAd   = regexp.MustCompile(`(^|[^A-Za-z0-9_.])([A-Za-z_][A-Za-z0-9_]*)$`)
 	// Adını bağımsız değişkenden alan süzgeçler: ad düz yazılmış ve listede olmalı.
 	reAdla       = regexp.MustCompile(`(^|[^A-Za-z0-9_])(map|select|reject|selectattr|rejectattr)\s*\(`)
 	reMapNitelik = regexp.MustCompile(`^\s*attribute\s*=\s*'[a-z_.]+'\s*\)`)
@@ -61,8 +63,14 @@ func (d *denetci) jinja(ad string, satir int, s string, ifade bool) bool {
 		}
 	}
 	for _, m := range reSuzgec.FindAllStringSubmatchIndex(s, -1) {
-		if x := s[m[2]:m[3]]; !slices.Contains(izinliSuzgecler, x) {
+		x := s[m[2]:m[3]]
+		if !slices.Contains(izinliSuzgecler, x) {
 			bulgu(m[0], "izinsiz süzgeç: %s", x)
+		}
+		// from_yaml depodaki bir metinden yeni bir şablon üretebilir ve Ansible onu çalıştırır. b64decode'un çıktısına
+		// Ansible güvenmez; içindeki şablon metin olarak kalır.
+		if x == "from_yaml" && !reCozulen.MatchString(s[:m[0]]) {
+			bulgu(m[0], "from_yaml yalnız b64decode'un hemen ardından gelir")
 		}
 	}
 	for _, m := range reSinama.FindAllStringSubmatchIndex(s, -1) {
@@ -70,16 +78,13 @@ func (d *denetci) jinja(ad string, satir int, s string, ifade bool) bool {
 			bulgu(m[0], "izinsiz sınama: %s", x)
 		}
 	}
-	var makrolar []string
-	for _, m := range reMakro.FindAllStringSubmatch(s, -1) {
-		makrolar = append(makrolar, m[1])
-	}
-	cagrilabilir := slices.Concat(izinliSuzgecler, izinliSinamalar, islecler, makrolar)
+	cagrilabilir := slices.Concat(izinliSuzgecler, izinliSinamalar, islecler)
 	for _, m := range reCagri.FindAllStringSubmatchIndex(s, -1) {
 		if m[2] == m[3] || strings.ContainsAny(s[m[2]:m[3]], "([{,+~=<>%*:-") {
 			continue // gruplama ya da liste; çağrı değil
 		}
-		if x := reSonAd.FindStringSubmatch(s[:m[3]]); x == nil || !slices.Contains(cagrilabilir, x[2]) {
+		// Makroların adı "makro_" ile başlar; böylece bir işlevin adı makro diye geçemez.
+		if x := reSonAd.FindStringSubmatch(s[:m[3]]); x == nil || !slices.Contains(cagrilabilir, x[2]) && !strings.HasPrefix(x[2], "makro_") {
 			bulgu(m[0], "izinsiz çağrı")
 		}
 	}
@@ -88,7 +93,7 @@ func (d *denetci) jinja(ad string, satir int, s string, ifade bool) bool {
 		switch s[m[4]:m[5]] {
 		case "map":
 			x := reIlkAd.FindStringSubmatch(arg)
-			uygun = reMapNitelik.MatchString(arg) || x != nil && slices.Contains(izinliSuzgecler, x[1])
+			uygun = reMapNitelik.MatchString(arg) || x != nil && slices.Contains(izinliSuzgecler, x[1]) && !slices.Contains(mapDisi, x[1])
 		case "select", "reject":
 			x := reIlkAd.FindStringSubmatch(arg)
 			uygun = x != nil && slices.Contains(izinliSinamalar, x[1])

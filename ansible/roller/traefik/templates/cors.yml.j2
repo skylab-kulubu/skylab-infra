@@ -1,5 +1,5 @@
 # Ansible yönetir: skylab-infra, ansible/roller/traefik. Elle değiştirilmez.
-{% macro basliklar(kokenler, desenler) %}
+{% macro makro_basliklar(kokenler, desenler) %}
       headers:
         stsSeconds: 31536000
         stsIncludeSubdomains: true
@@ -21,8 +21,8 @@ http:
   middlewares:
     # İki ortamın ortak listesi. Yerel geliştirme kökeni taşımaz.
     cors-pub:
-{{ basliklar(traefik_cors_production + traefik_cors_sandbox, []) }}
+{{ makro_basliklar(traefik_cors_production + traefik_cors_sandbox, []) }}
     cors-production:
-{{ basliklar(traefik_cors_production, []) }}
+{{ makro_basliklar(traefik_cors_production, []) }}
     cors-sandbox:
-{{ basliklar(traefik_cors_sandbox, traefik_cors_sandbox_desenleri) }}
+{{ makro_basliklar(traefik_cors_sandbox, traefik_cors_sandbox_desenleri) }}

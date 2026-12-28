@@ -28,7 +28,13 @@ anahtar, dosya, yazma yeri, Jinja süzgeci ve işlevi reddedilir. Komut çalış
 ifadeler, depoda `host_vars`, eklentiler ve açık değerler yasaktır. Değişken adı rolünün adıyla başlar; her rol yalnız
 kendi yerine yazar. Yeni bir rol yeni bir modül ya da yer isterse liste aynı PR'da genişler.
 
-Jinja kuralları metnin tamamına bakar. Bu yüzden şablonların yorumlarında da parantez ve boru kullanılmaz.
+**Neyi korur, neyi korumaz.** Bu depoya yalnız incelenip `main` dalına birleşmiş içerik girer, plan da yalnız `main`
+üzerindeki bir commit'te koşar. Denetim hatayı ve dikkatsizliği yakalar. Kötü niyetli bir bakımcıya karşı tek savunma
+değildir; o iş incelemenin ve dal korumasınındır.
+
+Jinja kuralları metnin tamamına bakar. Bu yüzden şablonların yorumlarında da parantez ve boru kullanılmaz. Makro adları
+`makro_` ile başlar. `when` ve `that` içinde `{{ }}` ve ters bölü olmaz; `from_yaml` yalnız `b64decode`'un hemen ardından
+gelir.
 
 ## Traefik
 
@@ -47,7 +53,8 @@ Ansible'ı sunucuda çalıştıran motor henüz yok. Yazılırken şunlara uyar:
 
 - **Kurulum yeri.** `ci/ansible.sh kur /var/lib/skylab-deployer/ansible`: Python ortamı `venv/`, koleksiyonlar
   `koleksiyonlar/` altında. Araçlar denetlenen commit'ten değil, ajanın kendi sürümündeki kilit dosyalarından kurulur:
-  commit root olarak koşacak bir paket getiremez.
+  commit root olarak koşacak bir paket getiremez. Kurulum PyPI'ye (`pypi.org`, `files.pythonhosted.org`) ve koleksiyon için
+  `github.com` adresine çıkar. Ajanın çıkış izinleri bunları kapsamalı ya da paketler sunucuya başka yolla konmalıdır.
 - **Komut.** Commit'in `ansible/` dizininde, temizlenmiş ortamla:
 
   ```sh

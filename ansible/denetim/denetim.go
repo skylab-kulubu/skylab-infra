@@ -68,6 +68,7 @@ var izinliDosyalar = regexp.MustCompile(`^(README\.md|ansible\.cfg|\.ansible-lin
 var ansibleCfg = map[string]string{
 	"inventory": "envanter/sunucu.yml", "roles_path": "roller", "stdout_callback": "ansible.posix.json",
 	"interpreter_python": "/usr/bin/python3", "gathering": "explicit", "retry_files_enabled": "False", "nocows": "True",
+	"allow_embedded_templates": "False",
 }
 
 // moduller izinli modüller ve bağımsız değişkenleridir. command, shell, raw, script, get_url gibi modüller yoktur.
@@ -95,7 +96,7 @@ var (
 	reYolDegiskeni   = regexp.MustCompile(`\{\{ [a-z_][a-z0-9_.]* \| basename( \| splitext \| first)? \}\}`)
 	reUzantili       = regexp.MustCompile(`^[A-Za-z0-9@_-]*\x00?[A-Za-z0-9@_-]*\.[a-z]+$`)
 	reUzantisiz      = regexp.MustCompile(`^[A-Za-z0-9@_-]*\x00?[A-Za-z0-9@_-]*$`)
-	reGorunmez       = regexp.MustCompile(`[\x00-\x09\x0b-\x1f\x{7f}-\x{9f}\x{ad}\x{200b}-\x{200f}\x{2028}-\x{202e}\x{2060}-\x{2069}\x{feff}]`)
+	reGorunmez       = regexp.MustCompile(`[\x00-\x09\x0b-\x1f\x{7f}-\x{9f}\x{a0}\x{ad}\x{1680}\x{180e}\x{2000}-\x{200f}\x{2028}-\x{202f}\x{205f}-\x{2069}\x{3000}\x{feff}]`)
 	reDegisken       = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 
 	reOkunan = regexp.MustCompile(`[a-z0-9]_okunan([^A-Za-z0-9_]|$)`)
@@ -187,7 +188,7 @@ func Denetle(depo string) ([]Bulgu, error) {
 func (d *denetci) dosya(ad, goreli string, icerik []byte) {
 	d.acikDegerler(ad, icerik)
 	if yer := reGorunmez.FindIndex(icerik); yer != nil || !utf8.Valid(icerik) {
-		// Bazıları YAML'da satır sonu sayılır, bazıları satırı incelemede olduğundan farklı gösterir.
+		// Bazıları YAML'da satır sonu, bazıları Jinja'da boşluk sayılır; bazıları satırı incelemede farklı gösterir.
 		d.ekle(ad, 0, KuralYaml, "görünmeyen ya da denetim karakteri")
 	}
 	switch {
@@ -222,6 +223,8 @@ func (d *denetci) dosya(ad, goreli string, icerik []byte) {
 			sahip := strings.TrimSuffix(filepath.Base(goreli), ".yml") // group_vars/all/<rol>.yml
 			if strings.HasPrefix(goreli, "roller/") {
 				sahip = rol(goreli)
+			} else if _, err := os.Stat(filepath.Join(d.depo, dizin, "roller", sahip)); err != nil {
+				d.ekle(ad, 0, KuralDosya, "dosyanın adı bir rolün adı olmalı")
 			}
 			d.degiskenler(ad, sahip, n)
 		}
@@ -320,6 +323,9 @@ func (d *denetci) dugum(ad string, n *yaml.Node) {
 		d.ekle(ad, n.Line, KuralYaml, "YAML bağlantısı (& ya da *) yok")
 		return
 	}
+	if reGorunmez.MatchString(n.Value) {
+		d.ekle(ad, n.Line, KuralYaml, "kaçışla yazılmış görünmeyen ya da denetim karakteri")
+	}
 	if reBaslik.MatchString(n.Value) {
 		d.ekle(ad, n.Line, KuralJinja, "#jinja2: başlığı ayraçları değiştirir")
 	}
@@ -413,8 +419,8 @@ func (d *denetci) degiskenAdlari(ad, sahip string, n *yaml.Node) {
 // degiskenAdi değişkenin adının sahibinin (rolün) adıyla başladığını denetler. Ansible'ın kendi değişkenleri (bağlantı,
 // yorumlayıcı, geçici dizin) "ansible_" ya da "_" ile başlar; tanımlanırlarsa komut koşturmaya yarar.
 func (d *denetci) degiskenAdi(ad, sahip, degisken string, satir int) {
-	if !reDegisken.MatchString(degisken) || !strings.HasPrefix(degisken, sahip) || strings.HasPrefix(degisken, "ansible") ||
-		strings.HasPrefix(degisken, "inventory") || strings.HasPrefix(degisken, depoDisi) {
+	if !reDegisken.MatchString(degisken) || degisken != sahip && !strings.HasPrefix(degisken, sahip+"_") ||
+		strings.HasPrefix(degisken, "ansible") || strings.HasPrefix(degisken, "inventory") || strings.HasPrefix(degisken, depoDisi) {
 		d.ekle(ad, satir, KuralAnahtar, "değişken adı rolün adıyla başlamalı: %s", degisken)
 	}
 }
@@ -589,6 +595,10 @@ func (d *denetci) metinler(ad string, n *yaml.Node, ifade bool) bool {
 		if ifade && reIfade.MatchString(n.Value) {
 			// Ayraç koşulda iki kez çözülür: önce değişken, sonra onun içindeki metin ifade olarak.
 			d.ekle(ad, n.Line, KuralJinja, "koşulda {{ }} olmaz")
+		}
+		if ifade && strings.Contains(n.Value, `\`) {
+			// "\x7b\x7b" gibi kaçışlar koşuldaki metin sabitinde ayraca dönüşür ve aynı kapı açılır.
+			d.ekle(ad, n.Line, KuralJinja, "koşulda ters bölü olmaz")
 		}
 		return d.jinja(ad, n.Line, n.Value, ifade)
 	}
