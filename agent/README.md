@@ -396,7 +396,8 @@ Toplu yayın kaydı için adımlar:
    yeniden denenir. Site kötü yanıt veriyorsa da öyle, ama en çok 5 dakika: imaj terfi etmiştir, tek bir yanlış yanıt
    yüzünden sunucuya yazılmadan kalmasın. Beş dakika aralıksız kötüyse ajan yazmadan durur.
 5. **Geri dönüş**: denetim tutmazsa ürün hazırlıkta koşan özete döner ve o da doğrulanır; yayın düşmüş sayılır. Araya
-   başka bir yayın girdiyse geri dönülmez. Yayının özeti önceden de koşuyorsa dönülecek yer yoktur; ajan durur. Göç
+   başka bir yayın girdiyse geri dönülmez: imaj alanında ajanın yazmadığı bir değer varsa üstüne yazılmaz, sıradaki
+   dağıtım da silinmez. Ajan kapalıyken elle yapılmış yayın da böyle korunur. Yayının özeti önceden de koşuyorsa dönülecek yer yoktur; ajan durur. Göç
    taşıyan yayında da durur (aşağıda). Veritabanı olan üründe planda göç olmaması yetmez: göç kaydı dönüşten hemen önce
    okunur, yayından önceki sürümde ve temiz değilse ajan dönmez. Görevler zaten eski özette ve sağlıklıysa, servis tanımı
    da o özete sabitse yalnız imaj alanı döner. Tanım hâlâ `:production` diyorsa (Swarm kendisi geri dönmüş ya da dağıtım düşmüş olabilir) eski özet
@@ -424,6 +425,9 @@ uygulama girerse sırada geçen süre yukarıdaki sürelerden sayılmaz. Sıra 5
 kaybederse ajan isteği kuyruktan siler, imaj alanını eski özete döndürür ve yayını sonra yeniden dener; koşan görevlere
 dokunulmamıştır, düşüş sayılmaz. Üç denemede başlamazsa durur. Geri dönüşte istek silinmez: sırası gelince eski imajı
 dağıtır ve sonuç metni bunu söyler.
+
+Dokploy sıradaki işin kimin olduğunu söylemez. Kuyruk 5 dakikadan uzun tıkalıyken aynı uygulama için elle istenen bir
+dağıtım, ajanın isteğiyle birlikte silinebilir. Ajan bir ürünü yayınlarken o ürün Dokploy'dan elle dağıtılmaz.
 
 **Önceki yayın geri alındıysa** GHCR `:production` düşen imajda, sunucu eski özette kalır. Sonraki yayın (düzeltme ya da
 geri alma) yine de çıkabilir; tutmazsa düşen imaja değil koşan özete dönülür.

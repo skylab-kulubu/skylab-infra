@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -35,6 +36,7 @@ type gocluDunya struct {
 	alinan  []time.Time
 	dokHata error
 	alirken func()
+	ayri    bool // göç ayrı işte uygulanıyor
 }
 
 func (g *gocluDunya) GocKaydi(context.Context, politika.Veritabani) (veritabani.GocKaydi, error) {
@@ -57,7 +59,9 @@ func (g *gocluDunya) Indeksler(context.Context, string) (veritabani.Indeksler, e
 	return veritabani.Indeksler{}, g.vtHata
 }
 func (g *gocluDunya) RolDenetimi(context.Context, politika.Veritabani) error {
-	g.t.Error("göçünü açılışta uygulayan üründe rol denetimi koştu")
+	if !g.ayri {
+		g.t.Error("göçünü açılışta uygulayan üründe rol denetimi koştu")
+	}
 	return nil
 }
 func (g *gocluDunya) OrtamdaMi(context.Context, string, string, string, bool) (bool, error) {
@@ -90,23 +94,31 @@ func (g *gocluDunya) Temizle() ([]string, error)   { return nil, nil }
 // yeniGoclu skynotify-backend'i yeniler ürünün göçleriyle yayınlayan bir dünyadır.
 func yeniGoclu(t *testing.T, yeniler ...string) *gocluDunya {
 	t.Helper()
+	return yeniGocluUrun(t, "skynotify-backend", eskiGoc, yeniler...)
+}
+
+func yeniGocluUrun(t *testing.T, ad, eski string, yeniler ...string) *gocluDunya {
+	t.Helper()
 	w := yeniCanli(t)
-	w.urun, _ = politika.UrunBul("skynotify-backend")
+	w.urun, _ = politika.UrunBul(ad)
 	w.alan, w.tanim = w.urun.Imaj+":production", w.urun.Imaj+":production"
-	g := &gocluDunya{canliDunya: w, goc: veritabani.GocKaydi{Surum: eskiGoc}, sonra: veritabani.GocKaydi{Surum: eskiGoc}, dizin: t.TempDir()}
+	g := &gocluDunya{canliDunya: w, goc: veritabani.GocKaydi{Surum: eski}, dizin: t.TempDir()}
+	gocler := map[string]any{"production_son": eski, "onceki_acilir": true}
+	if w.urun.Veritabani.Kayit.SatirBasina() {
+		g.goc.Uygulanan, gocler["onceki"] = []string{eski}, []string{eski}
+	}
+	g.sonra = g.goc
 	var l []any
 	for _, s := range yeniler {
 		l = append(l, map[string]any{"surum": s, "sha256": strings.Repeat("7", 64), "kilit": []string{"mail_queue"}, "dogrulama": strings.Replace(dogrulama, "SURUM", s, 1)})
-		g.sonra.Surum = s
-	}
-	topluPlan(t, w.gh, func(u map[string]any) {
-		u["ad"] = w.urun.Ad
-		gocler := map[string]any{"production_son": eskiGoc, "onceki_acilir": true}
-		if l != nil {
-			gocler["yeni"] = l
+		if g.sonra.Surum = s; g.goc.Uygulanan != nil {
+			g.sonra.Uygulanan = append(slices.Clone(g.sonra.Uygulanan), s)
 		}
-		u["gocler"] = gocler
-	})
+	}
+	if l != nil {
+		gocler["yeni"] = l
+	}
+	topluPlan(t, w.gh, func(u map[string]any) { u["ad"], u["gocler"] = w.urun.Ad, gocler })
 	w.acilinca = func() {
 		if w.kosan == hedef {
 			g.goc = g.sonra

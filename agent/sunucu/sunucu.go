@@ -681,6 +681,8 @@ const (
 	DonusGoc
 	// DonusAraya: göç işinden sonra ürün ajanın bıraktığı gibi değildi ya da okunamadı. Ajan yeni imajı dağıtmadı.
 	DonusAraya
+	// DonusBaskaAlan: yazım sürerken imaj alanını başkası değiştirdi. Ajan ne ileri ne geri gitti.
+	DonusBaskaAlan
 )
 
 func (d Donus) String() string {
@@ -697,6 +699,8 @@ func (d Donus) String() string {
 		return "göç işi tamamlanmadı; yeni imaj dağıtılmadı, önceki imaj koşuyor"
 	case DonusAraya:
 		return "göç işi sürerken araya başka bir yayın girmiş, önceki imaj sağlığını yitirmiş ya da ürün okunamadı; ajan dağıtmadı"
+	case DonusBaskaAlan:
+		return "imaj alanını başka bir yayın değiştirmiş; ajan üstüne yazmadı"
 	}
 	return "ajan yayını nerede bıraktığını okuyamadı"
 }
@@ -800,15 +804,18 @@ func kayitTablosu(u politika.Urun) string {
 	return "ürünün kendi tablosu"
 }
 
-// ArayaGirdi göç işi sürerken araya başka bir yayının girdiği (ya da ajanın ürünü okuyamadığı) yayının raporundaki
+// ArayaGirdi araya başka bir yayının girdiği (ya da göç işinden sonra ajanın ürünü okuyamadığı) yayının raporundaki
 // adımlardır: neyin koştuğunu o yayını yapan bilir.
-func ArayaGirdi(u politika.Urun) (satirlar []rapor.Satir) {
+func ArayaGirdi(u politika.Urun, d Donus) (satirlar []rapor.Satir) {
 	satir := func(ileti string) {
 		satirlar = append(satirlar, rapor.Yeni("geri-alma", u.Ad, rapor.Bilgi, ileti))
 	}
-	satir(fmt.Sprintf("elle: %s", DonusAraya))
-	satir("ajan imaj alanının üstüne yazmadı; o yayını yapan bitirir ya da alanı yayın öncesi özete döndürür")
-	satir("göçler geri alınmaz, down koşulmaz; toplu yayın gerekiyorsa sonra baştan çalıştırılır")
+	satir(fmt.Sprintf("elle: %s", d))
+	satir("ajan başkasının yazdığı imaj alanının üstüne yazmadı; o yayını yapan bitirir ya da alanı yayın öncesi özete döndürür")
+	if u.Goc {
+		satir("göçler geri alınmaz, down koşulmaz")
+	}
+	satir("toplu yayın gerekiyorsa sonra baştan çalıştırılır")
 	return satirlar
 }
 

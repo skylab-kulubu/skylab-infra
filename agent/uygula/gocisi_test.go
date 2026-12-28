@@ -42,7 +42,7 @@ func (x *sahteIs) Hazirla(_ context.Context, _ politika.Urun, ozet string) error
 }
 
 func (x *sahteIs) bak(ne string) {
-	y, _, _ := x.d.k.YarimOku()
+	y, _, _ := x.d.yarimOku()
 	if x.d.yazdi(ne); y.Goc != gunluk.GocBasladi || y.Yon != gunluk.YonIleri {
 		x.d.t.Errorf("%s sırasında işaret %+v", ne, y)
 	}
@@ -398,7 +398,7 @@ func TestGocIsiAraya(t *testing.T) {
 				return
 			}
 			d.yazildi(t, sabitle+", göç işi")
-			if s.Donus != sunucu.DonusAraya || !strings.Contains(rapor.Ozet(d.satirlar), "ajan imaj alanının üstüne yazmadı") {
+			if s.Donus != sunucu.DonusAraya || !strings.Contains(rapor.Ozet(d.satirlar), "ajan başkasının yazdığı imaj alanının üstüne yazmadı") {
 				t.Errorf("dönüş %q\n%s", s.Donus, rapor.Ozet(d.satirlar))
 			}
 		})
