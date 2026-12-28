@@ -9,5 +9,5 @@ func (a *Ajan) farkTopla(ctx context.Context, islenen []int64) {
 		return
 	}
 	suren, err := a.Gunluk.Suren()
-	a.Fark.Tur(ctx, err != nil || len(islenen)+len(suren) > 0)
+	a.Fark.Tur(ctx, len(islenen) > 0, err != nil || len(suren) > 0)
 }

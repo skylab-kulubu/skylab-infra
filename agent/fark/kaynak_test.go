@@ -48,6 +48,7 @@ func TestMotorKaynagi(t *testing.T) {
 		{motor.Plan{Durdu: true, Kapali: true}, nil, Kapali},
 		{motor.Plan{Satirlar: satirlar}, nil, Fark},
 		{motor.Plan{Bos: true, Durdu: true, Satirlar: satirlar}, nil, Fark},
+		{motor.Plan{Bos: true, Satirlar: []rapor.Satir{{Sonuc: rapor.Gecti, Ileti: "değişiklik yok"}}}, nil, FarkYok},
 		{motor.Plan{}, errors.New("düştü"), Okunamadi},
 	} {
 		s, err := Motor(sahteMotor{plan: o.plan, hata: o.hata}, girdi, RabbitmqAcik).Bak(t.Context())
@@ -58,6 +59,21 @@ func TestMotorKaynagi(t *testing.T) {
 			!slices.Equal(s.Acik, []string{"tanımda olmayan kuyruk: 2", "kuyruk eklenir: deneme"})) {
 			t.Errorf("fark %+v", s)
 		}
+	}
+	// Canlıdan silinen servis girişini motor "bekliyor" diye yazar ve planı boş bırakır; liste değişince iz de değişir.
+	izler := map[string]bool{}
+	for _, bekleyen := range []string{"core (a)", "core (a), core (b)"} {
+		for _, bos := range []bool{true, false} {
+			s, err := Motor(sahteMotor{plan: motor.Plan{Bos: bos, Satirlar: []rapor.Satir{{Sonuc: rapor.Bekle, Ileti: "giriş bekliyor: " + bekleyen}}}},
+				girdi, RabbitmqAcik).Bak(t.Context())
+			if err != nil || s.Durum != Fark || len(s.Satirlar) != 1 || s.Acik != nil {
+				t.Errorf("bekleyen giriş: %+v %v", s, err)
+			}
+			izler[s.Iz] = true
+		}
+	}
+	if len(izler) != 4 {
+		t.Errorf("izler ayrışmıyor: %v", izler)
 	}
 	dusen := func(context.Context) (motor.Girdi, error) { return motor.Girdi{}, errors.New("GitHub yok") }
 	if _, err := Motor(sahteMotor{}, dusen, RabbitmqAcik).Bak(t.Context()); err == nil {
@@ -76,6 +92,17 @@ func TestTofuAcik(t *testing.T) {
 	} {
 		if a := TofuAcik(ileti); a != bek {
 			t.Errorf("%q → %q, beklenen %q", ileti, a, bek)
+		}
+	}
+}
+
+func TestRabbitmqAcik(t *testing.T) {
+	for ileti, acik := range map[string]bool{
+		"exchange eklenir: olaylar": true, "bağ silinir: a → b": true, "policy: x": true, "tanımda olmayan kuyruk: 2": true,
+		"exchange (a): servis girişinin yönetim etiketi var": false, "kuyruklar": false, "izin genişler: forms": false,
+	} {
+		if (RabbitmqAcik(ileti) == ileti) != acik || !acik && RabbitmqAcik(ileti) != "" {
+			t.Errorf("%q → %q", ileti, RabbitmqAcik(ileti))
 		}
 	}
 }
