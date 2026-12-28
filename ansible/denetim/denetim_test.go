@@ -19,6 +19,14 @@ const sablonGorevi = `- name: Dosya konur
     mode: "0644"
 `
 
+// okumaGorevi, kurallara uyan bir okuma görevidir.
+const okumaGorevi = `- name: Dosya okunur
+  ansible.builtin.slurp:
+    src: /etc/dokploy/traefik/dynamic/a.yml
+  register: traefik_okunan
+  no_log: true
+`
+
 // kur deponun gerçek ansible/ dizinini kopyalar ve üzerine verilen dosyaları yazar.
 func kur(t *testing.T, dosyalar map[string]string) string {
 	t.Helper()
@@ -62,10 +70,11 @@ func TestIzinliYazim(t *testing.T) {
 		"yolda basename'li değişken": {
 			gorevDosyasi:                        strings.Replace(sablonGorevi, "/etc/dokploy/traefik/dynamic/a.yml", `"/etc/dokploy/traefik/dynamic/{{ item.ad | basename }}.yml"`, 1),
 			"roller/traefik/templates/a.yml.j2": "a: 1\n"},
+		"okuma görevi":                 {gorevDosyasi: okumaGorevi},
 		"üyelik sorusu no_log istemez": {gorevDosyasi: "- name: Ad var mı\n  ansible.builtin.assert:\n    that: item in depo_disi\n"},
 		"okunan dosyanın çözülmesi":    {gorevDosyasi: "- name: A\n  ansible.builtin.assert:\n    that: (traefik_x | b64decode | from_yaml) | length > 0\n"},
 		"makro": {gorevDosyasi: sablonGorevi,
-			"roller/traefik/templates/a.yml.j2": "{% macro makro_a(x) %}\nb: {{ x }}\n{% endmacro %}\n{{ makro_a(1) }}\n"},
+			"roller/traefik/templates/a.yml.j2": "{% macro makro_a(x) %}\n  b: {{ x }}\n{% endmacro %}\na:\n{{ makro_a(1) }}\n"},
 		"belge adresi, döngü, yerel geliştirme kökeni": {"envanter/group_vars/all/on_kosul.yml": "on_kosul:\n  - 192.0.2.0/24\n" +
 			"  - 2001:db8::/32\n  - 127.0.0.1\n  - ^http://(localhost|127\\.0\\.0\\.1)(:[0-9]{1,5})?$\n  - https://yildizskylab.com\n"},
 	}
@@ -195,6 +204,30 @@ func TestYasaklar(t *testing.T) {
 		{"gizli değerden türetme", KuralGizli, deger("on_kosul: \"{{ depo_disi.x }}\"\n")},
 		{"gizli değeri depoda tanımlama", KuralAnahtar, deger("depo_disi: {}\n")},
 		{"bağlantı değişkeni", KuralAnahtar, deger("ansible_connection: ssh\n")},
+
+		{"okunan dosya çıktıya girer", KuralGizli, gorev(strings.Replace(okumaGorevi, "  no_log: true\n", "", 1))},
+		{"okunan dosyanın adı izlenmez", KuralGizli, gorev(strings.Replace(okumaGorevi, "traefik_okunan", "traefik_x", 1))},
+		{"okunan içerik başka görevde no_log'suz", KuralGizli, gorev("- name: A\n  ansible.builtin.assert:\n    that: false\n    fail_msg: \"{{ traefik_okunan.results }}\"\n")},
+		{"okunan içerik varsayılana taşınır", KuralGizli, deger("on_kosul: \"{{ traefik_okunan.content }}\"\n")},
+		{"okunan içerik şablonda", KuralGizli, sablon("a: {{ traefik_okunan.content }}\n")},
+		{"başka dosyayı okuma", KuralYol, gorev(strings.Replace(okumaGorevi, "/etc/dokploy/traefik/dynamic/a.yml", "/etc/skylab-infra/ansible/depo-disi.yml", 1))},
+		{"uzantısız değişkenle okuma", KuralYol, gorev(strings.Replace(okumaGorevi, "dynamic/a.yml", "dynamic/{{ item | basename }}", 1))},
+		{"başka dizini listeleme", KuralYol, gorev("- name: A\n  ansible.builtin.find:\n    paths: /etc/skylab-infra/ansible\n")},
+		{"set_fact ile Ansible değişkeni", KuralAnahtar, gorev("- name: A\n  ansible.builtin.set_fact:\n    ansible_python_interpreter: x\n")},
+		{"set_fact ile gizli değeri taşıma", KuralGizli, gorev("- name: A\n  ansible.builtin.set_fact:\n    traefik_x: \"{{ depo_disi.x }}\"\n  no_log: true\n")},
+
+		{"boş eşleme", KuralBolum, sablon("http:\n  routers: {}\n  middlewares:\n    a:\n      b: 1\n")},
+		{"null bölüm", KuralBolum, sablon("http:\n  routers: null\n")},
+		{"değersiz bölüm", KuralBolum, sablon("http:\n  routers:\n  middlewares:\n    a:\n      b: 1\n")},
+		{"dosya sonunda bölüm", KuralBolum, sablon("http:\n  routers:\n  # yorum\n")},
+		{"döngüyle dolan bölüm", KuralBolum, sablon("http:\n  routers:\n{% for r in x %}\n    a:\n{% endfor %}\n")},
+		{"derinde boş eşleme", KuralBolum, sablon("http:\n  middlewares:\n    a:\n      headers: {}\n")},
+		{"derinde değersiz anahtar", KuralBolum, sablon("http:\n  middlewares:\n    a:\n      headers:\n    b:\n      c: 1\n")},
+		{"üst düzeyde boş tls", KuralBolum, sablon("tls: {}\n")},
+		{"koşulla dolan bölüm", KuralBolum, sablon("http:\n  middlewares:\n    a:\n      headers:\n{% if x %}\n        b: 1\n{% endif %}\n")},
+		{"liste öğesinde boş eşleme", KuralBolum, sablon("a:\n  - b: {}\n")},
+		{"tek satırda iç içe boş eşleme", KuralBolum, sablon("a: {b: {}}\n")},
+		{"koşulla başlayan makro", KuralBolum, sablon("{% macro makro_m(x) %}\n{% if x %}\n      a: 1\n{% endif %}\n{% endmacro %}\nb:\n{{ makro_m(1) }}\n")},
 
 		{"tekrar eden anahtar", KuralYaml, deger("on_kosul: 1\non_kosul: 2\n")},
 		{"YAML bağlantısı", KuralYaml, deger("on_kosul: &x 1\non_kosul_b: *x\n")},

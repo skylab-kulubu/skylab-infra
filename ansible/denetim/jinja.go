@@ -12,9 +12,9 @@ import (
 // Kurallar metnin tamamına uygulanır; ifadenin nerede bittiği aranmaz, çünkü tırnak içindeki "}}" yanıltabilir. Bu
 // yüzden şablonların düz metninde de parantez ve boru kullanılmaz.
 var (
-	izinliSuzgecler = []string{"b64decode", "basename", "default", "from_yaml", "join", "length", "map", "reject",
-		"rejectattr", "select", "selectattr", "sort", "trim"}
-	izinliSinamalar = []string{"defined", "eq", "match", "search"}
+	izinliSuzgecler = []string{"b64decode", "basename", "default", "first", "from_yaml", "join", "length", "map",
+		"reject", "rejectattr", "select", "selectattr", "sort", "splitext", "trim"}
+	izinliSinamalar = []string{"defined", "eq", "mapping", "match", "none", "search", "sequence", "string"}
 	izinliDeyimler  = []string{"for", "endfor", "if", "elif", "else", "endif", "macro", "endmacro"}
 	// islecler adından sonra "(" gelebilen sözcüklerdir; çağrı değildir.
 	islecler = []string{"and", "or", "not", "in", "is", "if", "elif", "else"}

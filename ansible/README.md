@@ -8,6 +8,8 @@ hiçbir iş akışı sunucuya bağlanmaz ve hiçbir yer bu ayarları uygulamaz.
 | `sunucu.yml` | Tek oyun; rollerin sırası |
 | `envanter/` | Tek makine, yerel bağlantı; herkese açık değerler `group_vars/all/` altında |
 | `roller/on_kosul/` | Depo dışı değer dosyasını denetler ve yükler; koşul tutmazsa hiçbir rol koşmaz |
+| `roller/traefik/` | Traefik'in dinamik dosyaları: CORS listeleri ve köken kilidi |
+| `deneme/` | CI'ın deneme kabı için örnek değerler; sunucuda okunmaz |
 | `denetim/` | Güvenlik kuralları (Go) |
 | `gereksinimler.txt`, `lint/` | Özetle sabit Python paketleri; `ci/ansible.sh kilitle` üretir |
 | `koleksiyonlar.liste` | Commit'le sabit koleksiyonlar |
@@ -34,6 +36,18 @@ Jinja kuralları metnin tamamına bakar. Bu yüzden şablonların yorumlarında 
 `makro_` ile başlar. `when` ve `that` içinde `{{ }}` ve ters bölü olmaz; `from_yaml` yalnız `b64decode`'un hemen ardından
 gelir.
 
+## Traefik
+
+- Hedef: her yönlendirme kendi ortamının listesini kullanır (`cors-production`, `cors-sandbox`). `cors-pub` iki ortamın
+  ortak listesidir. Listeleri yönlendirmelere bağlamak bu rolün işi değildir.
+- Yerel geliştirme kökenleri (`http://localhost` ve `http://127.0.0.1`, her port) yalnız `cors-sandbox`'tadır. Bu listeye
+  çerez izni (`accessControlAllowCredentials`) verilmez.
+- `traefik_cors_ice_aktarildi` doğru yapılana kadar `cors.yml` yazılmaz, yalnız karşılaştırılır.
+- Traefik, bir dosyada `routers: {}` ya da `headers: ""` gibi boş bir bölüm görünce bütün dinamik dosyaları birden bırakır.
+  Güvenlik denetimi şablonlarda, rol de dizindeki bütün dosyalarda bunu arar; boş kalabilen yerler rolün
+  `defaults/main.yml` dosyasındadır. Başka hatalara, örneğin sayı beklenen yerdeki metne, bakmaz. Dizinde alt dizin,
+  `.toml`, `.yaml` ya da sembolik bağlantı varsa rol durur; onları denetleyemez.
+
 ## Ajan için sözleşme
 
 Ansible'ı sunucuda çalıştıran motor henüz yok. Yazılırken şunlara uyar:
@@ -55,6 +69,11 @@ Ansible'ı sunucuda çalıştıran motor henüz yok. Yazılırken şunlara uyar:
   kurallarını gevşetemez. İzin listesi genişleyince yeni liste ancak ajanın yeni sürümüyle geçerli olur.
 - **Düşen görev plan hatasıdır.** Çıkış kodu 0 değilse ya da bir görev düştüyse plan yoktur; o ana kadarki farklar plan
   diye gösterilmez.
+- **Planın içeriği.** Çıktı `ansible.posix.json` biçimindedir. Plan yalnız `changed` görünen görevlerin adı, değişen
+  öğeleri ve `diff` içindeki `before` ile `after` metinlerinden kurulur. Başka alan girmez: dosya zamanları, dizin listesi ve
+  geçici dosya yolları kendiliğinden değişir. `ci/ansible-kap.sh` aynı durumda iki planın aynı olduğunu sınar.
+- **Uygulama kipinin ön koşulu.** `traefik_cors_ice_aktarildi` doğru yapılmadan motor uygulama kipinde açılmaz: `cors.yml`
+  planda görünür ama yazılmaz, yani uygulanan plandan farklı olur.
 - **Fark metni sunucuda kalır.** Dışarıya yalnız değişen görevlerin adı ve sayısı çıkar.
 - **Plan özeti.** Plana `depo-disi.yml` dosyasının SHA-256'sı ve kurulu araçların sürümü (`gereksinimler.txt` ve
   `koleksiyonlar.liste` özetleri) de girer. `no_log` depo dışı değerin değişimini çıktıda göstermez; araç sürümü de aynı

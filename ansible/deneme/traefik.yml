@@ -1,0 +1,21 @@
+---
+# Yalnız CI denemesi: her CORS orta katmanına bir yönlendirme. Ön-isteği orta katman cevaplar; arkadaki servis yoktur.
+http:
+  routers:
+    ortak:
+      rule: Host(`ortak.example`)
+      service: yok
+      middlewares: [cors-pub]
+    production:
+      rule: Host(`production.example`)
+      service: yok
+      middlewares: [cors-production]
+    sandbox:
+      rule: Host(`sandbox.example`)
+      service: yok
+      middlewares: [cors-sandbox]
+  services:
+    yok:
+      loadBalancer:
+        servers:
+          - url: http://127.0.0.1:9
