@@ -173,7 +173,7 @@ func gorevSenaryo() *senaryo {
 	s.plan = map[string]any{
 		"surum": 1, "tur": "gorev", "ortam": "production-config", "kosu": kosuNo, "deneme": 1, "kaynak_commit": sha,
 		"ajan_surumu": ajanSurumu, "olusturma": z(4), "son_gecerlilik": saat0.Add(2 * time.Hour).Format(time.RFC3339),
-		"gorev": map[string]any{"ad": "olgu"},
+		"gorev": map[string]any{"ad": "olgu", "ozet": strings.Repeat("c", 64)},
 	}
 	return s
 }

@@ -44,3 +44,13 @@ func TestSaglayiciDogrulamaYolu(t *testing.T) {
 		}
 	}
 }
+
+// Dokploy'a yazma ayrı bir adımla açılır. Bu test, listenin başka bir değişikliğin içinde fark edilmeden açılmasını
+// önler; yazma açılırken burası da bilerek değişir.
+func TestDokployYazmaKapali(t *testing.T) {
+	for _, k := range Kokler {
+		if len(k.DokployYazma) != 0 {
+			t.Errorf("%s: yazma uçları açık: %v", k.Ad, k.DokployYazma)
+		}
+	}
+}

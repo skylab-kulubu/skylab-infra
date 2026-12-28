@@ -105,7 +105,7 @@ func (s Saglayici) Adres(p Platform) string { return fmt.Sprintf(s.AdresBicimi, 
 // Dokploy sağlayıcısı: topluluk sağlayıcısının (ahmedali6/terraform-provider-dokploy) kulübün çatalındaki sürümü.
 // Asıl projenin 0.8.0 sürümü var olan uygulamaları sıfır farkla içe aktaramıyor; çatalın skylab dalı hem bunun hem
 // yazma yolunun düzeltmelerini taşır. Yazma yolu yalnız sahte bir Dokploy'a karşı sınandı: ilk gerçek yazma sandbox'ta
-// yapılır, o zamana dek Kokler'de hiçbir kaynak türü izinli değildir.
+// yapılır, o zamana dek Kokler'de yazma uçları kapalıdır.
 //
 // OpenTofu kayıt defterinde yok: sürüm dosyaları çatalın GitHub sürümlerinden alınır ve özet listesi GitHub artifact
 // attestation ile (çatalın sürüm iş akışı, skylab dalı, aşağıdaki commit) doğrulanır; özetler burada ve CI'da sabittir.
@@ -198,10 +198,12 @@ const TransitYolu = "transit/prod"
 
 // Kokler depodaki kök modüllerdir.
 var Kokler = []Kok{
-	// Dokploy kökünde bugün hiçbir tür izinli değil: hangi kaynakların yönetileceği sağlayıcı değerlendirmesinden sonra
-	// karara bağlanır.
+	// Dokploy kökünde bugün yalnız uygulama türü ve onun okuma uçları açık. Yazma uçları bilerek kapalı: ajan içe
+	// aktarmadan başka bir şey içeren planı uygulamaz, vekil de yazma isteğini geçirmez.
 	{Ad: "dokploy", Dizin: "tofu/dokploy", Saglayicilar: []string{"skylab-kulubu/dokploy"}, TransitAnahtari: "tofu-dokploy",
-		Kimlikler: []Kimlik{KimlikDokploy}},
+		Kimlikler:     []Kimlik{KimlikDokploy},
+		KaynakTurleri: []string{"dokploy_application"},
+		DokployOkuma:  []string{"application.one", "application.readTraefikConfig"}},
 }
 
 // ModulDizini köklerin kullanabileceği paylaşılan modüllerin dizinidir. tofu/ altında kök ve modül dizini dışında

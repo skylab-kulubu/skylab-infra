@@ -133,6 +133,30 @@ func veriSilinmez(rc map[string]any, eylemler []string) error {
 	return fmt.Errorf("plan reddedildi: %s %s silinecekti, verisi de giderdi", tur, ad)
 }
 
+// saglayiciyaYazar normal planda sağlayıcıya yazma isteği gönderecek bir değişiklik olup olmadığını söyler. İçe aktarma
+// ("no-op"), okuma ve yönetimden çıkarma ("forget") yalnız state'e yazar; yerleşik terraform_data'nın sağlayıcısı yoktur.
+// Tanınmayan eylem yazma sayılır.
+func saglayiciyaYazar(ham []byte) (bool, error) {
+	var p struct {
+		Kaynaklar []struct {
+			Tur      string   `json:"type"`
+			Eylemler []string `json:"actions"`
+		} `json:"resource_changes"`
+	}
+	if err := json.Unmarshal(ham, &p); err != nil {
+		return false, errors.New("normal plan çözülemedi")
+	}
+	for _, k := range p.Kaynaklar {
+		if k.Tur == "terraform_data" {
+			continue
+		}
+		if len(k.Eylemler) == 0 || slices.ContainsFunc(k.Eylemler, func(e string) bool { return e != "no-op" && e != "read" && e != "forget" }) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // sayiliCoz JSON'u sayıları metin olarak koruyarak çözer: büyük tamsayılar ondalığa yuvarlanıp farklı iki değer aynı
 // özete düşmesin.
 func sayiliCoz(b []byte, v any) error {

@@ -6,9 +6,14 @@ ile gelir, main'e birleşince sunucudaki yayın ajanı planı (ne değişecek) h
 Uygulamadan sonra plan boş olmalı. Akış: `.github/workflows/ayar-uygula.yml`; ajan tarafı: `agent/motor/tofu`.
 Ajan bugün gölge kipte: planı sunucuda hesaplar ve günlüğe yazar, uygulamaz; uygulama canlı kiple açılır.
 
-Bugün `tofu/dokploy` boştur: hiçbir Dokploy kaynağı yönetilmiyor. Topluluk sağlayıcısının 0.8.0 sürümü var olan
-uygulamaları sıfır farkla içe aktaramadığı için kulübün çatalı kullanılır. Çatalın bugünkü sürümü içe aktarma ve ölçüm
-içindir; yazmaya açılmadan önce sağlayıcının yazma yolundaki eksikler giderilir.
+Bugün `tofu/dokploy` tek bir kaynak taşır: sandbox'taki `skymail-frontend`. Yalnız içe aktarılır, henüz hiçbir ortamda
+uygulanmadı. Yazma uçları kapalıdır: ajan, içe aktarmadan başka bir şey içeren planı uygulamaz ve vekili Dokploy'a yazma
+isteği geçirmez. Topluluk sağlayıcısının 0.8.0 sürümü var olan uygulamaları sıfır farkla içe aktaramadığı için kulübün
+çatalı kullanılır.
+
+**Ajanın yeni sürümü çıkarken ya da ajan bir yayını yürütürken `tofu/**` değişikliği birleştirilmez.** Birleştirme hemen
+bir plan kaydı açar; kayıt, o an kurulu olan ajanın gömülü kurallarıyla okunur ve süren işin arasına girer. Önce ajan
+sürümü sunucuya kurulur ve süren yayın biter, sonra ayar PR'ı birleşir.
 
 ## Kök modüller
 
@@ -45,7 +50,8 @@ Paylaşılan modüller yalnız `tofu/moduller/<ad>` altında olur ve yerel yolda
 - Sağlayıcı ayarında yalnız ajanın tanıdığı öznitelikler olur ve her biri tam olarak ajanın verdiği değişkendir
   (`host = var.dokploy_adresi`; ifade, işlev ya da sabit değer yok). Bu değişkenler `sensitive = true` ve
   `ephemeral = true`: plan ve state dosyasına girmez.
-- Kaynak ve veri kaynağı türleri kök başına ajanın listesinden; Dokploy kökünde bugün hiçbir tür izinli değil.
+- Kaynak ve veri kaynağı türleri kök başına ajanın listesinden; Dokploy kökünde bugün yalnız
+  `dokploy_application` izinli.
 - Veritabanı kaynakları (Postgres, Redis, MySQL, MariaDB, Mongo) ile proje ve kuruluş (`dokploy_project`,
   `dokploy_organization`; silinince içindeki veritabanları da gider) `lifecycle { prevent_destroy = true }` taşır: silip
   yeniden kurmayı içeren bir plan verisini de götürürdü. Kaynağın bloğu bütünüyle silinirse bu koruma da gider; bu
@@ -63,7 +69,10 @@ Paylaşılan modüller yalnız `tofu/moduller/<ad>` altında olur ve yerel yolda
   yol, `..` ve değişkenli yol;
   uzak modül kaynağı.
 - Public depoya yazılmayan değerler (köken adresi, IP aralığı, kişi e-postası gibi) `sensitive` değişkendir; değeri
-  sunucudaki yerel değişken dosyasında durur.
+  sunucudaki yerel değişken dosyasında durur (`/etc/skylab-infra/yerel.tfvars`). Dokploy kimlikleri de böyledir: `import`
+  bloğunun `id` alanı ile Dokploy kaynaklarının ve modül çağrılarının `…_id`, `…_ids` alanları düz yazılamaz, `var.<ad>`
+  olur; belgede ve yorumda da kimlik bulunmaz. Dosyada değeri olmayan
+  değişken varken plan düşer.
 
 ## Yerelde denetim
 
