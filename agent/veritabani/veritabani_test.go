@@ -105,13 +105,17 @@ func TestSatirKaydi(t *testing.T) {
 			t.Errorf("sorguda %q var: %s", d.sorgudaYok, s.girdi)
 		}
 	}
+	var cokGoc strings.Builder
+	for n := range enCokGoc + 1 {
+		fmt.Fprintf(&cokGoc, "%d\n", 20261226000000+n)
+	}
 	for _, d := range []struct {
 		v     politika.Veritabani
 		yanit string
 	}{
 		{core, ""}, {core, "\n"}, {core, "x\n20261226330000\n"}, {core, "0\n0010\n"}, {core, "0\n-2026122633000\n"}, {core, "0\n20261226330000\n20261226330000\n"},
 		{core, "0\n0010_account.sql\n"}, {hesap, "0\n0010_bir.sql\n0010_iki.sql\n"}, {hesap, "0\n20261226330000\n"}, {hesap, "0\n0011.verify.sql\n"},
-		{hesap, "0\nverify/0011.verify.sql\n"}, {hesap, "0\n0010\n"}, {core, "0\n" + strings.Repeat("20261226330000\n", enCokGoc+1)},
+		{hesap, "0\nverify/0011.verify.sql\n"}, {hesap, "0\n0010\n"}, {core, "0\n" + cokGoc.String()},
 	} {
 		if k, err := (&sahte{cikti: d.yanit}).istemci().GocKaydi(t.Context(), d.v); err == nil {
 			t.Errorf("%.60q kabul edildi: %+v", d.yanit, k)
@@ -126,6 +130,9 @@ func TestSatirKaydi(t *testing.T) {
 }
 
 func TestGocKaydiAnlami(t *testing.T) {
+	if iki := (GocKaydi{Surum: "3", Uygulanan: []string{"2", "3"}}); iki.Iz() == (GocKaydi{Surum: "3", Uygulanan: []string{"1", "3"}}).Iz() || (GocKaydi{Surum: "3", Kirli: true}).Iz() != "3" {
+		t.Error(iki.Iz())
+	}
 	tek, cok := GocKaydi{Surum: "3"}, GocKaydi{Surum: "3", Uygulanan: []string{"1", "3"}}
 	for s, bek := range map[string][4]bool{"1": {true, true, false, true}, "2": {true, false, false, false}, "3": {true, true, true, true}, "4": {}} {
 		if g := [4]bool{tek.Uygulandi(s), cok.Uygulandi(s), tek.Yazili(s), cok.Yazili(s)}; g != bek {

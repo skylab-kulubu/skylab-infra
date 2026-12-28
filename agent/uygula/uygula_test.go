@@ -255,7 +255,7 @@ func (d *dunya) kosPlan(u politika.Urun, p plan.Urun) (s Sonuc, oldu_ bool) {
 			return nil
 		}}
 	if d.goc != nil {
-		y.Denetci.Goc = &sunucu.GocKaynaklari{Veritabani: d.goc, Dokploy: d.goc, Docker: d.goc, BosAlan: func(string) (int64, error) { return 1 << 40, nil },
+		y.Denetci.Goc = &sunucu.GocKaynaklari{Veritabani: d.goc, Dokploy: d.goc, Docker: d.goc, GocIsi: d.goc, BosAlan: func(string) (int64, error) { return 1 << 40, nil },
 			DokumHazir: func() error { return nil }}
 	}
 	defer func() {

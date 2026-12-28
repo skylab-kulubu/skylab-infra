@@ -55,6 +55,9 @@ func TestAcilistaDusenGoc(t *testing.T) {
 		"ilki geçti, düştü":   {[]acilisOlayi{{0, eski, veritabani.Indeksler{}, false}, {25 * saniye, ilk, veritabani.Indeksler{}, false}}, Yarim, "göç " + sonGoc + " uygulanamadı", 3 * time.Minute, 0},
 		"indeks kaldı":        {[]acilisOlayi{{0, eski, yarim, false}}, Yarim, "kayıt ilerlemiyor, tamamlanmamış indeks kaldı", 3 * time.Minute, 0},
 		"ikinci deneme geçti": {[]acilisOlayi{{0, kilitli(eski), veritabani.Indeksler{}, false}, {15 * saniye, eski, veritabani.Indeksler{}, false}, {35 * saniye, kilitli(eski), veritabani.Indeksler{}, false}, {55 * saniye, tam, veritabani.Indeksler{}, true}}, Yayinda, "", time.Hour, 0},
+		"her deneme kilidi alıyor": {[]acilisOlayi{{0, kilitli(eski), veritabani.Indeksler{}, false}, {15 * saniye, eski, veritabani.Indeksler{}, false}, {35 * saniye, kilitli(eski), veritabani.Indeksler{}, false},
+			{45 * saniye, eski, veritabani.Indeksler{}, false}, {65 * saniye, kilitli(eski), veritabani.Indeksler{}, false}, {75 * saniye, tam, veritabani.Indeksler{}, true}}, Yayinda, "", time.Hour, 0},
+		"her deneme bir göç uyguluyor": {[]acilisOlayi{{0, kilitli(eski), veritabani.Indeksler{}, false}, {15 * saniye, eski, veritabani.Indeksler{}, false}, {35 * saniye, ilk, veritabani.Indeksler{}, false}, {55 * saniye, tam, veritabani.Indeksler{}, true}}, Yayinda, "", time.Hour, 0},
 		// Hiçbir göç izi yok: imaj daha açılmamış olabilir, süre son emniyettir.
 		"başlamadı": {[]acilisOlayi{{0, eski, veritabani.Indeksler{}, false}}, Yarim, "görevler süresinde", time.Hour, 10 * time.Minute},
 	} {

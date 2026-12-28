@@ -3,6 +3,7 @@ package ajan
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/skylab-kulubu/skylab-infra/agent/gocisi"
 	"github.com/skylab-kulubu/skylab-infra/agent/politika"
@@ -53,17 +54,25 @@ func (g gocIsi) Kos(ctx context.Context, u politika.Urun, ozet string) error {
 	return &gocisi.Hata{Neden: "göç işinden sonra veritabanının rolleri denetlenemedi", Belirsiz: true}
 }
 
-// Topla ajan iş sürerken durduysa koşan aynı kabın bitmesini bekler, sonra girişi kapatır.
+// Topla ajan iş sürerken durduysa koşan aynı kabın bitmesini bekler, sonra girişi kapatır. Ajan bu sırada yeniden duruyorsa
+// koşan kabın girişine dokunmaz, onu sonraki açılış kapatır; kap bitmişse giriş yine de kapanır.
 func (g gocIsi) Topla(ctx context.Context, u politika.Urun) error {
 	is := g.k.Topla(ctx, u)
 	if ctx.Err() != nil {
-		return ctx.Err() // kap koşuyor olabilir: giriş onun, sonraki açılışta kapatılır
+		bak, iptal := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer iptal()
+		if g.a.gocKosuyor(bak, u.Ad) != "" {
+			return ctx.Err()
+		}
 	}
 	if err := g.a.Sahip.SahipGirisiniKapat(ctx, u.Ad); err != nil {
 		g.a.kapatilamadi(ctx, u.Ad, err)
 		if is == nil {
 			is = &gocisi.Hata{Neden: "sahip girişi kapatılamadı", Belirsiz: true}
 		}
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
 	}
 	return is
 }

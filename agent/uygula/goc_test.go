@@ -61,6 +61,7 @@ func (v *vt) OrtamdaMi(context.Context, string, string, string, bool) (bool, err
 }
 func (v *vt) SaglikPayi(context.Context, string) (time.Duration, error) { return time.Minute, nil }
 func (v *vt) KokDizin(context.Context) (string, error)                  { return "/", nil }
+func (v *vt) Uygun(context.Context, politika.Urun) error                { return nil }
 
 // goclu veritabanı olan bir ürün ve planıdır.
 func goclu(d *dunya, yeni ...string) (politika.Urun, plan.Urun) {

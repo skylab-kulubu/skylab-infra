@@ -679,6 +679,8 @@ const (
 	DonusUlasilmaz
 	// DonusGoc: göç işi tutmadı, yeni imaj hiç dağıtılmadı; önceki imaj zaten koşuyor.
 	DonusGoc
+	// DonusAraya: göç işinden sonra ürün ajanın bıraktığı gibi değildi ya da okunamadı. Ajan ne yazdı ne dağıttı.
+	DonusAraya
 )
 
 func (d Donus) String() string {
@@ -693,6 +695,8 @@ func (d Donus) String() string {
 		return "görevler sağlıklı ama siteye dışarıdan bağlanılamıyor; eski imaj da aynı kesintinin arkasında kalırdı"
 	case DonusGoc:
 		return "göç işi tamamlanmadı; yeni imaj dağıtılmadı, önceki imaj koşuyor"
+	case DonusAraya:
+		return "göç işi sürerken araya başka bir yayın girmiş ya da ürün okunamadı; ajan dağıtmadı"
 	}
 	return "ajan yayını nerede bıraktığını okuyamadı"
 }
@@ -742,7 +746,7 @@ func GeriAlma(u politika.Urun, p plan.Urun, kayit *veritabani.GocKaydi) (otomati
 	if !semaAyni {
 		satir("göç kaydı (%s) son okumada: %s", kayitTablosu(u), gocOzeti(kayit))
 		if u.Veritabani.Kayit.SatirBasina() {
-			satir("önce göç kaydına bakılır: düşen göç kayda yazılmaz, onarım istemez; yarım kalan indeksi varsa o temizlenir")
+			satir("önce göç kaydına bakılır: düşen göç kayda yazılmaz, onarım istemez; yarım kalan indeks önceki imaja dönülmeden düşürülmez")
 			if u.Veritabani.Duzen != politika.GocAyriIs {
 				satir("adımlar aynı gün, gece sır yenilemesinden önce biter: yenileme servisi yeniden başlatır, düşen göç yeniden denenir")
 			}
@@ -780,7 +784,7 @@ func GocDurdu(u politika.Urun, kayit *veritabani.GocKaydi) (satirlar []rapor.Sat
 	satir("elle: %s", DonusGoc)
 	satir("göç kaydı (%s) son okumada: %s", kayitTablosu(u), gocOzeti(kayit))
 	if u.Veritabani.Kayit.SatirBasina() {
-		satir("düşen göç kayda yazılmaz, onarım istemez; yarım kalan indeksi varsa sonraki yayından önce temizlenir")
+		satir("düşen göç kayda yazılmaz, onarım istemez; yarım kalan indeks varsa nedeni anlaşılmadan düşürülmez")
 	} else {
 		satir("dirty ise kayıt ürün deposundaki göç belgesine göre onarılır; onarım aynı gün, gece sır yenilemesinden önce biter")
 	}
@@ -794,6 +798,18 @@ func kayitTablosu(u politika.Urun) string {
 		return ad
 	}
 	return "ürünün kendi tablosu"
+}
+
+// ArayaGirdi göç işi sürerken araya başka bir yayının girdiği (ya da ajanın ürünü okuyamadığı) yayının raporundaki
+// adımlardır: neyin koştuğunu o yayını yapan bilir.
+func ArayaGirdi(u politika.Urun) (satirlar []rapor.Satir) {
+	satir := func(ileti string) {
+		satirlar = append(satirlar, rapor.Yeni("geri-alma", u.Ad, rapor.Bilgi, ileti))
+	}
+	satir(fmt.Sprintf("elle: %s", DonusAraya))
+	satir("ajan imaj alanının üstüne yazmadı; o yayını yapan bitirir ya da alanı yayın öncesi özete döndürür")
+	satir("göçler geri alınmaz, down koşulmaz; toplu yayın gerekiyorsa sonra baştan çalıştırılır")
+	return satirlar
 }
 
 // GitHubIz ürün deposunun production dalının başındaki commit'in konusunu GitHub'dan kimliksiz okur (ürün depoları

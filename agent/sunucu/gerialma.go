@@ -42,6 +42,7 @@ func (d *Denetci) GeriAlmaKomutlari(ctx context.Context, u politika.Urun, p plan
 		yaz("   Site (beklenen yanıt: %d):", u.SaglikKod)
 		yaz("     curl -sS -o /dev/null -w '%%{http_code}\\n' '%s'", u.Saglik)
 	}
+	yarimIndeks := d.yarimIndeks(ctx, u, p)
 	const kapanma = "3) KAYDIN KAPANMASI (kapanmadan yeni bir yayın başlamaz)"
 	switch donus {
 	case DonusVar:
@@ -56,6 +57,14 @@ func (d *Denetci) GeriAlmaKomutlari(ctx context.Context, u politika.Urun, p plan
 			yaz("   Önceki imajın yeni şemayla açılıp açılmadığı doğrulanmadı: önce ürün deposundaki göç belgesine bakılır.")
 		}
 		denetim(p.OncekiOzet)
+		if len(yarimIndeks) > 0 && u.Veritabani.Kayit == politika.KayitSurumSatiri {
+			yaz("   Yarım kalan indeks: ancak koşan görevlerin hepsi önceki özetteyken yeniden sorulur, o zaman göçü yeniden deneyen yoktur:")
+			yaz("   %s", sqlKomutu(u.Veritabani.Ad, yarimIndeksSorgusu))
+			yaz("   Yanıtta adı yoksa geçerlidir, düşürülmez. Varsa düşürülür, yoksa sonraki yayın kapıda durur (beklenen yanıt: DROP INDEX):")
+			for _, ad := range yarimIndeks {
+				yaz("   %s", sqlKomutu(u.Veritabani.Ad, "DROP INDEX CONCURRENTLY IF EXISTS "+ad+";"))
+			}
+		}
 		yaz("")
 		yaz(kapanma)
 		kapan("geri-donuldu")
@@ -78,6 +87,16 @@ func (d *Denetci) GeriAlmaKomutlari(ctx context.Context, u politika.Urun, p plan
 		yaz(kapanma)
 		kapan("geri-donuldu")
 		yaz("   Göçler geri alınmaz. Düzeltme main'e girer ve yeni bir toplu yayınla çıkar; kalan göçleri o yayın uygular.")
+	case DonusAraya:
+		yaz("2) ARAYA BAŞKA BİR YAYIN GİRMİŞ OLABİLİR, DAĞITIM YOK")
+		yaz("   Göçler dağıtımdan önce uygulanıyordu. Ajan yeni imajı dağıtmadı, imaj alanının üstüne yazmadı. Bıraktığı değer:")
+		yaz("     %s@%s", u.Imaj, p.OncekiOzet)
+		yaz("   Dokploy, %s, Docker Image alanı başkaysa onu yapan yayınını bitirir, üstüne yazılmaz. Aynıysa Deploy'a basılmaz.", u.Ad)
+		denetim("o yayının özeti, alan değişmediyse " + p.OncekiOzet)
+		yaz("")
+		yaz(kapanma)
+		kapan("geri-donuldu")
+		yaz("   Göçler geri alınmaz. Bu yayın hâlâ gerekiyorsa toplu yayın baştan çalıştırılır; uygulanmış göç yeniden koşmaz.")
 	default:
 		yaz("2) İMAJ ALANINA DOKUNULMAZ")
 		yaz("   Neden: %s.", donus)
@@ -184,6 +203,24 @@ func (d *Denetci) onarim(ctx context.Context, u politika.Urun, p plan.Urun) []st
 	return l
 }
 
+const yarimIndeksSorgusu = "SELECT indexrelid::regclass FROM pg_index WHERE NOT indisvalid;"
+
+// yarimIndeks yayının uygulanmamış göçü varken duran tamamlanmamış indekslerdir; okunamazsa boş.
+func (d *Denetci) yarimIndeks(ctx context.Context, u politika.Urun, p plan.Urun) []string {
+	k, err := d.GocKaydi(ctx, u)
+	if err != nil || k == nil || p.Gocler == nil || !u.Veritabani.Kayit.SatirBasina() {
+		return nil
+	}
+	if kalan, err := p.Gocler.Kalan(k.Surum, k.Uygulanan); err != nil || len(kalan) == 0 {
+		return nil
+	}
+	x, err := d.Goc.Veritabani.Indeksler(ctx, u.Veritabani.Ad)
+	if err != nil {
+		return nil
+	}
+	return x.Gecersiz
+}
+
 // satirOnarimi göç başına satır tutan araçta yapılacaklardır. O araçta düşen göçün kaydı olmaz ve kayıt elle değiştirilmez:
 // Postgres göçün işlemini geri alır, araç onu bir sonraki koşusunda baştan dener. Geride yalnız işlem dışında kurulan bir
 // indeksin tamamlanmamış hali kalabilir.
@@ -226,8 +263,15 @@ func (d *Denetci) satirOnarimi(ctx context.Context, u politika.Urun, p plan.Urun
 		return sor(fmt.Sprintf("Göç %s kayıtta yok ama nesneleri yerinde: araç kaydı yazamadan kesilmiş olabilir.", ilk.Surum))
 	}
 	l := []string{fmt.Sprintf("Yayının uygulanmamış göçü: %d, ilki %s. Bu araç düşen göçü kaydetmez: kayıt onarımı yoktur, uygulanan göçler kalır.", len(kalan), ilk.Surum)}
-	for _, ad := range x.Gecersiz {
-		l = append(l, "Yarım kalan indeks "+ad+" düşürülür, göç onu yeniden kurar (beklenen yanıt: DROP INDEX):", sqlKomutu(vt.Ad, "DROP INDEX CONCURRENTLY IF EXISTS "+ad+";"))
+	if len(x.Gecersiz) > 0 {
+		// Göçü yeniden deneyen koşu indeksi bu arada tamamlamış olabilir; kayıtlı göç onu bir daha kurmaz.
+		l = append(l, "Tamamlanmamış indeks: "+strings.Join(x.Gecersiz, ", ")+". Bu adımda düşürülmez.")
+		if vt.Kayit == politika.KayitSurumSatiri {
+			l = append(l, "Araç onu göçün sonraki denemesinde kendisi düşürüp yeniden kurar. Hâlâ yarım olanlar (0 rows: hepsi geçerli):")
+		} else {
+			l = append(l, "Bu aracın göçleri işlem içinde koşar, böyle bir indeks bırakmaz: kimin bıraktığı anlaşılmadan dokunulmaz. Şimdiki hali:")
+		}
+		l = append(l, sqlKomutu(vt.Ad, yarimIndeksSorgusu))
 	}
 	if vt.Duzen == politika.GocAyriIs {
 		return l

@@ -391,3 +391,64 @@ func TestParolaBasilmaz(t *testing.T) {
 		t.Error("doğrulayıcı parolayı taşıyor")
 	}
 }
+
+// Açma metni ancak kilit satırı gelince ve ajan durmuyorsa gönderilir; kapat gönderilip gönderilmediğini söyler.
+func TestIkiParca(t *testing.T) {
+	for ad, tc := range map[string]struct {
+		cikti   []string // psql'in yazdıkları
+		durdu   bool
+		verilir bool
+	}{
+		"kilit alındı":             {[]string{kilitAlindi}, false, true},
+		"satır parça parça":        {[]string{"ha", "zir", "\n"}, false, true},
+		"satır tamamlanmadı":       {[]string{"hazir"}, false, false},
+		"başka bir satır":          {[]string{"SET\n", kilitAlindi}, false, false},
+		"psql bir şey yazmadı":     {nil, false, false},
+		"kilit alındı, ajan durdu": {[]string{kilitAlindi}, true, false},
+	} {
+		t.Run(ad, func(t *testing.T) {
+			p := &ikiParca{ilk: strings.NewReader("ilk;"), ikinci: strings.NewReader("ac;"), cikti: &sinirli{kalan: 1 << 10},
+				hazir: make(chan struct{}), bitti: make(chan struct{}), izin: func() error {
+					if tc.durdu {
+						return context.Canceled
+					}
+					return nil
+				}}
+			okundu := make(chan string, 1)
+			go func() {
+				b, _ := io.ReadAll(p)
+				okundu <- string(b)
+			}()
+			for _, x := range tc.cikti {
+				if _, err := io.WriteString(p, x); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var g string
+			select {
+			case g = <-okundu:
+				if !tc.verilir && !tc.durdu {
+					t.Errorf("girdi komut bitmeden kapandı: %q", g)
+				}
+			case <-time.After(50 * time.Millisecond):
+				if tc.verilir {
+					g = <-okundu
+				}
+			}
+			verildi := p.kapat()
+			if g == "" {
+				g = <-okundu
+			}
+			if bek := map[bool]string{true: "ilk;ac;", false: "ilk;"}[tc.verilir]; g != bek || verildi != tc.verilir {
+				t.Errorf("gönderilen %q (verildi %v), beklenen %q", g, verildi, bek)
+			}
+		})
+	}
+	// Komut bitmiş, kapat daha kilidi almamış: metin yine gönderilmez.
+	p := &ikiParca{ilk: strings.NewReader(""), ikinci: strings.NewReader("ac;"), cikti: &sinirli{}, hazir: make(chan struct{}), bitti: make(chan struct{}),
+		izin: func() error { return nil }}
+	close(p.bitti)
+	if b, err := io.ReadAll(p); len(b) != 0 || err != nil {
+		t.Errorf("%q %v", b, err)
+	}
+}

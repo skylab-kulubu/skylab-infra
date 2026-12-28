@@ -246,6 +246,12 @@ func TestGocIsiSurerkenOlum(t *testing.T) {
 		d.bek(s, Yarim, true, alanOnceki, onceki)
 		d.yazildi(t, "göç işini topla")
 	})
+	t.Run("iş hiçbir göç uygulamadan düşmüş", func(t *testing.T) {
+		d, u, p, x := olsun(t)
+		x.topla = func() error { return hata("göç komutu 1 koduyla bitti") }
+		s, _ := d.kosPlan(u, p)
+		d.bek(s, Baslamadi, false, alanOnceki, onceki)
+	})
 	t.Run("kap açılmadan ölmüş", func(t *testing.T) {
 		d, u, p, x := olsun(t)
 		x.topla = func() error { return belirsiz("göç kabı yok") }
@@ -338,6 +344,73 @@ func TestGocIsiKapilari(t *testing.T) {
 	if strings.Contains(strings.Join(d.yazimlar, " "), "göç") || d.dagitimSayisi() != 0 || s.Tur == Yayinda {
 		t.Errorf("%d %q %v", s.Tur, s.Neden, d.yazimlar)
 	}
+}
+
+// Göç işi dakikalar sürer ve ortak kilit elle yapılan bir yayını durdurmaz: işten sonra kapılar yeniden okunur. Araya giren
+// yayının üstüne yazılmaz, dağıtım istenmez.
+func TestGocIsiAraya(t *testing.T) {
+	alanYabanc := urun.Imaj + "@" + yabanc
+	alanDegis := func(d *dunya) { d.alan = alanYabanc }
+	for ad, tc := range map[string]struct {
+		araya       func(*dunya)
+		is          error // işin sonucu
+		tur         Tur
+		alan, kosan string
+		neden       string
+	}{
+		"GHCR :production başka özette":   {func(d *dunya) { d.ghcr = yabanc }, nil, Baslamadi, alanOnceki, onceki, "GHCR :production"},
+		"production dalı ilerlemiş":       {func(d *dunya) { d.konu = "Yayın (toplu 4243)" }, nil, Baslamadi, alanOnceki, onceki, "izini taşımıyor"},
+		"imaj alanı değişmiş":             {alanDegis, nil, Yarim, alanYabanc, onceki, "imaj alanını başkası değiştirmiş"},
+		"imaj alanı etikete dönmüş":       {func(d *dunya) { d.alan = alanEtiket }, nil, Yarim, alanEtiket, onceki, "imaj alanını başkası değiştirmiş"},
+		"imaj alanına yeni özet yazılmış": {func(d *dunya) { d.alan = alanHedef }, nil, Yarim, alanHedef, onceki, "imaj alanını başkası değiştirmiş"},
+		"planda olmayan imaj koşuyor":     {func(d *dunya) { d.kosan, d.tanim = yabanc, alanYabanc }, nil, Yarim, alanOnceki, yabanc, "koşan görevler"},
+		"kayıt defteri girişi eklenmiş":   {func(d *dunya) { d.kimlik = true }, nil, Baslamadi, alanOnceki, onceki, "kimliği dolu"},
+		"Dokploy okunamıyor":              {func(d *dunya) { d.hata["uygulama"] = errors.New("HTTP 502") }, nil, Yarim, alanOnceki, onceki, "en uzun süresi doldu"},
+		"iş tutmamış, alan değişmiş":      {alanDegis, hata("göç komutu 1 koduyla bitti"), Yarim, alanYabanc, onceki, "1 koduyla bitti; imaj alanını"},
+	} {
+		t.Run(ad, func(t *testing.T) {
+			d := yeni(t)
+			u, p, x := ayriIs(d, yeniGoc)
+			x.kos = func() error {
+				tc.araya(d)
+				d.bekleyen = append(d.bekleyen, d.simdi.Add(24*time.Hour)) // araya giren yayının sıradaki işi
+				if tc.is != nil {
+					return tc.is
+				}
+				return x.uygula()
+			}
+			s, _ := d.kosPlan(u, p)
+			d.bek(s, tc.tur, tc.tur == Yarim, tc.alan, tc.kosan)
+			if !strings.Contains(s.Neden, tc.neden) {
+				t.Errorf("neden %q", s.Neden)
+			}
+			if len(d.bekleyen) != 1 {
+				t.Error("başkasının sıradaki işi silindi")
+			}
+			if tc.tur == Baslamadi {
+				if !strings.Contains(s.Neden, "dağıtım istenmedi") || d.dagitimSayisi() != 0 {
+					t.Errorf("neden %q, yazımlar %v", s.Neden, d.yazimlar)
+				}
+				return
+			}
+			d.yazildi(t, sabitle+", göç işi")
+			if s.Donus != sunucu.DonusAraya || !strings.Contains(rapor.Ozet(d.satirlar), "ajan imaj alanının üstüne yazmadı") {
+				t.Errorf("dönüş %q\n%s", s.Donus, rapor.Ozet(d.satirlar))
+			}
+		})
+	}
+	t.Run("ajan iş sürerken ölmüş, alan değişmiş", func(t *testing.T) {
+		d := yeni(t)
+		u, p, x := ayriIs(d, yeniGoc)
+		x.kos = func() error { panic(oldu{}) }
+		if _, oldu_ := d.kosPlan(u, p); !oldu_ {
+			t.Fatal("süreç ölmedi")
+		}
+		alanDegis(d)
+		s, _ := d.kosPlan(u, p)
+		d.bek(s, Yarim, true, alanYabanc, onceki)
+		d.yazildi(t, sabitle+", göç işi, göç işini topla")
+	})
 }
 
 // Göç tutup dağıtım düşerse önceki imaj yeni şemayla açılabildiği için ajan kendiliğinden döner; ağır göçte dönmez.
