@@ -6,7 +6,8 @@
 //     LoadCredential'ıyla alır.
 //
 // Görevin ne yazabileceği tanımında sayılıdır (Cikti): sayılar ve önceden yazılmış sınıf adları. Bir betik ya da sorgu
-// yanlışlıkla kişi, adres ya da sır basarsa görev düşer ve basılan hiçbir yere yazılmaz.
+// yanlışlıkla kişi, adres ya da sır basarsa görev düşer ve basılan hiçbir yere yazılmaz. Sorgunun verdiği sayı da GitHub'a
+// yazılmaz, sunucuda kalır.
 //
 // Tanımı iki taraf aynı kodla okur: onaydan önce iş akışı (toplu/cmd/gorev-plan), onaydan sonra sunucudaki ajan.
 package gorev
@@ -71,7 +72,7 @@ type Tanim struct {
 	// Aciklama onaylayıcıya gösterilir: ne yapar, neden, geri alınabilir mi.
 	Aciklama string `json:"aciklama"`
 	Kip      Kip    `json:"kip"`
-	// Veritabani teşhis sorgusunun koştuğu production veritabanı.
+	// Veritabani teşhis sorgusunun koştuğu production veritabanı: katalogdaki bir ürününki.
 	Veritabani string `json:"veritabani,omitempty"`
 	// Sirlar betiğin istediği sırların adları. Betik her birini $CREDENTIALS_DIRECTORY/<ad> dosyasından okur; ajan onları
 	// OpenBao'da yalnız görevlere ayrılmış yoldan alır.
@@ -87,14 +88,9 @@ type Tanim struct {
 }
 
 var (
-	reVeritabani = regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`)
-	reAd         = regexp.MustCompile(`^[a-z][a-z0-9-]{0,23}$`)
+	reAd = regexp.MustCompile(`^[a-z][a-z0-9-]{0,23}$`)
 	// Dokuz haneden uzun sayı yok: telefon ve kimlik numarası sayı diye geçemez.
 	reSayi = regexp.MustCompile(`^(0|[1-9][0-9]{0,8})$`)
-	// Teşhis sorgusu yalnız okuma yetkisi olan bir rolle koşar. reYasakSorgu o rolün önleyemedikleridir: oturum ayarını (rolü)
-	// değiştiren işlev, metin olarak verilen ikinci bir sorguyu koşan işlevler, parola özeti ya da bağlantı bilgisi tutan
-	// sistem tabloları, bu adları kaçış dizisiyle yazma.
-	reYasakSorgu = regexp.MustCompile(`(?i)set_config|_to_xml|ts_stat|ts_rewrite|pg_authid|pg_shadow|pg_subscription|pg_user_mapping|u&["']`)
 )
 
 // Oku görevin tanımını kok (gorevler dizini) altından okur ve bütün kurallarını denetler.
@@ -141,8 +137,10 @@ func oku(kok, ad string) (Tanim, error) {
 	if len(es) != 2 {
 		return Tanim{}, fmt.Errorf("dizinde yalnız %s ve %s olur", tanimDosyasi, t.Kip.Dosya())
 	}
-	if t.Kip == Teshis && reYasakSorgu.Match(metin) {
-		return Tanim{}, errors.New("teşhis sorgusu yasak bir işlev ya da parola tutan bir sistem tablosu kullanıyor")
+	if t.Kip == Teshis {
+		if err := sorguDenetle(string(metin)); err != nil {
+			return Tanim{}, err
+		}
 	}
 	t.Ad, t.Metin = ad, string(metin)
 	h := sha256.New()
@@ -186,8 +184,8 @@ func (t Tanim) denetle() error {
 	}
 	switch t.Kip {
 	case Teshis:
-		if !reVeritabani.MatchString(t.Veritabani) || len(t.Sirlar) > 0 || t.SureDk != 0 {
-			return errors.New("teşhis yalnız veritabanı adı alır; sır ve süre almaz")
+		if !urunVeritabani(t.Veritabani) || len(t.Sirlar) > 0 || t.SureDk != 0 {
+			return errors.New("teşhis yalnız katalogdaki bir ürünün veritabanı adını alır; sır ve süre almaz")
 		}
 	case Betik:
 		if t.Veritabani != "" || t.SureDk < 1 || t.SureDk > EnUzunSure {
@@ -251,6 +249,11 @@ func (t Tanim) Degerler(satirlar []string) (l []Deger, err error) {
 		}
 	}
 	return l, err
+}
+
+// Sinifli çıktının değerinin tanımda önceden yazılmış adlardan biri olduğunu söyler.
+func (t Tanim) Sinifli(ad string) bool {
+	return slices.ContainsFunc(t.Cikti, func(c Cikti) bool { return c.Ad == ad && len(c.Sinif) > 0 })
 }
 
 func (c Cikti) uygun(deger string) bool {

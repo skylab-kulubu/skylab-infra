@@ -82,7 +82,7 @@ func onayMetni(p plan.Plan, t gorev.Tanim, ozet string) string {
 	yaz("## Tek seferlik görev: `%s`\n", t.Ad)
 	yaz("%s\n", t.Aciklama)
 	if t.Kip == gorev.Teshis {
-		yaz("- **Ne koşar:** salt okur bir sorgu, production'daki `%s` veritabanında. Hiçbir şey yazamaz.", t.Veritabani)
+		yaz("- **Ne koşar:** salt okur bir sorgu, production'daki `%s` veritabanında, yalnız ürünün şemasını okuyabilen bir rolle. Hiçbir şey yazamaz.", t.Veritabani)
 	} else {
 		yaz("- **Ne koşar:** bir betik, sunucuda yetkisiz ve yalıtılmış bir birimde, en çok %d dakika. İnternete çıkabilir; sunucunun kendi servislerine ve veritabanlarına ulaşamaz.", t.SureDk)
 		if len(t.Sirlar) > 0 {
@@ -92,7 +92,9 @@ func onayMetni(p plan.Plan, t gorev.Tanim, ozet string) string {
 	}
 	yaz("- **Yazabileceği değerler** (GitHub'da görünür):")
 	for _, c := range t.Cikti {
-		if len(c.Sinif) == 0 {
+		if len(c.Sinif) == 0 && t.Kip == gorev.Teshis {
+			yaz("  - `%s`: sayı, yalnız sunucudaki günlükte", c.Ad)
+		} else if len(c.Sinif) == 0 {
 			yaz("  - `%s`: sayı", c.Ad)
 		} else {
 			yaz("  - `%s`: %s", c.Ad, kod(c.Sinif))

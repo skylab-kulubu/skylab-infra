@@ -158,6 +158,9 @@ func (a *Ajan) gorevKos(ctx context.Context, k *gunluk.Kayit, b gunluk.Bilgi, p 
 		if errors.Is(err, veritabani.ErrSorgu) {
 			a.tam("[%d] teşhis: %v", k.ID, err)
 			return &durma{"teşhis sorgusu hata verdi"}
+		} else if errors.Is(err, veritabani.ErrTeshisRolu) {
+			a.tam("[%d] %v", k.ID, err)
+			return &durma{veritabani.ErrTeshisRolu.Error()}
 		} else if err != nil {
 			return okunamadi("teşhis sorgusu koşulamadı", err)
 		}
@@ -192,6 +195,12 @@ func (a *Ajan) gorevKos(ctx context.Context, k *gunluk.Kayit, b gunluk.Bilgi, p 
 
 	degerler, err := t.Degerler(satirlar)
 	for _, d := range degerler {
+		// Günlükteki değer check run'a da yazılır (GitHub'da herkese açık). Sorgunun verdiği sayı veritabanından gelir: yalnız
+		// sunucudaki tam günlüğe yazılır, dışarıya önceden yazılmış sınıf adları çıkar.
+		if t.Kip == gorev.Teshis && !t.Sinifli(d.Ad) {
+			a.tam("[%d] çıktı %s: %s", k.ID, d.Ad, d.Deger)
+			d.Deger = "sayı sunucudaki tam günlükte"
+		}
 		if err := k.AdimYaz(adimCikti+d.Ad, gunluk.SonucGecti, d.Deger); err != nil {
 			a.tam("[%d] çıktı günlüğe yazılamadı: %v", k.ID, err)
 			return &durma{"günlük yazılamadı"}

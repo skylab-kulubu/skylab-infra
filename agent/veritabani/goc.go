@@ -189,38 +189,6 @@ SELECT current_setting('ajan.sonuc')`))
 	return s == "1", nil
 }
 
-// Teshis onaylı bir teşhis sorgusunu koşar, her satırı "<ilk sütun> <ikinci sütun>" olarak verir. Metin Dogrula'daki gibi tek
-// bir okuma imlecidir ve süper kullanıcıyla değil, yalnız okuma yetkisi olan pg_read_all_data rolüyle koşar: dosya okuyamaz,
-// oturum kapatamaz. Bozuk sorgu ErrSorgu'dur.
-func (i *Istemci) Teshis(ctx context.Context, veritabani, sorgu string) ([]string, error) {
-	if strings.ContainsRune(sorgu, 0) {
-		return nil, errors.New("Postgres: teşhis sorgusunda boş karakter")
-	}
-	l, err := i.oku(ctx, veritabani, `SET LOCAL ajan.sorgu = `+dize(sorgu)+`;
-SET LOCAL ROLE pg_read_all_data;
-DO $$
-DECLARE
-  c refcursor;
-  ad text;
-  deger text;
-  satirlar text[] := '{}';
-BEGIN
-  OPEN c FOR EXECUTE current_setting('ajan.sorgu');
-  FOR n IN 1..50 LOOP
-    FETCH c INTO ad, deger;
-    EXIT WHEN NOT FOUND;
-    satirlar := array_append(satirlar, concat(ad, ' ', deger));
-  END LOOP;
-  PERFORM set_config('ajan.sonuc', array_to_string(satirlar, chr(10)), true);
-END
-$$;
-SELECT current_setting('ajan.sonuc')`)
-	if sorgununHatasi(err) {
-		return nil, fmt.Errorf("%w: %w", ErrSorgu, err)
-	}
-	return l, err
-}
-
 // kullaniciTablolari sistem tabloları dışındaki tablolardır (alt sorgu; oid).
 const kullaniciTablolari = `SELECT c.oid FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
   WHERE c.relkind IN ('r', 'p', 'm') AND n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')`

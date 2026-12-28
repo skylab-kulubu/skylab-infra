@@ -126,6 +126,19 @@ func (w *gorevDunya) bek(durum string, kosu int, satirlar ...string) {
 	}
 }
 
+// tamGunluk yalnız sunucuda duran günlüktür.
+func (w *gorevDunya) tamGunluk() (metin string) {
+	yollar, _ := filepath.Glob(filepath.Join(w.a.Tam.Dizin, "*"))
+	for _, yol := range yollar {
+		b, err := os.ReadFile(yol)
+		if err != nil {
+			w.t.Fatal(err)
+		}
+		metin += string(b)
+	}
+	return metin
+}
+
 func (w *gorevDunya) Kosu(context.Context, int64) (github.Kosu, error) {
 	depo := &github.Depo{TamAd: politika.TamDepo}
 	return github.Kosu{ID: kosuNo, Yol: ".github/workflows/gorev.yml", Olay: "workflow_dispatch", Dal: "main", SHA: sha, Deneme: 1, Baslama: saat0, Depo: depo, BasDepo: depo}, nil
@@ -188,7 +201,12 @@ func TestGorevUctanUca(t *testing.T) {
 	for ad, w := range map[string]*gorevDunya{"betik": betikKur(t), "teshis": teshisKur(t)} {
 		w.onayla()
 		w.tur()
-		w.bek(gunluk.DurumBitti, 1, "true gorev: GEÇTİ — görev tamamlandı", "gorev: GEÇTİ — olgu", "cikti silinen: BİLGİ — 3", "cikti durum: BİLGİ — temiz")
+		// Sorgunun verdiği sayı dışarıya çıkmaz, yalnız sunucudaki tam günlüktedir.
+		sayi := map[string]string{"betik": "3", "teshis": "sayı sunucudaki tam günlükte"}[ad]
+		w.bek(gunluk.DurumBitti, 1, "true gorev: GEÇTİ — görev tamamlandı", "gorev: GEÇTİ — olgu", "cikti silinen: BİLGİ — "+sayi+"\n", "cikti durum: BİLGİ — temiz")
+		if tam := w.tamGunluk(); strings.Contains(tam, "çıktı silinen: 3\n") != (ad == "teshis") {
+			t.Errorf("%s: tam günlük\n%s", ad, tam)
+		}
 		once := map[string]string{"betik": "durdur, sır anahtar, "}[ad]
 		if o := strings.Join(w.olaylar, ", "); o != once+ad+", durum success, kontrol skylab-deployer-gorev" {
 			t.Errorf("%s: %s", ad, o)
@@ -219,6 +237,7 @@ func TestGorevDurur(t *testing.T) {
 		"sayı yerine telefon": {teshisKur, func(w *gorevDunya) { w.sonuc.Satirlar[0] = "silinen " + telefon }, 0, 1,
 			"(2 değerin 1 tanesi geçerli)"},
 		"sorgu bozuk":         {teshisKur, func(w *gorevDunya) { w.hata = veritabani.ErrSorgu }, 0, 1, "teşhis sorgusu hata verdi"},
+		"teşhis rolü yok":     {teshisKur, func(w *gorevDunya) { w.hata = veritabani.ErrTeshisRolu }, 0, 1, "teşhis rolü kurulu değil ya da yetkisi fazla"},
 		"artık birim durmadı": {betikKur, func(w *gorevDunya) { w.durdurma = errors.New("yok") }, 0, 0, "önceki görev birimi durdurulamadı"},
 		"tanım onaydan sonra başka": {betikKur, func(w *gorevDunya) {
 			if err := os.WriteFile(filepath.Join(w.kok, gorev.Dizin, "olgu", "betik.sh"), []byte("curl x\n"), 0o644); err != nil {
@@ -245,13 +264,9 @@ func TestGorevDurur(t *testing.T) {
 		}
 		t.Log(ad)
 		w.bek(gunluk.DurumKaldi, d.kosu, "false gorev: KALDI — ", d.bek)
-		tam, _ := filepath.Glob(filepath.Join(w.a.Tam.Dizin, "*"))
-		metin := w.cikti.String() + w.kontroller["skylab-deployer-gorev"]
-		for _, yol := range tam {
-			b, _ := os.ReadFile(yol)
-			metin += string(b)
-		}
-		if len(tam) == 0 || strings.Contains(metin, telefon) || strings.Contains(metin, gorevSirri) {
+		tam := w.tamGunluk()
+		metin := w.cikti.String() + w.kontroller["skylab-deployer-gorev"] + tam
+		if tam == "" || strings.Contains(metin, telefon) || strings.Contains(metin, gorevSirri) {
 			t.Errorf("%s: tanınmayan çıktı ya da sır yazıldı\n%s", ad, metin)
 		}
 	}

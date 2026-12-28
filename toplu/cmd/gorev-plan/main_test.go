@@ -96,7 +96,7 @@ func TestTeshisMetni(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := oku(t, "ozet")
-	for _, bek := range []string{"salt okur bir sorgu, production'daki `skynotify` veritabanında", "```sql\nSELECT 'satir', 1\n```\n"} {
+	for _, bek := range []string{"salt okur bir sorgu, production'daki `skynotify` veritabanında", "  - `satir`: sayı, yalnız sunucudaki günlükte\n", "```sql\nSELECT 'satir', 1\n```\n"} {
 		if !strings.Contains(m, bek) {
 			t.Errorf("%q yok:\n%s", bek, m)
 		}

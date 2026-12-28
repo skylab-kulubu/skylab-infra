@@ -164,17 +164,34 @@ func TestDogrulaYanitlari(t *testing.T) {
 }
 
 func TestTeshis(t *testing.T) {
-	s := &sahte{cikti: "silinen 3\ndurum temiz\n"}
-	l, err := s.istemci().Teshis(t.Context(), "skynotify", "SELECT 'silinen', 3")
+	rol := "rol\n"
+	var girisler, girdiler []string
+	i := &Istemci{Kap: func(context.Context) (string, error) { return "kap-1", nil },
+		Komut: func(_ context.Context, argv []string, girdi io.Reader, cikti, _ io.Writer) error {
+			b, _ := io.ReadAll(girdi)
+			girisler, girdiler = append(girisler, argv[8]), append(girdiler, string(b))
+			_, err := io.WriteString(cikti, map[bool]string{true: rol, false: "silinen 3\ndurum temiz\n"}[len(girisler) == 1])
+			return err
+		}}
+	l, err := i.Teshis(t.Context(), "skynotify", "SELECT 'silinen', 3")
 	if err != nil || !slices.Equal(l, []string{"silinen 3", "durum temiz"}) {
 		t.Fatalf("%q %v", l, err)
 	}
-	// Sorgu SQL olarak değil, dize değeri olarak girer; yetkisiz role geçiş ondan sonra ve imleçten öncedir.
-	sorgu, rol, imlec := strings.Index(s.girdi, "SET LOCAL ajan.sorgu = 'SELECT ''silinen'', 3';\n"), strings.Index(s.girdi, "SET LOCAL ROLE pg_read_all_data;\n"), strings.Index(s.girdi, "FOR EXECUTE")
-	if !strings.HasPrefix(s.girdi, "BEGIN TRANSACTION READ ONLY;\n") || sorgu < 0 || rol < sorgu || imlec < rol {
-		t.Fatalf("sorgu %q", s.girdi)
+	// Önce rol denetlenir, sonra sorgu o rolün kendi oturumunda, parolasız koşar. Sorgu SQL olarak değil, dize değeri olarak
+	// girer.
+	if !slices.Equal(girisler, []string{psql, psqlTeshis}) || !strings.Contains(psqlTeshis, "-U skylab_teshis ") || strings.Contains(psqlTeshis, "PASSWORD") {
+		t.Fatalf("girişler %q", girisler)
 	}
-	if _, err := s.istemci().Teshis(t.Context(), "d", "s\x00"); err == nil {
+	if !strings.HasPrefix(girdiler[1], "BEGIN TRANSACTION READ ONLY;\nSET LOCAL ajan.sorgu = 'SELECT ''silinen'', 3';\nDO $$") {
+		t.Fatalf("sorgu %q", girdiler[1])
+	}
+	for _, rol = range []string{"", "rol nitelik\n", "rol uyelik yazma\n"} {
+		girisler, girdiler = nil, nil
+		if _, err := i.Teshis(t.Context(), "skynotify", "SELECT 'silinen', 3"); !errors.Is(err, ErrTeshisRolu) || len(girisler) != 1 {
+			t.Errorf("rol %q: %v, %d giriş", rol, err, len(girisler))
+		}
+	}
+	if _, err := i.Teshis(t.Context(), "d", "s\x00"); err == nil {
 		t.Error("boş karakter kabul edildi")
 	}
 }

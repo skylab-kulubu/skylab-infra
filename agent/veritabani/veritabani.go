@@ -48,6 +48,11 @@ var uzunIslem, eskiKilit = 300 * time.Second, 5 * time.Second
 // oku sorguyu salt okur bir işlemde koşar ve çıktı satırlarını verir. Sorgu bu paketin kendi metnidir, sonunda noktalı
 // virgül yoktur; dışarıdan gelen her değer dize ile dize değeri olarak girer.
 func (i *Istemci) oku(ctx context.Context, veritabani, sorgu string) ([]string, error) {
+	return i.okuRolle(ctx, psql, veritabani, sorgu)
+}
+
+// okuRolle aynı işi verilen girişle yapar: giris kabın içinde koşan psql satırıdır (psql ya da psqlTeshis).
+func (i *Istemci) okuRolle(ctx context.Context, giris, veritabani, sorgu string) ([]string, error) {
 	kap, err := i.Kap(ctx)
 	if err != nil {
 		return nil, err
@@ -56,7 +61,7 @@ func (i *Istemci) oku(ctx context.Context, veritabani, sorgu string) ([]string, 
 	defer iptal()
 	girdi := "BEGIN TRANSACTION READ ONLY;\n" + sorgu + ";\nROLLBACK;\n"
 	cikti, hata := &sinirli{kalan: enCokCikti}, &sinirli{kalan: 1 << 16}
-	err = i.komut()(ctx, []string{"docker", "exec", "-i", "-e", "PGOPTIONS=" + oturum, kap, "sh", "-c", psql, "sh", veritabani},
+	err = i.komut()(ctx, []string{"docker", "exec", "-i", "-e", "PGOPTIONS=" + oturum, kap, "sh", "-c", giris, "sh", veritabani},
 		strings.NewReader(girdi), cikti, hata)
 	if err != nil {
 		return nil, fmt.Errorf("Postgres: %w", postgresHatasi(ctx, err, hata.metin()))

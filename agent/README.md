@@ -504,8 +504,11 @@ Onaydan sonra açılan ayar kaydında, her adım ortak kilit altında:
 Görev tek adımdır, ortak kilit altında bir kez koşar. Ajan `gorevler/<ad>/` dizinini onaylı commit'ten alır ve özetini
 onaylananla karşılaştırır. Yarım kalmış bir ürün yayını varsa en çok bir saat bekler, planın süresi dolduysa koşmaz.
 
-- **Teşhis** (`sorgu.sql`): tek deyim, salt okur işlemde, süper kullanıcıyla değil yalnız okuma yetkisi olan
-  `pg_read_all_data` rolüyle koşar; süresi 60 saniye. Sunucu dosyası okuyamaz, oturum kapatamaz.
+- **Teşhis** (`sorgu.sql`): tek deyim, salt okur işlemde; süresi 60 saniye. İki kapısı vardır:
+  - Sorgu kendi giriş rolüyle koşar (`skylab_teshis`, `veritabani/teshis-rolu.sql`): yalnız ürünün şemasını okur, parolası
+    yoktur, hiçbir role üye değildir. Ajan rolü kurmaz; her sorgudan önce ona bakar, fazla yetkisi varsa sorguyu koşmaz.
+  - Tanımın denetimi izin listesidir: ürünün tabloları, birkaç sistem tablosu ve istatistik görünümü, sayılı işlevler. Başka
+    bir sistem adı ya da işlev içeren görev onaya çıkmadan düşer.
 - **Betik** (`betik.sh`): systemd'nin o koşu için açtığı, root olmayan bir kullanıcıyla geçici bir birimde koşar
   (`skylab-deployer-gorev-<kayıt>.service`). Dosya sistemi salt okurdur; ajanın durum dizini, sunucunun sır dizinleri ve
   Docker görünmez. İnternete çıkar, sunucunun kendi adreslerine ve özel ağlara bağlanamaz.
@@ -513,7 +516,8 @@ onaylananla karşılaştırır. Yarım kalmış bir ürün yayını varsa en ço
   komut satırına, ortama, birim özelliğine ya da diske yazılmaz: systemd `LoadCredential` ile ajanın bir soketinden okur,
   betik `$CREDENTIALS_DIRECTORY/<ad>` dosyasında bulur.
 - **Çıktı** yalnız `gorev.json`'da sayılan adlar ve değerlerdir (en çok dokuz haneli sayı ya da önceden yazılmış bir ad).
-  Başka bir satır basılırsa iş KALDI ile biter ve o satır hiçbir yere, tam günlüğe de yazılmaz. Betiğin hata metni sırları
+  Başka bir satır basılırsa iş KALDI ile biter ve o satır hiçbir yere, tam günlüğe de yazılmaz. Teşhis sorgusunun verdiği
+  sayı GitHub'a yazılmaz, yalnız sunucudaki tam günlüğe girer; dışarıya sınıf adları çıkar. Betiğin hata metni sırları
   silinerek yalnız sunucudaki tam günlüğe yazılır.
 - **Yarıda kesilme:** ajan betik koşarken ölürse yeni ajan ilk iş olarak kalan birimi durdurur ve kaydı KALDI ile kapatır;
   betik yeniden koşmaz. Teşhis bir şey yazmadığı için yeniden koşar.
@@ -709,6 +713,5 @@ yazar. GitHub'ın verdiği token'ın izinleri ya da depoları istenenden farklı
 - Yoklama ile çalışır (webhook yok): sunucuya gelen bağlantı açılmaz.
 - Görev betiğinin adları çözebilmesi için sunucuda systemd-resolved'ın yerel çözücüsü (127.0.0.53) kullanılmalı; başka bir
   yerel çözücüye bağlanamaz, betik düşer.
-- Teşhis sorgusunun rolünü sorgu metnindeki bir işlev çağrısı değiştirebilirdi; o rol parola özetlerini tutan sistem
-  tablolarını da okur. Bilinen yolları (`set_config`, metin olarak verilen ikinci bir sorguyu koşan işlevler, o tabloların
-  adları) tanımın denetimi reddeder; yine de asıl güvence sorguyu onaylayanın okumasıdır.
+- Teşhis rolü ürünün bütün tablolarını okur, kişi verisi olanlar da içindedir. Sorgunun ne okuduğunu onaylayan denetler;
+  dışarıya yalnız sınıf adları çıkar. Rol kurulduktan sonra eklenen tablo okunamaz, `teshis-rolu.sql` yeniden koşulur.
