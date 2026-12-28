@@ -532,6 +532,9 @@ OpenTofu ve sağlayıcı yalıtımlı birimde (`skylab-tofu` kullanıcısı) ko�
 - Servis: `skylab-deployer calis -bao-adresi <OpenBao adresi>`, root, `StateDirectory=skylab-deployer` (günlük
   `/var/lib/skylab-deployer/gunluk`), `LogsDirectory=skylab-deployer` (tam günlük `/var/log/skylab-deployer`). Tek
   seferlik deneme: `skylab-deployer bir-kez …`. Sürüm: `skylab-deployer surum`.
+- Ürünler: `skylab-deployer urunler`, katalog sırasıyla her ürün için `<ürün>|<ortam>|<yok|acilista|ayri-is>` yazar
+  (son alan göç düzeni). Seçenek almaz, hiçbir ayar, sır ya da servis okumaz. Çıkış 0 listenin tamam olduğunu söyler; fazladan
+  sözcükte 64, yazılamazsa 1. Sunucu betikleri satırı bütün olarak karşılaştırdığı için satıra alan eklenmez.
 - OpenBao: ajanın AppRole kimliği systemd `LoadCredential=role_id:…` ve `LoadCredential=secret_id:…` ile gelir
   (`$CREDENTIALS_DIRECTORY`). Okuduğu kayıtlar (KV v2, bağlama `kv/ops`): `deployer/github-app` (App kimliği ve anahtarı;
   github-uygulamalari sihirbazı yazar) ve `deployer/dokploy` alanı `value` (ajanın kendi Dokploy API anahtarı; bilet 07

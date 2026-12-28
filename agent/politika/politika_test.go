@@ -97,8 +97,9 @@ func TestKatalog(t *testing.T) {
 		if u.Goc != (v.Ad != "") || u.Goc && (v.Duzen != GocAcilista || v.AracKilidi == "" || !slices.Contains(v.DokumTablolari, "schema_migrations")) {
 			t.Errorf("%s veritabanı tanımı eksik: %+v", u.Ad, v)
 		}
-		if err := v.RolHatasi(); v.Duzen == GocAyriIs && err != nil {
-			t.Errorf("%s: %v", u.Ad, err)
+		// Ürün göçü ayrı işe yalnız Duzen değişerek geçer; o satırın geri kalanı bugünden doğru olmalı.
+		if v.Duzen = GocAyriIs; u.Goc && v.RolHatasi() != nil {
+			t.Errorf("%s ayrı göç işine geçemez: %v", u.Ad, v.RolHatasi())
 		}
 	}
 	if u, ok := UrunBul("skynotify-backend"); !ok || !u.Goc {
@@ -107,7 +108,8 @@ func TestKatalog(t *testing.T) {
 }
 
 func TestRolHatasi(t *testing.T) {
-	iyi := Veritabani{Ad: "deneme", Duzen: GocAyriIs, UygulamaRolu: "account_center", SahipRolu: "account_center_owner", GocTablosu: "account_center_schema_migrations"}
+	iyi := Veritabani{Ad: "deneme", Duzen: GocAyriIs, UygulamaRolu: "account_center", SahipRolu: "account_center_owner", GocTablosu: "account_center_schema_migrations",
+		GocKomutu: []string{"node", "scripts/migrate.mjs"}}
 	if err := iyi.RolHatasi(); err != nil {
 		t.Fatal(err)
 	}
@@ -135,6 +137,8 @@ func TestRolHatasi(t *testing.T) {
 		"göç tablosu yok":      func(v *Veritabani) { v.GocTablosu = "" },
 		"göç tablosu şemalı":   func(v *Veritabani) { v.GocTablosu = "public.schema_migrations" },
 		"göç tablosu tırnaklı": func(v *Veritabani) { v.GocTablosu = "a'; DROP" },
+		"göç komutu yok":       func(v *Veritabani) { v.GocKomutu = nil },
+		"boş göç komutu":       func(v *Veritabani) { v.GocKomutu = []string{""} },
 	} {
 		v := iyi
 		if boz(&v); v.RolHatasi() == nil {

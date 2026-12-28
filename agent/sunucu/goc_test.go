@@ -389,7 +389,6 @@ func TestBosAlan(t *testing.T) {
 func ayriIs() politika.Urun {
 	u, _ := politika.UrunBul("skynotify-backend")
 	u.Veritabani.Duzen = politika.GocAyriIs
-	u.Veritabani.UygulamaRolu, u.Veritabani.SahipRolu, u.Veritabani.GocTablosu = "skynotify", "skynotify_owner", "schema_migrations"
 	return u
 }
 

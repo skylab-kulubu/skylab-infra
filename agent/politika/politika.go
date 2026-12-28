@@ -237,8 +237,11 @@ type Veritabani struct {
 	DokumTablolari []string
 	// UygulamaRolu, uygulamanın iki girişinin (<rol>_a, <rol>_b) üye olduğu grup rolüdür; yalnız okur ve yazar. SahipRolu
 	// (<rol>_owner) veritabanının ve bütün nesnelerinin sahibidir, girişi kapalıdır. GocTablosu göç kayıt tablosudur;
-	// uygulama onu yalnız okur. Üçü GocAyriIs düzeninde zorunludur (RolHatasi), GocAcilista'da kullanılmaz.
+	// uygulama onu yalnız okur. Üçü GocAyriIs düzeninde zorunludur (RolHatasi), GocAcilista'da kullanılmaz: ürün o düzene
+	// yalnız Duzen değişerek geçsin diye önceden yazılabilir.
 	UygulamaRolu, SahipRolu, GocTablosu string
+	// GocKomutu ürün imajının yalnız göçleri uygulayıp çıkan komutudur (GocAyriIs). İmajın çalışma dizininde, kabuksuz koşar.
+	GocKomutu []string
 }
 
 const (
@@ -260,6 +263,8 @@ func (v Veritabani) RolHatasi() error {
 		return errors.New("sahip rolü uygulama rolünün _owner adlısı değil")
 	case !rolAdi(v.GocTablosu):
 		return errors.New("göç kayıt tablosunun adı kurala uymuyor")
+	case len(v.GocKomutu) == 0 || slices.Contains(v.GocKomutu, ""):
+		return errors.New("göç komutu yok")
 	}
 	return nil
 }
@@ -280,6 +285,8 @@ func rolAdi(ad string) bool {
 var skynotify = Veritabani{
 	Ad: "skynotify", Duzen: GocAcilista, AracKilidi: "skynotify-backend migrations",
 	DokumTablolari: []string{"schema_migrations", "mail_queue", "mail_task_links"},
+	UygulamaRolu:   "skynotify", SahipRolu: "skynotify_owner", GocTablosu: "schema_migrations",
+	GocKomutu: []string{"./skynotify-backend", "migrate"},
 }
 
 // katalog: canlı kipte uygulanabilen tek ürün skymail-frontend. skynotify-backend ilk göçlü üründür ve kapalıdır.
