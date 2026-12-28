@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -19,22 +20,27 @@ var durumlar = []string{"queued", "in_progress", "success", "failure", "error", 
 
 // yaz POST ile JSON gönderir. Yalnız canlı kipte, yazma izinli token'la kullanılır; gölge kipin token'ı okumadır.
 func (i *Istemci) yaz(ctx context.Context, yol string, govde any) error {
+	return i.gonder(ctx, http.MethodPost, yol, govde, http.StatusCreated)
+}
+
+// gonder yalnız beklenen kodu başarı sayar.
+func (i *Istemci) gonder(ctx context.Context, yontem, yol string, govde any, beklenen int) error {
 	b, err := json.Marshal(govde)
 	if err != nil {
 		return err
 	}
-	req, err := i.istek(ctx, http.MethodPost, yol, bytes.NewReader(b))
+	req, err := i.istek(ctx, yontem, yol, bytes.NewReader(b))
 	if err != nil {
 		return err
 	}
 	res, err := i.http().Do(req)
 	if err != nil {
-		return fmt.Errorf("POST %s: %w", yolAdi(yol), err)
+		return fmt.Errorf("%s %s: %w", yontem, yolAdi(yol), err)
 	}
 	defer res.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, enCokGovde))
-	if res.StatusCode != http.StatusCreated {
-		return &HTTPHatasi{Yontem: http.MethodPost, Yol: yolAdi(yol), Kod: res.StatusCode}
+	if res.StatusCode != beklenen {
+		return &HTTPHatasi{Yontem: yontem, Yol: yolAdi(yol), Kod: res.StatusCode}
 	}
 	return nil
 }
@@ -53,6 +59,17 @@ func (i *Istemci) DurumYaz(ctx context.Context, id int64, durum string, s rapor.
 		return errors.New("bilinmeyen dağıtım durumu")
 	}
 	return i.durumYaz(ctx, id, durum, rapor.DurumAciklamasi(temizSatir(s)))
+}
+
+var rePlanOzeti = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// PlanOzetiYaz plan kaydını, açıklamasında ayar planının tam özetiyle kapatır; ayar iş akışı özeti buradan okuyup ayar
+// kaydına koyar. DurumYaz 64 haneyi uzun tek parça diye gizler.
+func (i *Istemci) PlanOzetiYaz(ctx context.Context, id int64, ozet string) error {
+	if !rePlanOzeti.MatchString(ozet) {
+		return errors.New("plan özeti geçersiz")
+	}
+	return i.durumYaz(ctx, id, "success", "plan "+ozet)
 }
 
 func (i *Istemci) durumYaz(ctx context.Context, id int64, durum, aciklama string) error {

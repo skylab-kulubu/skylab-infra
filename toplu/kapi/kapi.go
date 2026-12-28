@@ -1,6 +1,6 @@
 // Package kapi, planı durduran denetimin sabit bir listedeki adını taşır.
-// Günlüğe yalnız bu ad yazılır. Alttaki hata yanıt, adres veya jeton
-// içerebileceği için dışarı aktarılmaz.
+// Günlüğe bu ad ve varsa Acik ile yazılmış neden girer. Alttaki hata yanıt,
+// adres veya jeton içerebileceği için dışarı aktarılmaz.
 package kapi
 
 import "errors"
@@ -53,3 +53,26 @@ func Bul(err error) Kapi {
 // Adi aynı kapının adını verir. Kapısı olmayan ya da listede bulunmayan
 // hatada boş döner.
 func Adi(err error) string { return adlar[Bul(err)] }
+
+// acik nedeni günlüğe yazılabilen hatadır.
+type acik struct {
+	metin string
+	neden error
+}
+
+func (a *acik) Error() string { return a.metin }
+func (a *acik) Unwrap() error { return a.neden }
+
+// Acik ne olduğunu ve ne yapılacağını söyleyen bir hata verir. metin bu depoda
+// yazılmış sabit bir cümledir, değişken olarak en çok göç sürümü ya da PR numarası taşır.
+// Yanıttan veya dosyadan gelen metin buraya yazılmaz. neden varsa gizli kalır.
+func Acik(metin string, neden error) error { return &acik{metin, neden} }
+
+// AcikNeden hatanın günlüğe yazılabilen nedenidir. Yoksa boş döner.
+func AcikNeden(err error) string {
+	var a *acik
+	if !errors.As(err, &a) {
+		return ""
+	}
+	return a.metin
+}
