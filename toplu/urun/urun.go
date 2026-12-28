@@ -10,9 +10,13 @@ import (
 
 type Urun struct {
 	Ad string // Deponun ve imajın adı.
-	// Gate checks.yml akışında dal korumasının istediği iştir.
+	// Gate test akışında dal korumasının istediği iştir.
 	Gate string
-	// SandboxSaglik sandbox'ın sağlık adresidir, sağlıklıyken SandboxKod döner.
+	// Hat ürünü test eden ve imajını yayımlayan iş akışlarıdır.
+	Hat Hat
+	// YanImajlar aynı yayında production etiketini alan ama ajanın sunucuya koymadığı imajlardır.
+	YanImajlar []string
+	// SandboxSaglik sandbox'ın sağlık adresidir, sağlıklıyken SandboxKod döner. Sandbox'ı olmayan üründe boştur.
 	SandboxSaglik string
 	SandboxKod    int
 	// SandboxSayfa sandbox'ın derlemenin commit'ini taşıyan sayfasıdır (dpl=<commit>). Sayfası olmayan üründe boştur:
@@ -24,8 +28,9 @@ type Urun struct {
 
 // Goc ürünün göç dosyalarının ve onları denetleyen kanıtın yeridir.
 type Goc struct {
-	// Dizin golang-migrate göçlerinin dizinidir: <14 hane>_<ad>.up.sql ve <14 hane>.verify.sql.
+	// Dizin göçlerin dizinidir, Duzen oradaki dosyaların adlarıdır.
 	Dizin string
+	Duzen *Duzen
 	// Is goc.yml akışında ortak göç denetiminin işidir. Raporu aynı koşunun goc-denetimi yapıtıdır.
 	Is string
 	// Belge, imajın kendisinden yeni şemayla açıldığını söyleyen dosyadır, Cumle onu söyleyen sözleridir. Cümle o imajın
@@ -34,15 +39,29 @@ type Goc struct {
 }
 
 var tablo = []Urun{{
-	Ad: "skymail-frontend", Gate: "checks",
+	Ad: "skymail-frontend", Gate: "checks", Hat: ortakHat("imaj"),
 	SandboxSaglik: "https://sandbox-mail.yildizskylab.com/api/health", SandboxKod: http.StatusOK,
 	SandboxSayfa: "https://sandbox-mail.yildizskylab.com/login",
 }, {
-	Ad: "skynotify-backend", Gate: "gate",
+	Ad: "skynotify-backend", Gate: "gate", Hat: ortakHat("imaj"),
 	SandboxSaglik: "https://sandbox-api.yildizskylab.com/api/skynotify/ready", SandboxKod: http.StatusNoContent,
 	Goc: &Goc{
-		Dizin: "db/migrations/", Is: "goc / denetim",
+		Dizin: "db/migrations/", Duzen: golangMigrate, Is: "goc / denetim",
 		Belge: "docs/database-migrations.md", Cumle: "büyük ve kirli değilse imaj hiçbir migration uygulamadan",
+	},
+}, {
+	Ad: "core-backend", Gate: "gate", Hat: ortakHat("image (core-backend)"),
+	YanImajlar:    []string{"core-backend-media-frame", "core-pdf-tools"},
+	SandboxSaglik: "https://sandbox-api.yildizskylab.com/v1/ready", SandboxKod: http.StatusNoContent,
+	Goc: &Goc{
+		Dizin: "db/migrations/", Duzen: golangMigrate, Is: "goc / denetim",
+		Belge: "README.md", Cumle: "A database newer than the image does not stop it: the image applies nothing, changes no row and serves",
+	},
+}, {
+	Ad: "account-center", Gate: "gate", Hat: hesapMerkeziHatti,
+	Goc: &Goc{
+		Dizin: "migrations/", Duzen: numaraliAd, Is: "goc / denetim",
+		Belge: "README.md", Cumle: "Veritabanı imajdan yeniyse imaj hiçbir migration uygulamadan açılır",
 	},
 }}
 
@@ -58,6 +77,19 @@ func Bul(ad string) (Urun, bool) {
 
 // Depo GitHub deposunun tam adıdır.
 func (u Urun) Depo() string { return politika.Sahip + "/" + u.Ad }
+
+// SatirBasina ürünün göç aracının her göçü ayrı bir satırda tuttuğunu söyler. Böyle bir araç kayıtta olmayan her göçü uygular,
+// golang-migrate ise yalnız kayıttaki son göçten yenilerini.
+func (u Urun) SatirBasina() bool {
+	a, _ := politika.UrunBul(u.Ad)
+	return a.Veritabani.Kayit.SatirBasina()
+}
+
+// SurumHanesi ürünün göç sürümlerinin hane sayısıdır.
+func (u Urun) SurumHanesi() int {
+	a, _ := politika.UrunBul(u.Ad)
+	return a.Veritabani.Kayit.SurumHanesi()
+}
 
 // Imaj ürünün etiketsiz GHCR imajıdır.
 func (u Urun) Imaj() string { return "ghcr.io/" + u.Depo() }

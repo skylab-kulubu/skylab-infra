@@ -7,8 +7,6 @@ import (
 	"github.com/skylab-kulubu/skylab-infra/toplu/urun"
 )
 
-const imzalayan = "skylab-kulubu/e-skylab/.github/workflows/ghcr-yayin.yml"
-
 // gh 2.100.0 --signer-workflow yolun başını eşler ve imajı özetten
 // doğrular. Tam imzalayan ve imaj adı aynı verificationResult içinde olmalı.
 // https://github.com/cli/cli/blob/v2.100.0/pkg/cmd/attestation/verify/policy.go#L149-L168
@@ -50,13 +48,21 @@ func kanitGecerli(ham []byte, u urun.Urun, kaynakSHA, ozet string) bool {
 
 // Ürün ortak iş akışını tam SHA ile çağırır. Sürüm değişebilir, ancak
 // sertifikadaki iki kimlik de o imzalayanın tam commit'ini göstermeli.
+// İmajını kendi akışında derleyen üründe imzalayan, kaynağın kendisidir:
+// kimlikler main dalını, imzalayanın commit'i de kaynak commit'i gösterir.
 func (s alanlar) uygun(u urun.Urun, kaynakSHA string) bool {
 	sha := s.dize("buildSignerDigest")
-	kimlik := "https://github.com/" + imzalayan + "@" + sha
 	kaynakDepo := "https://github.com/" + u.Depo()
+	akis := kaynakDepo + "/" + u.Hat.Imaj.Yol + "@refs/heads/main"
+	kimlik := "https://github.com/" + u.Hat.Imzalayan + "@" + sha
+	if u.Hat.Imzalayan == u.Depo()+"/"+u.Hat.Imaj.Yol {
+		if kimlik = akis; sha != kaynakSHA {
+			return false
+		}
+	}
 	return gecerliSHA(sha) &&
 		s.dize("subjectAlternativeName") == kimlik && s.dize("buildSignerURI") == kimlik &&
-		s.dize("buildConfigURI") == kaynakDepo+"/"+ghcrYolu+"@refs/heads/main" &&
+		s.dize("buildConfigURI") == akis &&
 		s.dize("sourceRepositoryURI") == kaynakDepo && s.dize("sourceRepositoryRef") == "refs/heads/main" &&
 		s.dize("sourceRepositoryDigest") == kaynakSHA && s.dize("runnerEnvironment") == "github-hosted"
 }

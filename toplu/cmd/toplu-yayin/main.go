@@ -51,8 +51,6 @@ func main() {
 var (
 	sha  = regexp.MustCompile("^[0-9a-f]{40}$")
 	ozet = regexp.MustCompile("^[0-9a-f]{64}$")
-
-	gocSurumu = regexp.MustCompile("^[0-9]{14}$")
 )
 
 const (
@@ -91,8 +89,11 @@ func girdi(kip string) (akis.Girdi, error) {
 		return g, errors.New("ürün toplu yayının tablosunda olmalı")
 	}
 	g.YasakGoc = strings.Fields(os.Getenv("YASAK_GOC"))
-	if len(g.YasakGoc) > 0 && u.Goc == nil || slices.ContainsFunc(g.YasakGoc, func(s string) bool { return !gocSurumu.MatchString(s) }) {
-		return g, errors.New("yasak_goc göçsüz üründe boş olmalı, göçlü üründe boşlukla ayrılmış 14 haneli göç sürümleri taşır")
+	if len(g.YasakGoc) > 0 && u.Goc == nil {
+		return g, errors.New("yasak_goc göçsüz üründe boş olmalı")
+	}
+	if slices.ContainsFunc(g.YasakGoc, func(s string) bool { return !u.Goc.Duzen.SurumMu(s) }) {
+		return g, fmt.Errorf("yasak_goc bu üründe boşlukla ayrılmış %d haneli göç sürümleri taşır", u.SurumHanesi())
 	}
 	// CD_YAZ yazması açık ürünlerin boşlukla ayrılmış adlarıdır.
 	for _, ad := range strings.Fields(os.Getenv("CD_YAZ")) {

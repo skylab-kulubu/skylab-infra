@@ -14,11 +14,7 @@ import (
 	"github.com/skylab-kulubu/skylab-infra/toplu/urun"
 )
 
-const (
-	checksYolu = ".github/workflows/checks.yml"
-	ghcrYolu   = ".github/workflows/ghcr.yml"
-	gocYolu    = ".github/workflows/goc.yml"
-)
+const gocYolu = ".github/workflows/goc.yml"
 
 var (
 	tamSHA     = regexp.MustCompile("^[0-9a-f]{40}$")
@@ -28,7 +24,7 @@ var (
 	// da kanıt hatasında sessizce daha eski bir commit seçilmemeli.
 	ErrCI = errors.New("main denetimleri henüz başarılı değil")
 	// ErrKosuYok yalnız okunabilen listede terfi koşusu bulunamadığında döner.
-	ErrKosuYok = errors.New("production için GHCR koşusu yok")
+	ErrKosuYok = errors.New("production için imaj koşusu yok")
 	// ErrHenuz terfinin daha bitmediğini ya da o an okunamadığını söyler. Çağıran bekleyip yeniden sorabilir.
 	ErrHenuz = errors.New("terfi henüz doğrulanamadı")
 )
@@ -93,23 +89,30 @@ func (k Kosu) GecerliDurum() bool {
 
 // GerekliIsler u ürününün main koşusunda ayrı ayrı doğrulanacak işlerdir.
 func (k Kosu) GerekliIsler(u urun.Urun) []string {
-	switch {
-	case k.Dal == "main" && k.Ad == "Checks" && k.Yol == checksYolu:
-		return []string{u.Gate}
-	case k.Dal == "main" && k.Ad == "GHCR" && k.Yol == ghcrYolu:
-		return []string{"imaj / kanit", "imaj / sandbox"}
-	case u.Goc != nil && k.Dal == "main" && k.Ad == "Migrations" && k.Yol == gocYolu:
-		return []string{u.Goc.Is}
-	default:
+	if k.Dal != "main" {
 		return nil
 	}
+	var l []string
+	akis := urun.Akis{Ad: k.Ad, Yol: k.Yol}
+	if akis == u.Hat.Test {
+		l = append(l, u.Gate)
+	}
+	if akis == u.Hat.Imaj {
+		if l = append(l, u.Hat.Kanit); u.Hat.Sandbox != "" {
+			l = append(l, u.Hat.Sandbox)
+		}
+	}
+	if u.Goc != nil && akis == (urun.Akis{Ad: "Migrations", Yol: gocYolu}) {
+		l = append(l, u.Goc.Is)
+	}
+	return l
 }
 
-func isKapisi(ad string) kapi.Kapi {
+func isKapisi(h urun.Hat, ad string) kapi.Kapi {
 	switch ad {
-	case "imaj / kanit":
+	case h.Kanit:
 		return kapi.Imza
-	case "imaj / sandbox":
+	case h.Sandbox:
 		return kapi.Sandbox
 	default:
 		return kapi.Test
@@ -141,18 +144,18 @@ func Denetle(ctx context.Context, o Okuyucu, u urun.Urun, kaynakSHA string, geri
 		}
 		return Sonuc{}, k.Hata(errors.New("main koşuları okunamadı"))
 	}
-	checks, err := sonKosu(kosular, kaynakSHA, "main", "Checks", checksYolu)
+	test, err := sonKosu(kosular, kaynakSHA, "main", u.Hat.Test)
 	if err != nil {
 		return Sonuc{}, kapi.Test.Hata(err)
 	}
-	ghcr, err := sonKosu(kosular, kaynakSHA, "main", "GHCR", ghcrYolu)
+	derleme, err := sonKosu(kosular, kaynakSHA, "main", u.Hat.Imaj)
 	if err != nil {
 		return Sonuc{}, kapi.Imaj.Hata(err)
 	}
-	for _, k := range []Kosu{checks, ghcr} {
+	for _, k := range []Kosu{test, derleme} {
 		for _, ad := range k.GerekliIsler(u) {
 			if !basariliIs(k, ad) {
-				return Sonuc{}, isKapisi(ad).Hata(fmt.Errorf("main koşusunda %s işi doğrulanamadı", ad))
+				return Sonuc{}, isKapisi(u.Hat, ad).Hata(fmt.Errorf("main koşusunda %s işi doğrulanamadı", ad))
 			}
 		}
 	}
@@ -182,7 +185,7 @@ func Denetle(ctx context.Context, o Okuyucu, u urun.Urun, kaynakSHA string, geri
 
 // GocKosusu main commit'inin başarılı göç denetimi koşusunu bulur.
 func GocKosusu(kosular []Kosu, u urun.Urun, sha string) (int64, error) {
-	k, err := sonKosu(kosular, sha, "main", "Migrations", gocYolu)
+	k, err := sonKosu(kosular, sha, "main", urun.Akis{Ad: "Migrations", Yol: gocYolu})
 	if err == nil && (u.Goc == nil || !basariliIs(k, u.Goc.Is)) {
 		err = errors.New("main koşusunda göç denetimi doğrulanamadı")
 	}
@@ -193,6 +196,9 @@ func GocKosusu(kosular []Kosu, u urun.Urun, sha string) (int64, error) {
 }
 
 func sandboxSorunu(ctx context.Context, o Okuyucu, u urun.Urun, kaynakSHA string, ileri []string) string {
+	if u.SandboxSaglik == "" {
+		return ""
+	}
 	if kod, err := o.Saglik(ctx, u.SandboxSaglik); err != nil || kod != u.SandboxKod {
 		return "sağlık denetimi geçmedi"
 	}
@@ -207,7 +213,7 @@ func sandboxSorunu(ctx context.Context, o Okuyucu, u urun.Urun, kaynakSHA string
 
 // sonKosu aynı iş akışının en son koşusunu ve o koşunun son denemesini
 // seçer. Son deneme kırmızıysa eski yeşil sonuç kabul edilmez.
-func sonKosu(kosular []Kosu, sha, dal, ad, yol string) (Kosu, error) {
+func sonKosu(kosular []Kosu, sha, dal string, a urun.Akis) (Kosu, error) {
 	var son Kosu
 	for _, k := range kosular {
 		if k.Ad == "" || k.Yol == "" || k.SHA != sha || k.Olay != "push" || k.ID <= 0 || k.Numara <= 0 || k.Deneme <= 0 {
@@ -216,14 +222,14 @@ func sonKosu(kosular []Kosu, sha, dal, ad, yol string) (Kosu, error) {
 		if !k.GecerliDurum() {
 			return Kosu{}, errors.New("koşunun durumu veya sonucu geçersiz")
 		}
-		if k.Ad != ad && k.Yol != yol {
+		if k.Ad != a.Ad && k.Yol != a.Yol {
 			continue
 		}
-		if k.Ad != ad || k.Yol != yol || k.Dal != dal {
-			return Kosu{}, fmt.Errorf("%s koşusunun kimliği uyuşmuyor", ad)
+		if k.Ad != a.Ad || k.Yol != a.Yol || k.Dal != dal {
+			return Kosu{}, fmt.Errorf("%s koşusunun kimliği uyuşmuyor", a.Ad)
 		}
 		if k.Numara == son.Numara && (k.ID != son.ID || k.Deneme == son.Deneme) {
-			return Kosu{}, fmt.Errorf("%s koşusu birden fazla kayıtta görünüyor", ad)
+			return Kosu{}, fmt.Errorf("%s koşusu birden fazla kayıtta görünüyor", a.Ad)
 		}
 		if k.Numara > son.Numara || (k.Numara == son.Numara && k.Deneme > son.Deneme) {
 			son = k
@@ -234,7 +240,7 @@ func sonKosu(kosular []Kosu, sha, dal, ad, yol string) (Kosu, error) {
 	}
 	if son.Durum != "completed" || son.Sonuc != "success" {
 		if dal == "main" {
-			return Kosu{}, fmt.Errorf("%w (%s)", ErrCI, ad)
+			return Kosu{}, fmt.Errorf("%w (%s)", ErrCI, a.Ad)
 		}
 		if son.Durum != "completed" {
 			return Kosu{}, fmt.Errorf("%w: production imaj koşusu sürüyor", ErrHenuz)
@@ -305,11 +311,11 @@ func Terfi(ctx context.Context, o Okuyucu, u urun.Urun, kaynakSHA, productionSHA
 	if err != nil {
 		return fmt.Errorf("%w: production imaj koşusu okunamadı", ErrHenuz)
 	}
-	k, err := sonKosu(kosular, productionSHA, "production", "GHCR", ghcrYolu)
+	k, err := sonKosu(kosular, productionSHA, "production", u.Hat.Imaj)
 	if err != nil {
 		return err
 	}
-	if !terfiEdildi(k) {
+	if !terfiEdildi(k, u.Hat) {
 		return errors.New("kanıt doğrulaması, terfi veya derlemenin atlandığı doğrulanamadı")
 	}
 	ozet, err := ozetOku(ctx, o, u, "production")
@@ -322,20 +328,25 @@ func Terfi(ctx context.Context, o Okuyucu, u urun.Urun, kaynakSHA, productionSHA
 	return nil
 }
 
-func terfiEdildi(k Kosu) bool {
-	const terfi = "imaj / terfi"
-	if !basariliIs(k, terfi) {
+// terfiEdildi ürünün terfi işinin kanıtı doğrulayıp etiketi taşıdığını, hiçbir derleme işinin de koşmadığını söyler. Aynı akış
+// başka imajlar da derliyorsa onların işlerinden yalnız derlemenin atlandığı aranır, terfileri bu ürünün kanıtı değildir.
+func terfiEdildi(k Kosu, h urun.Hat) bool {
+	if !basariliIs(k, h.Terfi) {
 		return false
 	}
-	var atlandi, kanit, yayin bool
+	atlandi := map[string]bool{}
+	var kanit, yayin bool
 	for _, is := range k.Isler {
-		if strings.Contains(strings.ToLower(is.Ad), "derle") {
-			// Matris açılmadan atlanırsa platform eki olmayabilir.
-			derleme := is.Ad == "imaj / derle" || strings.HasPrefix(is.Ad, "imaj / derle (")
-			if !derleme || is.Sonuc != "skipped" {
+		derleme := derlemeIsi(h, is.Ad)
+		yan := h.Matris != "" && strings.HasPrefix(is.Ad, h.Matris) && !strings.HasPrefix(is.Ad, h.Is+" / ")
+		if derleme != "" || strings.Contains(strings.ToLower(is.Ad), "derle") {
+			if derleme == "" && !yan || is.Sonuc != "skipped" {
 				return false
 			}
-			atlandi = true
+			atlandi[derleme] = true
+		}
+		if yan {
+			continue
 		}
 		for _, a := range is.Adimlar {
 			switch a.Ad {
@@ -343,18 +354,33 @@ func terfiEdildi(k Kosu) bool {
 				if a.Sonuc != "skipped" {
 					return false
 				}
-			case "Test edilmiş imajın kanıtını doğrula (attestation)":
-				if is.Ad != terfi || kanit || a.Sonuc != "success" {
+			case h.KanitAdimi:
+				if is.Ad != h.Terfi || kanit || a.Sonuc != "success" {
 					return false
 				}
 				kanit = true
-			case "Test edilmiş imajı terfi ettir (yeniden derleme yok)":
-				if is.Ad != terfi || !kanit || yayin || a.Sonuc != "success" {
+			case h.TerfiAdimi:
+				if is.Ad != h.Terfi || !kanit || yayin || a.Sonuc != "success" {
 					return false
 				}
 				yayin = true
 			}
 		}
 	}
-	return atlandi && yayin
+	for _, ad := range h.Derleme {
+		if !atlandi[ad] {
+			return false
+		}
+	}
+	return yayin
+}
+
+// derlemeIsi işin ürünün hangi derleme işi olduğudur, değilse boş. Matris açılmadan atlanırsa platform eki olmayabilir.
+func derlemeIsi(h urun.Hat, ad string) string {
+	for _, d := range h.Derleme {
+		if ad == d || strings.HasPrefix(ad, d+" (") {
+			return d
+		}
+	}
+	return ""
 }
