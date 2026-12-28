@@ -3,6 +3,7 @@ package tofu
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/skylab-kulubu/skylab-infra/agent/motor"
 	"github.com/skylab-kulubu/skylab-infra/agent/motor/tofu/arac"
@@ -31,6 +33,7 @@ type sahteTofu struct {
 	// sonrakiPlanKodu: uygulamadan sonraki planın çıkış kodu.
 	sonrakiPlanKodu int
 	uygulandi       bool
+	applyKodu       int
 }
 
 func (s *sahteTofu) Calistir(_ context.Context, _ string, is Is) (Sonuc, error) {
@@ -59,7 +62,7 @@ func (s *sahteTofu) Calistir(_ context.Context, _ string, is Is) (Sonuc, error) 
 		if err := os.WriteFile(filepath.Join(is.State, "terraform.tfstate"), []byte(`{"encryption_version":"v0","encrypted_data":"x","meta":{}}`), 0o600); err != nil {
 			return Sonuc{}, err
 		}
-		return Sonuc{}, nil
+		return Sonuc{Kod: s.applyKodu}, nil
 	}
 	return Sonuc{Kod: 1}, nil
 }
@@ -571,9 +574,61 @@ func TestYedekSifresizStateKopyalanmaz(t *testing.T) {
 	}
 }
 
-type sayanYedek struct{ n int }
+// State değişince yedek beklemez; düşen yükleme ajanın sonraki turlarında, on dakikada bir yeniden denenir.
+func TestYedekDurumDegisince(t *testing.T) {
+	simdi := time.Now()
+	m := sahteMotor(t, &sahteTofu{})
+	y := &sayanYedek{}
+	m.Yedek, m.Saat = y, func() time.Time { return simdi }
+	yaz := func(x string) {
+		_ = os.MkdirAll(m.tofuDizini(), 0o700)
+		_ = os.WriteFile(m.statePath(), []byte(`{"encrypted_data":"`+x+`","encryption_version":"v0"}`), 0o600)
+	}
+	tur := func(ileri time.Duration, bek int, ne string) {
+		t.Helper()
+		simdi = simdi.Add(ileri)
+		if m.YedekTazele(t.Context()); y.n != bek {
+			t.Fatalf("%s: %d yükleme, beklenen %d", ne, y.n, bek)
+		}
+	}
+	tur(0, 0, "state yok")
+	yaz("a")
+	tur(time.Hour, 1, "ilk state")
+	tur(time.Hour, 1, "aynı state")
+	yaz("b")
+	y.hata = errors.New("ulaşılamadı")
+	tur(time.Hour, 2, "değişen state, düşen yükleme")
+	tur(time.Minute, 2, "hemen yeniden denenmez")
+	tur(10*time.Minute, 3, "yine düştü")
+	y.hata = nil
+	tur(10*time.Minute, 4, "düzelen yükleme")
+	tur(time.Hour, 4, "aynı state")
+	tur(yedekTazeleme, 5, "haftalık kopya")
+}
 
-func (s *sayanYedek) Yukle(context.Context, string, string) error { s.n++; return nil }
+// Düşen uygulama da state'i değiştirmiş olabilir: yedeklenir ve uygulama yine düşer.
+func TestDusenUygulamaYedeklenir(t *testing.T) {
+	for _, kod := range []int{0, 1} {
+		m := sahteMotor(t, &sahteTofu{planKodu: 2, gosterim: gosterimDegisen, applyKodu: kod})
+		y := &sayanYedek{}
+		m.Yedek = y
+		g := motor.Girdi{Commit: strings.Repeat("a", 40), Dizin: iyiIcerik(t)}
+		p, err := m.Planla(t.Context(), g)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := m.Uygula(t.Context(), g, p); (err != nil) != (kod != 0) || y.n != 1 {
+			t.Errorf("apply çıkışı %d: hata %v, %d yükleme", kod, err, y.n)
+		}
+	}
+}
+
+type sayanYedek struct {
+	n    int
+	hata error
+}
+
+func (s *sayanYedek) Yukle(context.Context, string, string) error { s.n++; return s.hata }
 
 func TestSystemdYalitimi(t *testing.T) {
 	ben, err := user.Current()
