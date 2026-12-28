@@ -82,14 +82,20 @@ type Kosucu struct {
 	Saat func() time.Time
 }
 
-// Hazirla yeni imajı kayıt defteri girişi olmadan çeker ve uygulamanın veritabanı adresinin işe uygun olduğuna bakar. Sahip
-// girişi açılmadan önce çağrılır: imajın inmesi girişin açık kaldığı süreye girmesin.
-func (k *Kosucu) Hazirla(ctx context.Context, u politika.Urun, ozet string) error {
+// Uygun koşan uygulamanın veritabanı adresinin ve sertifikasının göç işine uyduğuna bakar; imaj çekmez, bir şey yazmaz.
+func (k *Kosucu) Uygun(ctx context.Context, u politika.Urun) error {
 	x, gorev, err := k.adres(ctx, u, veritabani.SahipGirisi{Rol: u.Veritabani.SahipRolu})
 	if err != nil {
 		return err
 	}
-	if _, err := sertifika(x, gorev.Baglar); err != nil {
+	_, err = sertifika(x, gorev.Baglar)
+	return err
+}
+
+// Hazirla yeni imajı kayıt defteri girişi olmadan çeker ve uygulamanın hâlâ uygun olduğuna bakar. Sahip girişi açılmadan
+// önce çağrılır: imajın inmesi girişin açık kaldığı süreye girmesin.
+func (k *Kosucu) Hazirla(ctx context.Context, u politika.Urun, ozet string) error {
+	if err := k.Uygun(ctx, u); err != nil {
 		return err
 	}
 	if _, hata, err := k.docker(ctx, cekmeSuresi, "pull", "-q", u.Imaj+"@"+ozet); err != nil {

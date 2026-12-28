@@ -239,6 +239,7 @@ func calistir(ctx context.Context, komut string, a ayar, cikti io.Writer) error 
 	}
 
 	vt := &veritabani.Istemci{Kap: func(ctx context.Context) (string, error) { return dk.KosanKap(ctx, politika.PostgresKabi) }}
+	gocIsi := &gocisi.Kosucu{Docker: dk, Ayrinti: func(f string, x ...any) { _ = tam.Yaz(f, x...) }}
 	dokum := &veritabani.Dokumcu{Istemci: vt, Dizin: veritabani.VarsayilanDokumDizini, Alici: veritabani.VarsayilanAlici}
 	ag := &ajan.Ajan{
 		GitHub:      gh,
@@ -253,6 +254,7 @@ func calistir(ctx context.Context, komut string, a ayar, cikti io.Writer) error 
 			Goc: &sunucu.GocKaynaklari{
 				Veritabani: vt, Dokploy: dp, Docker: dk, BosAlan: sunucu.BosAlan, DokumHazir: dokum.Hazir,
 				DokumDizini: filepath.Dir(dokum.Dizin), // dizini ilk döküm açar
+				GocIsi:      gocIsi,
 				KilitBos:    func() bool { return kilit.TutuluMu(kilit.OrtakKilit, kilit.ProcLocks) == kilit.Bos },
 			}},
 		Sahip:          vt,
@@ -267,7 +269,7 @@ func calistir(ctx context.Context, komut string, a ayar, cikti io.Writer) error 
 	if canliUrunler != nil {
 		ag.Canli = &ajan.Canli{Urunler: canliUrunler, GitHub: gh, Dokploy: dp, Sureler: uygula.UrunSureleri,
 			Uyari: rapor.RotatorUyarisi{}, Dokum: dokum, SahipDosyasi: kilit.SahipDosyasi, Bekleme: kilit.VarsayilanBekleme(),
-			GocIsi: &gocisi.Kosucu{Docker: dk, Ayrinti: func(f string, x ...any) { _ = tam.Yaz(f, x...) }}}
+			GocIsi: gocIsi}
 		basladi = "canlı kipte başladı (yazılabilen ürünler: " + strings.Join(canliUrunler, ", ") + ")"
 	}
 	fmt.Fprintf(cikti, "skylab-deployer %s %s\n", surum, basladi)

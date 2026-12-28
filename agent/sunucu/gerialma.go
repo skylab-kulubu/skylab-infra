@@ -77,6 +77,16 @@ func (d *Denetci) GeriAlmaKomutlari(ctx context.Context, u politika.Urun, p plan
 		yaz(kapanma)
 		kapan("geri-donuldu")
 		yaz("   Göçler geri alınmaz. Düzeltme main'e girer ve yeni bir toplu yayınla çıkar; kalan göçleri o yayın uygular.")
+	case DonusAraya:
+		yaz("2) ARAYA BAŞKA BİR YAYIN GİRMİŞ OLABİLİR, DAĞITIM YOK")
+		yaz("   Göçler dağıtımdan önce uygulanıyordu. Ajan yeni imajı dağıtmadı, imaj alanının üstüne yazmadı. Bıraktığı değer:")
+		yaz("     %s@%s", u.Imaj, p.OncekiOzet)
+		yaz("   Dokploy, %s, Docker Image alanı başkaysa onu yapan yayınını bitirir, üstüne yazılmaz. Aynıysa Deploy'a basılmaz.", u.Ad)
+		denetim("o yayının özeti, alan değişmediyse " + p.OncekiOzet)
+		yaz("")
+		yaz(kapanma)
+		kapan("geri-donuldu")
+		yaz("   Göçler geri alınmaz. Bu yayın hâlâ gerekiyorsa toplu yayın baştan çalıştırılır; uygulanmış göç yeniden koşmaz.")
 	default:
 		yaz("2) İMAJ ALANINA DOKUNULMAZ")
 		yaz("   Neden: %s.", donus)

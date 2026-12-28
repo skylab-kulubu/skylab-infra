@@ -160,9 +160,9 @@ yalnız ilk iki kapı koşar. Bozuk bir doğrulama sorgusu beklemekle düzelmez,
 Gölge kipte ortak kilit ajanda değildir ve bir okuma sihirbazın koşan göçünü bekletebilir: ajan her sorgudan önce kilidin
 boş olduğuna bakar, doluysa sorguyu göndermez.
 
-Göçü ayrı işte uygulanan üründe (bugün yok, aşağıda) üç kapı başkadır: göç kipi `off` olmalı ve bekleyen göç olmasa da
+Göçü ayrı işte uygulanan üründe (bugün yok, aşağıda) dört kapı başkadır: göç kipi `off` olmalı ve bekleyen göç olmasa da
 bakılır; tahmini sürenin iki katı sağlık denetiminin payına değil göç işinin 15 dakikasına sığmalı; veritabanı rolleri
-ayrılmış düzende olmalı.
+ayrılmış düzende olmalı; koşan uygulamanın veritabanı adresi ve sertifikası göç işinin kullanabileceği biçimde olmalı.
 
 Dağıtımdan sonra kayıt planın son göçünde ve temiz olmalı, her göçün doğrulama sorgusu 1 vermeli, tamamlanmamış indeks
 kalmamalı. Göç yarıda kalırsa (kayıt "dirty", aracın kilidi boş) ajan sürenin dolmasını beklemeden durur.
@@ -203,13 +203,17 @@ göç işi (en çok 15 dakika), kapat, rol denetimi. Açmanın bu sıradan başk
    görevinin ağ alanında, salt okur dosya sistemiyle, yetkisiz. Adres kaba 0600 bir ortam dosyasıyla geçer, dosya kap açılınca
    silinir. Sandbox'ın dışarıdan kap kabul etmeyen ağında da production'da da aynı yol çalışır.
 4. İş ancak komut 0 ile çıkar ve son satırında `{"event":"migrations","ok":true}` derse tutmuş sayılır. Giriş kapanır; göç
-   kaydına, göçlerin nesnelerine ve rollere yeniden bakılır. Hepsi yerindeyse yeni özet yazılır ve dağıtım istenir.
+   kaydına, göçlerin nesnelerine ve rollere yeniden bakılır.
+5. Yayın kapıları (GHCR özeti, Dokploy imaj alanı, koşan görevler, production dalının izi) yeniden okunur: iş dakikalar
+   sürebilir ve ortak kilit elle yapılan bir yayını durdurmaz. Hepsi yerindeyse yeni özet yazılır ve dağıtım istenir.
 
 | Olan | Sonuç |
 |---|---|
 | Komut hata verdi ya da 15 dakikada bitmedi, kayıt işten önceki sürümde ve temiz | hiçbir göç uygulanmadı: yayın baştan denenir, üç denemede durur |
 | Kayıt yarıda (dirty), başka bir sürümde ya da okunamıyor; komut göç uygulayıp hata verdi; roller bozuk | durur, dağıtım istenmez, onarım adımları yazılır |
-| Ajan iş sürerken durdu ya da öldü | kap koşmayı sürdürür; açılan ajan aynı kabın bitmesini bekler, girişi kapatır, yayını baştan dener. Göç uygulanmışsa iş yeniden koşmaz |
+| Ajan iş sürerken durdu ya da öldü | kap koşmayı sürdürür; açılan ajan aynı kabın bitmesini bekler, girişi kapatır. Sonuç yukarıdaki iki satırdaki gibidir; iş tutmuşsa ya da nasıl bittiği bilinmiyorsa yayın baştan denenir, uygulanmış göç yeniden koşmaz |
+| İş sürerken GHCR özeti ya da production dalı değişti | dağıtım istenmez; yayın baştan denenir ve ilk kapıda durur |
+| İş sürerken imaj alanını başkası değiştirdi, planda olmayan bir imaj koşmaya başladı ya da ürün okunamıyor | durur; alana yazmaz, dağıtım istemez, sıradaki işi silmez |
 | İş tuttu, dağıtım tutmadı | önceki imaj yeni şemayla açılabildiği için ajan kendiliğinden döner; ağır göç taşıyan yayında ve düzeltme yayınında dönmez |
 
 Kap ajanın birimine bağlı değildir (`docker run -d`, bitişi Docker API'sinden okunur). Bu yüzden birimin `KillMode` ya da
@@ -602,5 +606,8 @@ yazar. GitHub'ın verdiği token'ın izinleri ya da depoları istenenden farklı
   engelleyebilir. Ajan aynı imajı kendiliğinden yeniden dağıtmaz; görev kendisi yeniden denemezse durur.
 - Göç işi koşan bir uygulama görevi ister (ağ alanı onundur). Görev iş sırasında yeniden başlarsa göç kabının veritabanına
   yolu kesilir, sunucu yeniden başlarsa kap da ölür. İkisinde de iş düşer; göç yarıda kaldıysa ajan durur.
+- Göçü ayrı işte uygulanan üründe ajanın kendiliğinden dönmesi göçlerin yalnız genişlettiği varsayımına dayanır. Kilit
+  kuralları tablo ve sütun düşürmeyi yakalar; işlev, görünüm, tetikleyici ya da kısıt düşürmeyi ve veri silmeyi yakalamaz.
+  Önceki imajı çalışır bırakmak göçün yazarının ve incelemesinin işidir.
 - Göç kaydını bugün yalnız golang-migrate'in tek satırlık `schema_migrations` tablosundan okur.
 - Yoklama ile çalışır (webhook yok): sunucuya gelen bağlantı açılmaz.

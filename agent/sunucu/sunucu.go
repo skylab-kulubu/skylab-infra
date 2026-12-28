@@ -679,6 +679,8 @@ const (
 	DonusUlasilmaz
 	// DonusGoc: göç işi tutmadı, yeni imaj hiç dağıtılmadı; önceki imaj zaten koşuyor.
 	DonusGoc
+	// DonusAraya: göç işinden sonra ürün ajanın bıraktığı gibi değildi ya da okunamadı. Ajan ne yazdı ne dağıttı.
+	DonusAraya
 )
 
 func (d Donus) String() string {
@@ -693,6 +695,8 @@ func (d Donus) String() string {
 		return "görevler sağlıklı ama siteye dışarıdan bağlanılamıyor; eski imaj da aynı kesintinin arkasında kalırdı"
 	case DonusGoc:
 		return "göç işi tamamlanmadı; yeni imaj dağıtılmadı, önceki imaj koşuyor"
+	case DonusAraya:
+		return "göç işi sürerken araya başka bir yayın girmiş ya da ürün okunamadı; ajan dağıtmadı"
 	}
 	return "ajan yayını nerede bıraktığını okuyamadı"
 }
@@ -774,6 +778,18 @@ func GocDurdu(u politika.Urun, kayit *veritabani.GocKaydi) (satirlar []rapor.Sat
 	satir("göç kaydı (%s) son okumada: %s", u.Veritabani.GocTablosu, gocOzeti(kayit))
 	satir("dirty ise kayıt ürün deposundaki göç belgesine göre onarılır; onarım aynı gün, gece sır yenilemesinden önce biter")
 	satir("Dokploy imaj alanı yayın öncesi özette kalır, dağıtım istenmez; göçler geri alınmaz, down koşulmaz")
+	return satirlar
+}
+
+// ArayaGirdi göç işi sürerken araya başka bir yayının girdiği (ya da ajanın ürünü okuyamadığı) yayının raporundaki
+// adımlardır: neyin koştuğunu o yayını yapan bilir.
+func ArayaGirdi(u politika.Urun) (satirlar []rapor.Satir) {
+	satir := func(ileti string) {
+		satirlar = append(satirlar, rapor.Yeni("geri-alma", u.Ad, rapor.Bilgi, ileti))
+	}
+	satir(fmt.Sprintf("elle: %s", DonusAraya))
+	satir("ajan imaj alanının üstüne yazmadı; o yayını yapan bitirir ya da alanı yayın öncesi özete döndürür")
+	satir("göçler geri alınmaz, down koşulmaz; toplu yayın gerekiyorsa sonra baştan çalıştırılır")
 	return satirlar
 }
 

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/skylab-kulubu/skylab-infra/agent/dokploy"
+	"github.com/skylab-kulubu/skylab-infra/agent/gocisi"
 	"github.com/skylab-kulubu/skylab-infra/agent/plan"
 	"github.com/skylab-kulubu/skylab-infra/agent/politika"
 	"github.com/skylab-kulubu/skylab-infra/agent/veritabani"
@@ -41,6 +42,10 @@ type GocKaynaklari struct {
 	DokumDizini string
 	// DokumHazir yayın öncesi dökümün alınabileceğini denetler (veritabani.Dokumcu.Hazir); döküm almaz.
 	DokumHazir func() error
+	// GocIsi göçü ayrı işte uygulanan üründe işin koşan uygulamadan aldığı adrese bakar (gocisi.Kosucu).
+	GocIsi interface {
+		Uygun(ctx context.Context, u politika.Urun) error
+	}
 	// KilitBos ortak yayın kilidinin boş olduğunu söyler. Yalnız gölge kipte sorulur: orada kilit ajanda değildir ve bir
 	// okuma sihirbazın o an koşan göçünü bekletebilir. Canlı kipte kilidi ajanın kendisi tutar.
 	KilitBos func() bool
@@ -111,6 +116,8 @@ func (d *Denetci) gocOncesi(ctx context.Context, u politika.Urun, p plan.Urun, a
 	}
 	if vt.Duzen != politika.GocAyriIs {
 		d.gocKipi(ctx, t, u, gocKipiAcik)
+	} else {
+		d.gocIsineUygun(ctx, t, u)
 	}
 	d.disk(ctx, t)
 	if err := d.Goc.DokumHazir(); err != nil {
@@ -143,6 +150,24 @@ func (d *Denetci) gocOncesi(ctx context.Context, u politika.Urun, p plan.Urun, a
 	}
 	d.gocSuresi(ctx, t, u, kalan, tablolar)
 	return t.s
+}
+
+// gocIsineUygun göç işinin koşabileceğine terfiden önce de bakar: sonra anlaşılırsa ürün terfi etmiş ama dağıtılmamış kalır.
+func (d *Denetci) gocIsineUygun(ctx context.Context, t *toplayici, u politika.Urun) {
+	if d.Goc.GocIsi == nil {
+		t.kotu("ajan göç işini koşturamıyor")
+		return
+	}
+	err := d.Goc.GocIsi.Uygun(ctx, u)
+	var h *gocisi.Hata
+	switch {
+	case err == nil:
+		t.iyi("uygulamanın veritabanı adresi göç işine uygun")
+	case errors.As(err, &h) && !h.Belirsiz:
+		t.kotu("%s", h.Neden)
+	default:
+		t.okunamadi("uygulamanın veritabanı adresi okunamadı")
+	}
 }
 
 // GocSonrasi göçlü ürünün dağıtımdan sonraki denetimleridir: kayıt planın son göçünde ve temiz, her göçün nesneleri yerinde,
