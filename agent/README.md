@@ -600,9 +600,12 @@ bakar (`fark`). Varsayılan kapalıdır. Yalnız okur: motorların salt okur `Dr
 | `tofu-cloudflare`, `ansible` | henüz yok; "kapalı" görünür |
 
 - **Dört durum var:** fark yok, fark, okunamadı, kapalı. Okunamayan kaynak "fark yok" sayılmaz. Başka bir denetimin 24
-  saatten eski sonucu okunamadı sayılır. Kurulmamış denetim ve açılmamış motor kapalıdır, hata değildir.
+  saatten eski sonucu okunamadı sayılır. Kurulmamış denetim ve açılmamış motor kapalıdır, hata değildir. Canlıda olmayan bir
+  RabbitMQ servis girişi de farktır: motor, girişin henüz açılmadığını mı yoksa silindiğini mi bilemez.
 - **Posta:** o sabah yeni ya da değişmiş bütün farklar tek postadır ve yalnız işletme alıcısına gider. Süren fark yeniden
-  postalanmaz. Okunamayan kaynak ilk sabah, sonra haftada bir yazılır; açık bir kaynağın kapanması bir kez yazılır.
+  postalanmaz. Okunamayan kaynak öğleye kadar saat başı yeniden denenir; o sabah hiç okunamadıysa yazılır, sürerse haftada
+  bir yinelenir. Kendi postasını gönderen denetimin okunamadığı da yazılır, çünkü hiç koşmadıysa kendi postası da gitmemiştir.
+  Açık bir kaynağın kapanması bir kez yazılır.
 - **Issue:** ayrı anahtar, `-gece-farki-issue` (yalnız canlı kipte). Kaynak başına tek issue vardır; fark değişince metni
   güncellenir, kapanınca issue kapanır, okunamayan ya da kapalı kaynağınki açık kalır. Elle kapatılan issue, fark değişmedikçe
   yeniden açılmaz. Depo herkese açık olduğu için metinde değer yoktur; OpenTofu kaynağının ya da kuyruğun adı yazılır,
@@ -610,12 +613,15 @@ bakar (`fark`). Varsayılan kapalıdır. Yalnız okur: motorların salt okur `Dr
 - **Birleşmiş ama uygulanmamış değişiklik de farktır:** ajan iki durumu birbirinden ayıramaz.
 - **Zaman:** gece işleri (yedek, parola değişimi, politika ve Keycloak denetimleri) 07.00'ye kadar biter. O sırada bir
   kayıt işleniyor ya da sunucuda başka bir iş koşuyorsa ölçüm bekler; sürerken başlarsa sonucu atılır. Posta gitmezse ya da
-  ölçüm atılırsa saat başı yeniden denenir. Öğleden sonra beklenmez: takılı kalmış bir kayıt denetimi sessizce kapatmasın.
-- Ölçüm ayrı iş parçasında koşar, ürün yayınları onu beklemez. Aynı motorun ayar kaydı ölçümün bitmesini bekler.
+  ölçüm atılırsa saat başı yeniden denenir. Öğleden sonra yalnız o anda işlenen kayıt beklenir: takılı kalmış bir kayıt
+  denetimi sessizce kapatmasın.
+- Ölçüm, posta ve issue yazımı ayrı iş parçasında koşar; ürün yayınları onları beklemez, orada bir panik ajanı düşürmez.
+  Aynı motorun ayar kaydı ölçümün bitmesini en çok 3 dakika bekler.
 - Durum `/var/lib/skylab-deployer/gece-farki.json` dosyasındadır; silinirse süren farklar bir kez daha postalanır.
 
 `skylab-deployer gece-farki` aynı kaynaklara bir kez bakar ve sonucu yazar; posta göndermez, durum dosyasına dokunmaz. Bir
-kaynak okunamazsa 1 ile çıkar. Servis koşarken de kullanılabilir. Kimliği `dokploy-olc` gibi `systemd-run` ile alır.
+kaynak okunamazsa 1 ile çıkar. Servis koşarken de kullanılabilir, ama ayar kaydı sürerken koşma: OpenTofu'nun
+state kilidini tutar, uygulama düşebilir. Kimliği `dokploy-olc` gibi `systemd-run` ile alır.
 
 ## Kurulum için sözleşme (bilet 07)
 

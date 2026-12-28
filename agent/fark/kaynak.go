@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/skylab-kulubu/skylab-infra/agent/motor"
+	"github.com/skylab-kulubu/skylab-infra/agent/rapor"
 )
 
 // Motor ayar motorunun salt okur yarısını kaynağa çevirir. girdi main'in başındaki içeriktir; acik plan satırının
@@ -25,15 +26,23 @@ func Motor(m motor.Motor, girdi func(context.Context) (motor.Girdi, error), acik
 			return Sonuc{}, err
 		}
 		p, err := m.Drift(ctx, g)
+		// Motorun beklettiği satır (canlıda olmayan servis girişi) plana girmez ve planı doldurmaz; ama yeni bir giriş mi
+		// bekleniyor, var olan mı silindi, motor bilemez. İkisi de farktır.
+		bekleyen := ""
+		for _, x := range p.Satirlar {
+			if x.Sonuc == rapor.Bekle {
+				bekleyen += "\n" + x.Ileti
+			}
+		}
 		switch {
 		case err != nil:
 			return Sonuc{}, err
 		case p.Kapali:
 			return Sonuc{Durum: Kapali, Neden: "motor bu ajanda açık değil"}, nil
-		case p.Bos && !p.Durdu:
+		case p.Bos && !p.Durdu && bekleyen == "":
 			return Sonuc{Durum: FarkYok}, nil
 		}
-		s := Sonuc{Durum: Fark, Iz: p.Ozet(), Satirlar: p.Satirlar}
+		s := Sonuc{Durum: Fark, Iz: p.Ozet() + bekleyen, Satirlar: p.Satirlar}
 		for _, x := range p.Satirlar {
 			if a := acik(x.Ileti); a != "" {
 				s.Acik = append(s.Acik, a)
@@ -48,9 +57,10 @@ var reTofuKaynagi = regexp.MustCompile(`^[^:()]+(?: \(dizinli\))?: [\p{L} ]+`)
 // TofuAcik kaynağın türünü, adını ve eylemi bırakır; değişen özniteliklerin adları yalnız postaya gider.
 func TofuAcik(ileti string) string { return strings.TrimSpace(reTofuKaynagi.FindString(ileti)) }
 
-var reRabbitAcik = regexp.MustCompile(`^(tanımda olmayan )?(exchange|kuyruk|bağ|policy)[ :]`)
+var reRabbitAcik = regexp.MustCompile(`^(tanımda olmayan )?(exchange|kuyruk|bağ|policy)(:| [^(])`)
 
-// RabbitmqAcik yalnız exchange, kuyruk, bağ ve policy satırlarını bırakır. Kullanıcı, izin, vhost ve çalışma parametresi
+// RabbitmqAcik yalnız exchange, kuyruk, bağ ve policy satırlarını bırakır; adı bunlardan biri olan bir servisin satırı
+// parantezle sürer. Kullanıcı, izin, vhost ve çalışma parametresi
 // farkı bir erişim açığını tarif edebilir; yalnız postaya gider.
 func RabbitmqAcik(ileti string) string {
 	if reRabbitAcik.MatchString(ileti) {

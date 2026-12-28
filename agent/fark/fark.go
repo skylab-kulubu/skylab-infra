@@ -13,6 +13,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -82,10 +83,11 @@ const (
 	// Toplama 07.00'de başlar: gece işleri (yedek 02.20, parola değişimi 03.30, politika denetimi 04.40, Keycloak denetimi
 	// 06.00) o saate kadar biter.
 	baslama = 7
-	// Öğlene kadar sunucunun boş olması beklenir ve düşen tur saat başı yenilenir. Öğleden sonra beklenmez: takılı kalmış
-	// bir kayıt denetimi sessizce kapatmasın.
-	ogle         = 12
-	kaynakSuresi = 10 * time.Minute
+	// Öğlene kadar sunucunun boş olması beklenir ve eksik kalan tur saat başı yenilenir. Öğleden sonra süren kayıt ve
+	// meşgul sunucu beklenmez: takılı kalmış bir kayıt denetimi sessizce kapatmasın.
+	ogle = 12
+	// Ölçüm sürerken gelen ayar kaydı aynı motoru en çok bu kadar bekler.
+	kaynakSuresi = 3 * time.Minute
 	// Okunamayan kaynağın issue'su olmadığı için postası haftada bir yinelenir (bir saat pay).
 	hatirlatma = 7*24*time.Hour - time.Hour
 )
@@ -124,25 +126,38 @@ type Toplayici struct {
 	d     *durum
 	olcum chan []Sonuc
 	bozuk bool
+	// yazim doluyken t.d yalnız yaz'ın iş parçasınındır.
+	yazim chan bool
 }
 
-// Tur ajanın döngüsünün her turunda çağrılır ve beklemez: ölçüm ayrı iş parçasında koşar. isVar o turda bir kaydın
-// işlendiğidir; ölçüm o sırada başlamaz, sürüyorsa sonucu atılır (yarım yayın fark gibi görünür).
-func (t *Toplayici) Tur(ctx context.Context, isVar bool) {
+// Tur ajanın döngüsünün her turunda çağrılır ve beklemez: ölçüm de, sonuçların yazımı da ayrı iş parçasında koşar.
+// islendi o turda bir kaydın işlendiği, suren günlükte bitmemiş kayıt olduğudur; ölçüm o sırada başlamaz, sürüyorsa
+// sonucu atılır (yarım yayın fark gibi görünür).
+func (t *Toplayici) Tur(ctx context.Context, islendi, suren bool) {
 	simdi := t.Saat()
 	saat := simdi.In(istanbul).Hour()
-	mesgul := func() bool { return saat < ogle && (isVar || t.Mesgul(ctx)) }
+	mesgul := func() bool { return islendi || saat < ogle && (suren || t.Mesgul(ctx)) }
+	if t.yazim != nil {
+		select {
+		case tamam := <-t.yazim:
+			t.yazim = nil
+			t.bitir(simdi, tamam)
+		default:
+		}
+		return
+	}
 	if t.olcum != nil {
 		t.bozuk = t.bozuk || mesgul()
 		select {
 		case l := <-t.olcum:
 			t.olcum = nil
-			if t.bozuk || !t.isle(ctx, l) {
-				t.d.Sonraki = yenidenDene(simdi)
-			} else {
-				t.d.Sonraki = sonrakiSabah(simdi)
+			if t.bozuk {
+				t.bitir(simdi, false)
+				return
 			}
-			t.sakla()
+			kanal := make(chan bool, 1)
+			t.yazim = kanal
+			go func() { kanal <- t.yaz(ctx, l) }()
 		default:
 		}
 		return
@@ -161,6 +176,14 @@ func (t *Toplayici) Tur(ctx context.Context, isVar bool) {
 	kanal := make(chan []Sonuc, 1)
 	t.olcum, t.bozuk = kanal, false
 	go func() { kanal <- t.Olc(ctx) }()
+}
+
+func (t *Toplayici) bitir(simdi time.Time, tamam bool) {
+	t.d.Sonraki = sonrakiSabah(simdi)
+	if !tamam {
+		t.d.Sonraki = yenidenDene(simdi)
+	}
+	t.sakla()
 }
 
 func sonrakiSabah(t time.Time) time.Time {
@@ -184,7 +207,7 @@ func (t *Toplayici) Olc(ctx context.Context) []Sonuc {
 	l := make([]Sonuc, len(t.Kaynaklar))
 	for i, k := range t.Kaynaklar {
 		c, iptal := context.WithTimeout(ctx, kaynakSuresi)
-		s, err := k.Bak(c)
+		s, err := korumali(func() (Sonuc, error) { return k.Bak(c) })
 		iptal()
 		if err != nil {
 			t.Ayrinti("gece farkı %s: %v", k.Ad, err)
@@ -196,9 +219,31 @@ func (t *Toplayici) Olc(ctx context.Context) []Sonuc {
 	return l
 }
 
-// isle sonuçları postaya ve issue'lara çevirir. İkisinden biri yazılamazsa false döner; o kısım yeniden denenir.
+// korumali panik eden f'yi hata sayar: denetimdeki bir kusur ajanı, dolayısıyla ürün yayınını düşürmesin.
+func korumali[T any](f func() (T, error)) (v T, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			err = fmt.Errorf("panik: %v\n%s", p, debug.Stack())
+		}
+	}()
+	return f()
+}
+
+func (t *Toplayici) yaz(ctx context.Context, l []Sonuc) bool {
+	tamam, err := korumali(func() (bool, error) { return t.isle(ctx, l), nil })
+	if err != nil {
+		t.Ayrinti("gece farkı yazılamadı: %v", err)
+	}
+	return tamam && err == nil
+}
+
+// isle sonuçları postaya ve issue'lara çevirir. Eksik kalan (okunamayan kaynak, düşen yazım) varsa false döner; tur
+// yeniden denenir.
 func (t *Toplayici) isle(ctx context.Context, sonuclar []Sonuc) bool {
 	simdi := t.Saat()
+	// Kısa bir kesinti postalanmasın: okunamayan kaynak o sabah yeniden denenecekse son denemeye kadar susulur.
+	sonDeneme := yenidenDene(simdi).Equal(sonrakiSabah(simdi))
+	tamam := true
 	yeniler := map[string]kayit{}
 	var adlar []string
 	var bas, kalan []rapor.Satir
@@ -216,7 +261,9 @@ func (t *Toplayici) isle(ctx context.Context, sonuclar []Sonuc) bool {
 			haber = bilinen && !e.Kapali
 			y.Postalanan, y.Kapali = e.Postalanan, true
 		default:
-			haber = !k.KendiPostasi && simdi.Sub(e.Okunamayan) >= hatirlatma
+			// Kendi postasını gönderen denetim hiç koşmadıysa postası da gitmemiştir; bu yüzden o da yazılır.
+			tamam = false
+			haber = sonDeneme && simdi.Sub(e.Okunamayan) >= hatirlatma
 			y.Postalanan, y.Okunamayan = e.Postalanan, e.Okunamayan
 			if haber {
 				y.Okunamayan = simdi
@@ -230,7 +277,6 @@ func (t *Toplayici) isle(ctx context.Context, sonuclar []Sonuc) bool {
 			kalan = append(kalan, s.satir(k.Ad))
 		}
 	}
-	tamam := true
 	if len(bas) > 0 {
 		konu := "Gece farkı: " + strings.Join(adlar, ", ")
 		if len(adlar) > 3 {
@@ -241,11 +287,17 @@ func (t *Toplayici) isle(ctx context.Context, sonuclar []Sonuc) bool {
 		if err := t.Posta.Gonder(c, konu, append(bas, kalan...)); err != nil {
 			t.Ayrinti("gece farkı postası gönderilemedi: %v", err)
 			tamam = false
+			// Postalanmamış haberin izi eski kalır ki yeniden denensin; öteki kaynakların izi ilerler.
+			for _, ad := range adlar {
+				delete(yeniler, ad)
+				if e, var_ := t.d.Kaynaklar[ad]; var_ {
+					yeniler[ad] = e
+				}
+			}
 		}
 	}
-	if tamam {
-		t.d.Kaynaklar = yeniler
-	}
+	t.d.Kaynaklar = yeniler
+	t.sakla() // issue yazımı sürerken ajan ölürse aynı posta yinelenmesin
 	return t.issuelar(ctx, sonuclar) && tamam
 }
 
