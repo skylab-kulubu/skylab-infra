@@ -409,6 +409,31 @@ func TestKapilar(t *testing.T) {
 	}
 }
 
+// Yeni imaj sağlıksızken Dokploy da okunamıyor: ajan tutmayan yazımdan sonra araya giren yayını bir kez sorar, yanıt
+// beklemez. Bozuk imaj koşarken geri dönüş ve haber gecikmesin.
+func TestArayaBakisGeciktirmez(t *testing.T) {
+	for ad, d := range map[string]struct {
+		kur  func(*dunya) (politika.Urun, plan.Urun)
+		sure func(Sureler) time.Duration // ajanın kendi beklemeleri
+	}{
+		"göçsüz ürün":               {func(*dunya) (politika.Urun, plan.Urun) { return urun, pl }, func(s Sureler) time.Duration { return s.Yerlesme + s.Yon }},
+		"göçü ayrı işte":            {func(d *dunya) (politika.Urun, plan.Urun) { u, p, _ := ayriIs(d); return u, p }, func(s Sureler) time.Duration { return s.Yerlesme + s.Yon }},
+		"açılışta göçlü (dönülmez)": {func(d *dunya) (politika.Urun, plan.Urun) { return goclu(d, yeniGoc) }, func(s Sureler) time.Duration { return s.Yerlesme }},
+	} {
+		t.Run(ad, func(t *testing.T) {
+			w := yeni(t)
+			u, p := d.kur(w)
+			w.kotu, w.kotuluk = hedef, "sagliksiz"
+			w.dagit = func() (bool, error) { w.dagit, w.hata["uygulama"] = nil, errors.New("HTTP 502"); return true, nil }
+			s, _ := w.kosPlan(u, p)
+			w.bek(s, Yarim, true, alanHedef, hedef)
+			if gecen, enCok := w.simdi.Sub(saat0), d.sure(UrunSureleri(u))+w.surer+time.Minute; gecen > enCok {
+				t.Errorf("ajan %s sonra durdu, en çok %s olmalı (%s)", gecen, enCok, s.Neden)
+			}
+		})
+	}
+}
+
 // GitHub'ın kimliksiz okuma sınırı dar: production dalı ancak öbür kapılar geçince okunur.
 func TestIzEnSonda(t *testing.T) {
 	d := yeni(t)

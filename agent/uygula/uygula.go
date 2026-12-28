@@ -310,11 +310,10 @@ func (i *is) tazeAlan(ctx context.Context) (a dokploy.Uygulama, err error) {
 	return a, err
 }
 
-// arayaGirmis tutmayan bir yazımdan sonra alana bakar: beklenirken elle yayın yapılmışsa neden odur ve operatöre önceki
-// imaja dönme adımları yazılmaz.
+// arayaGirmis tutmayan bir yazımdan sonra alana bir kez bakar: beklenirken elle yayın yapılmışsa neden odur ve operatöre
+// önceki imaja dönme adımları yazılmaz. Alan okunamazsa beklemez, bilinen neden kalır: bozuk imaj koşuyor olabilir.
 func (i *is) arayaGirmis(ctx context.Context, neden error) bool {
-	_, err := i.tazeAlan(ctx)
-	if ar := (*araya)(nil); !errors.As(err, &ar) {
+	if a, err := i.uygulama(ctx); err != nil || i.alanBizim(a) {
 		return false
 	}
 	i.ayrinti("araya giren yayından önceki neden: %v", neden)
