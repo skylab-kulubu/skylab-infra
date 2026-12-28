@@ -6,6 +6,7 @@
 package politika
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"time"
@@ -217,13 +218,13 @@ const (
 	// GocAcilista: yeni imaj bekleyen göçleri açılırken kendisi uygular (golang-migrate, DATABASE_MIGRATIONS_MODE apply).
 	GocAcilista GocDuzeni = "acilista"
 	// GocAyriIs: ajan göçleri dağıtımdan önce, yeni imajın tek seferlik bir kabında, veritabanının sahibi rolüyle uygular;
-	// uygulama yalnız okur ve yazar bir rolle, göç kipi kapalı açılır. Bu sürüm onu koşturamaz, plan ayrıştırması bu
-	// düzendeki ürünü reddeder: önce veritabanı rollerinin ayrılması ve parolalarının döndürülmesi gerekir. Yeri burada
-	// durur ki ürün o düzene geçince yalnız kendi satırı değişsin.
+	// uygulama yalnız okur ve yazar bir rolle, göç kipi kapalı açılır. Bu düzende yayından önce ve sonra veritabanının
+	// rolleri denetlenir. Bu sürüm göç işini koşturamaz, plan ayrıştırması bu düzendeki ürünü reddeder. Yeri burada durur
+	// ki ürün o düzene geçince yalnız kendi satırı değişsin.
 	GocAyriIs GocDuzeni = "ayri-is"
 )
 
-// Veritabani bir ürünün veritabanıdır. Ajan onu yalnız okur ve yayından önce dökümünü alır; göçü kendisi yazmaz.
+// Veritabani bir ürünün veritabanıdır. Ajan onu yalnız okur ve yayından önce dökümünü alır.
 type Veritabani struct {
 	// Ad production Postgres'indeki adıdır.
 	Ad    string
@@ -233,6 +234,46 @@ type Veritabani struct {
 	AracKilidi string
 	// DokumTablolari: yayın öncesi dökümün içindekiler listesinde verisi bulunması gereken tablolar.
 	DokumTablolari []string
+	// UygulamaRolu, uygulamanın iki girişinin (<rol>_a, <rol>_b) üye olduğu grup rolüdür; yalnız okur ve yazar. SahipRolu
+	// (<rol>_owner) veritabanının ve bütün nesnelerinin sahibidir, girişi kapalıdır. GocTablosu göç kayıt tablosudur;
+	// uygulama onu yalnız okur. Üçü GocAyriIs düzeninde zorunludur (RolHatasi), GocAcilista'da kullanılmaz.
+	UygulamaRolu, SahipRolu, GocTablosu string
+}
+
+const (
+	sahipSoneki = "_owner"
+	enUzunRol   = 40
+)
+
+// RolHatasi rol ayrımına giren adların kurala uyduğunu denetler. Veritabanına giden adlar yalnız buradan geçenlerdir:
+// sahip rolü uygulama rolünün adından türer, uygulama rolünün kendisi ya da başka bir rol olamaz.
+func (v Veritabani) RolHatasi() error {
+	switch {
+	case v.Duzen != GocAyriIs:
+		return errors.New("ürünün göç düzeni ayrı iş değil")
+	case v.Ad == "":
+		return errors.New("ürünün veritabanı yok")
+	case !rolAdi(v.UygulamaRolu):
+		return errors.New("uygulama rolünün adı kurala uymuyor")
+	case v.SahipRolu != v.UygulamaRolu+sahipSoneki:
+		return errors.New("sahip rolü uygulama rolünün _owner adlısı değil")
+	case !rolAdi(v.GocTablosu):
+		return errors.New("göç kayıt tablosunun adı kurala uymuyor")
+	}
+	return nil
+}
+
+// rolAdi rol/db-rol.sh'taki kuralın aynısıdır: küçük ASCII harf, rakam, alt çizgi; ayrımın kendi eklerinden biriyle bitmez.
+func rolAdi(ad string) bool {
+	if ad == "" || len(ad) > enUzunRol || ad[0] < 'a' || ad[0] > 'z' {
+		return false
+	}
+	for _, ek := range []string{sahipSoneki, "_a", "_b"} {
+		if strings.HasSuffix(ad, ek) {
+			return false
+		}
+	}
+	return strings.Trim(ad, "abcdefghijklmnopqrstuvwxyz0123456789_") == ""
 }
 
 var skynotify = Veritabani{

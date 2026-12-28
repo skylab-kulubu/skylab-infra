@@ -56,6 +56,10 @@ func (g *gocluDunya) TabloBoylari(context.Context, string, []string) (veritabani
 func (g *gocluDunya) Indeksler(context.Context, string) (veritabani.Indeksler, error) {
 	return veritabani.Indeksler{}, g.vtHata
 }
+func (g *gocluDunya) RolDenetimi(context.Context, politika.Veritabani) error {
+	g.t.Error("göçünü açılışta uygulayan üründe rol denetimi koştu")
+	return nil
+}
 func (g *gocluDunya) OrtamdaMi(context.Context, string, string, string) (bool, error) {
 	return true, nil
 }

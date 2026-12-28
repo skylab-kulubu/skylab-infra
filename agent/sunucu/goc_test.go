@@ -35,7 +35,8 @@ type sahteGoc struct {
 	hata            map[string]error
 	okuma           int
 	mesgulTablolar  []string
-	sorgu           func() // her sorgudan sonra
+	sorgu           func()                // her sorgudan sonra
+	roller          []politika.Veritabani // rolleri denetlenenler
 }
 
 func iyiGoc() *sahteGoc {
@@ -76,6 +77,11 @@ func (s *sahteGoc) TabloBoylari(_ context.Context, _ string, tablolar []string) 
 
 func (s *sahteGoc) Indeksler(context.Context, string) (veritabani.Indeksler, error) {
 	return s.indeks, s.hata["indeks"]
+}
+
+func (s *sahteGoc) RolDenetimi(_ context.Context, v politika.Veritabani) error {
+	s.roller = append(s.roller, v)
+	return s.hata["rol"]
 }
 
 type sahteGocDokploy struct{ *sahteGoc }
@@ -378,3 +384,82 @@ func TestBosAlan(t *testing.T) {
 		t.Fatal("olmayan dizin ölçüldü")
 	}
 }
+
+// ayriIs skynotify-backend'in göçü ayrı işe alınmış hâlidir; katalogda henüz böyle bir ürün yok.
+func ayriIs() politika.Urun {
+	u, _ := politika.UrunBul("skynotify-backend")
+	u.Veritabani.Duzen = politika.GocAyriIs
+	u.Veritabani.UygulamaRolu, u.Veritabani.SahipRolu, u.Veritabani.GocTablosu = "skynotify", "skynotify_owner", "schema_migrations"
+	return u
+}
+
+// Rolleri ayrılmış üründe denetim yayından önce de sonra da koşar; tutmazsa ya da koşamazsa ürün yayınlanmaz.
+func TestRolDenetimiKapisi(t *testing.T) {
+	u := ayriIs()
+	for ad, d := range map[string]struct {
+		hata          error
+		gecti, gecici bool
+		metin         string
+	}{
+		"tuttu":           {nil, true, false, "veritabanı rolleri ayrılmış düzende"},
+		"sapma":           {fmt.Errorf("x: %w", &veritabani.RolSapmasi{Sapmalar: []string{"iliski-sahibi 2", "sahip-girisi-acik 1", "sahip-oturumu 1", "tur-sahibi 3"}}), false, false, "iliski-sahibi 2, sahip-girisi-acik 1, sahip-oturumu 1 ve 1 sapma daha"},
+		"denetim koşmadı": {errors.New("Postgres: 57014 canceling statement"), false, true, "denetlenemedi (Postgres 57014)"},
+	} {
+		t.Run(ad, func(t *testing.T) {
+			s, p := iyiGoc(), gocPlani()
+			s.hata["rol"] = d.hata
+			den := &Denetci{Dokploy: &sahte{}, Goc: s.kaynaklar()}
+			bak := func(r Sonuc) {
+				t.Helper()
+				if r.Gecti != d.gecti || r.Gecici != d.gecici || !strings.Contains(metin(r), d.metin) {
+					t.Errorf("geçti %v geçici %v\n%s", r.Gecti, r.Gecici, metin(r))
+				}
+				temizMi(t, r)
+			}
+			bak(den.GocOncesi(t.Context(), u, p, "hazirlik", false))
+			s.okuma, s.kayitlar[0].Surum, s.var_[goc1], s.var_[goc2] = 0, goc2, true, true
+			bak(den.GocSonrasi(t.Context(), u, p, false))
+			if len(s.roller) != 2 || s.roller[0].SahipRolu != "skynotify_owner" || s.roller[1].Ad != "skynotify" {
+				t.Fatalf("denetlenenler %+v", s.roller)
+			}
+		})
+	}
+	// Gölge kipte ortak kilit doluyken veritabanına gitmez.
+	s := iyiGoc()
+	s.sorgu = func() { s.dolu = true }
+	if r := (&Denetci{Dokploy: &sahte{}, Goc: s.kaynaklar()}).GocOncesi(t.Context(), u, gocPlani(), "hazirlik", true); !r.Gecti || len(s.roller) != 0 {
+		t.Fatalf("%+v\n%s", s.roller, metin(r))
+	}
+}
+
+// Göçleri yeni imajın açılırken uyguladığı üründe rol denetimi hiç koşmaz ve raporun metni değişmez.
+func TestAcilistaDuzeniDegismez(t *testing.T) {
+	u, _ := politika.UrunBul("skynotify-backend")
+	if u.Veritabani.Duzen != politika.GocAcilista {
+		t.Fatal(u.Veritabani.Duzen)
+	}
+	s, p := iyiGoc(), gocPlani()
+	d := &Denetci{Dokploy: &sahte{}, Goc: s.kaynaklar()}
+	once := metin(d.GocOncesi(t.Context(), u, p, "hazirlik", false))
+	s.okuma, s.kayitlar[0].Surum, s.var_[goc1], s.var_[goc2] = 0, goc2, true, true
+	sonra := metin(d.GocSonrasi(t.Context(), u, p, false))
+	if len(s.roller) != 0 {
+		t.Fatalf("rol denetimi koştu: %+v", s.roller)
+	}
+	if once != acilistaOnce || sonra != acilistaSonra {
+		t.Fatalf("metin değişti:\n%s\n---\n%s", once, sonra)
+	}
+}
+
+const (
+	acilistaOnce = `- hazirlik skynotify-backend: GEÇTİ — göç kaydı 20261226040000 ve temiz
+- hazirlik skynotify-backend: BİLGİ — doğrulama sorguları: 0 göç yerinde, 2 göç bekliyor, 1 yasak göç yok
+- hazirlik skynotify-backend: GEÇTİ — göç kipi serviste ve Dokploy kaydında apply
+- hazirlik skynotify-backend: GEÇTİ — diskte 40 GB boş
+- hazirlik skynotify-backend: GEÇTİ — uzun açık işlem ve tablolarda eski kilit yok
+- hazirlik skynotify-backend: GEÇTİ — 2 göç yaklaşık 4s sürer, sağlık denetimi 1m30s tanıyor
+`
+	acilistaSonra = `- goc skynotify-backend: GEÇTİ — göç kaydı 20261228110000 ve temiz
+- goc skynotify-backend: BİLGİ — doğrulama sorguları: 2 göç yerinde, 0 göç bekliyor, 1 yasak göç yok
+`
+)

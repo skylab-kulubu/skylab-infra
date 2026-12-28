@@ -26,7 +26,8 @@ yapar; ajanın sonucu onlarınkiyle karşılaştırılır. **Canlı kip** kodda 
 | `sunucu` | Bir ürün için yayından önceki ve sonraki salt okur denetimler; doğrulama düşerse geri dönüş kararı |
 | `uygula` | Canlı kipte production'a yazan tek yer: ürünü onaylı özete getirir, doğrular, tutmazsa önceki özete döndürür |
 | `dokploy` | Dokploy API'si: okuma ve yalnız iki yazma (imaj alanı, dağıtım) |
-| `veritabani` | Production Postgres'ine bakış: göç kaydı, doğrulama sorguları, göçü bekletecek işler. Yalnız okur. Yayın öncesi şifreli döküm de buradadır |
+| `veritabani` | Production Postgres'ine bakış: göç kaydı, doğrulama sorguları, göçü bekletecek işler, rollerin denetimi. Yalnız okur. Yayın öncesi şifreli döküm de buradadır |
+| `veritabani/rol` | Uygulama ve sahip rollerini ayıran, geri alan ve denetleyen SQL; provası ve CI'ı. Ajan yalnız denetimi koşar |
 | `docker`, `ghcr`, `openbao` | Docker (Swarm), GHCR ve OpenBao'yu okuyan istemciler (yalnız GET; OpenBao'ya giriş) |
 | `ajan` | Ana döngü: yoklama, doğrulama, günlüğe alma, adımlar, sürme, sonra denetimleri |
 | `cmd/skylab-deployer` | Komut (servis) |
@@ -160,6 +161,19 @@ boş olduğuna bakar, doluysa sorguyu göndermez.
 
 Dağıtımdan sonra kayıt planın son göçünde ve temiz olmalı, her göçün doğrulama sorgusu 1 vermeli, tamamlanmamış indeks
 kalmamalı. Göç yarıda kalırsa (kayıt "dirty", aracın kilidi boş) ajan sürenin dolmasını beklemeden durur.
+
+## Veritabanı rolleri
+
+Göçü ayrı işte uygulanan üründe (katalogda `ayri-is`) uygulama şemayı değiştiremez: `<uygulama>` grubu ve iki girişi yalnız
+okur ve yazar, her şeyin sahibi girişi kapalı `<uygulama>_owner` rolüdür. Bugün bu düzende ürün yok; öbür ürünlerde bu
+bölümün hiçbir şeyi koşmaz.
+
+- Katalogda üç ad daha zorunludur: uygulama rolü, sahip rolü, göç kayıt tablosu. Sahip rolü uygulama rolünün `_owner`
+  adlısı değilse ajan veritabanına gitmez.
+- `veritabani/rol/denetim.sql` ajana gömülüdür; yayından önce ve dağıtımdan sonra salt okur koşar. Bir kural tutmazsa ya da
+  dosyanın son satırındaki işaret görülmezse (dosya boş ya da yarım) ürün yayınlanmaz.
+- Ayrımı ajan yapmaz. Ayıran ve geri alan SQL `veritabani/rol` dizinindedir; her değişiklikte ürünlerin göç dosyaları ve
+  yayınlanmış imajlarıyla iki PostgreSQL sürümünde sınanır (`veritabani-rolleri.yml`).
 
 ## Göçün doğrulama dosyası
 
