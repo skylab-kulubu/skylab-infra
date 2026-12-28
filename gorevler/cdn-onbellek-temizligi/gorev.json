@@ -1,0 +1,10 @@
+{
+  "surum": 1,
+  "aciklama": "cdn.yildizskylab.com için Cloudflare'in tuttuğu önbelleği siler. Dosyalar silinmez; sonraki istekler asıl sunucudan yeniden alınır, ilk dakikalarda yük biraz artar.",
+  "kip": "betik",
+  "sirlar": ["cloudflare-onbellek", "cloudflare-bolge"],
+  "sure_dk": 2,
+  "cikti": [
+    { "ad": "onbellek", "sinif": ["temizlendi"] }
+  ]
+}

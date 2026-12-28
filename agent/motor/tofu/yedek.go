@@ -34,9 +34,12 @@ type Rclone struct {
 var reHedef = regexp.MustCompile(`^[a-z0-9_-]+:[a-z0-9][a-z0-9.-]*(/[A-Za-z0-9._-]+)*$`)
 var reNesne = regexp.MustCompile(`^[a-z0-9-]+/[0-9]{4}-[0-9]{2}-[0-9]{2}/[0-9]{6}Z-[0-9a-f]{12}\.tfstate$`)
 
+// HedefGecerli yedek hedefinin rclone biçimine uyduğunu söyler.
+func HedefGecerli(hedef string) bool { return reHedef.MatchString(hedef) }
+
 // Yukle dosyayı yükler (rclone copyto; Content-MD5 ile).
 func (r Rclone) Yukle(ctx context.Context, yerel, ad string) error {
-	if !reHedef.MatchString(r.Hedef) || !reNesne.MatchString(ad) {
+	if !HedefGecerli(r.Hedef) || !reNesne.MatchString(ad) {
 		return errors.New("yedek hedefi ya da nesne adı geçersiz")
 	}
 	if fi, err := os.Stat(r.Ayar); err != nil || fi.Mode().Perm()&0o077 != 0 {
