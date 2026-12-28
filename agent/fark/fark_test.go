@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -199,8 +200,14 @@ func TestOkunamayanKaynak(t *testing.T) {
 func TestYazimSaatSinirinda(t *testing.T) {
 	d := yeniDunya(t)
 	d.hata["a"] = errors.New("yok")
-	d.Defter = yavasDefter{d.defter, func() { d.saat = sabah.Add(4*time.Hour + 15*time.Second) }}
-	d.saat = sabah.Add(4*time.Hour - 15*time.Second)
+	var gecti atomic.Bool // yazım ayrı iş parçasında
+	d.Defter = yavasDefter{d.defter, func() { gecti.Store(true) }}
+	d.Saat = func() time.Time {
+		if gecti.Load() {
+			return sabah.Add(4*time.Hour + 15*time.Second)
+		}
+		return sabah.Add(4*time.Hour - 15*time.Second)
+	}
 	d.bak()
 	if len(d.posta.konular) == 0 && d.d.Sonraki.After(sabah.Add(5*time.Hour)) {
 		t.Fatalf("okunamayan kaynak o gün ne postalandı ne yeniden denenecek: %s", d.d.Sonraki)
