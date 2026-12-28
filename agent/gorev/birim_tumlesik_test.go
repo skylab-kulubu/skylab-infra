@@ -56,6 +56,17 @@ func TestTumlesikBirim(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer agda.Close()
+	// Sunucunun dış adresi: güvenlik duvarının dışarıya kapattığı bir kapı buradan açılmamalı.
+	const disAdres = "203.0.113.7"
+	if b, err := exec.Command("ip", "addr", "add", disAdres+"/32", "dev", "lo").CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, b)
+	}
+	t.Cleanup(func() { _ = exec.Command("ip", "addr", "del", disAdres+"/32", "dev", "lo").Run() })
+	acik, err := net.Listen("tcp", disAdres+":0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer acik.Close()
 	// Aranan değer betikte açık durmaz ([g] deseni): betiğin kendi komutları da süreç listesindedir.
 	const metin = `dene() { local ad=$1; shift; if "$@" >/dev/null 2>&1; then echo "$ad evet"; else echo "$ad hayir"; fi; }
 baglan() { timeout 5 bash -c "exec 3<>/dev/tcp/$1/$2"; }
@@ -70,7 +81,9 @@ dene docker test -w /var/run/docker.sock
 dene soketler ls /run/skylab-gorev-deneme
 dene sudo sudo -n true
 dene yerel baglan 127.0.0.1 YEREL
+dene sifir baglan 0.0.0.0 YEREL
 dene kopru baglan KOPRU
+dene disadres baglan DISADRES
 dene internet baglan github.com 443
 dene sureclerde grep -qa BEKLENEN /proc/[0-9]*/cmdline /proc/[0-9]*/environ
 systemctl show "$(sed 's#.*/##' /proc/self/cgroup)" > /tmp/ozellik 2>/dev/null || true
@@ -78,7 +91,8 @@ dene ozellikte grep -q BEKLENEN /tmp/ozellik
 exit 7
 `
 	kopruPort := strings.TrimSpace(string(kopru)) + " " + strconv.Itoa(agda.Addr().(*net.TCPAddr).Port)
-	dizin := betikYaz(t, durum, strings.NewReplacer("BEKLENEN", strings.Replace(deger, "g", "[g]", 1), "DURUM", durum, "YEREL", strconv.Itoa(port), "KOPRU", kopruPort).Replace(metin))
+	dizin := betikYaz(t, durum, strings.NewReplacer("BEKLENEN", strings.Replace(deger, "g", "[g]", 1), "DURUM", durum, "YEREL", strconv.Itoa(port), "KOPRU", kopruPort,
+		"DISADRES", disAdres+" "+strconv.Itoa(acik.Addr().(*net.TCPAddr).Port)).Replace(metin))
 
 	// Koşu sürerken birimin özellikleri ve süreç listesi root'a bakılarak da denetlenir.
 	gorunen := make(chan string, 1)
@@ -99,21 +113,21 @@ exit 7
 	}
 	t.Logf("hata metni: %s", s.Hata)
 	bek := []string{"sir evet", "root hayir", "durum hayir", "kendi evet", "kendineyazar hayir", "etcyazar hayir", "tmpyazar evet", "docker hayir", "soketler hayir", "sudo hayir",
-		"yerel hayir", "kopru hayir", "internet evet", "sureclerde hayir", "ozellikte hayir", ""}
+		"yerel hayir", "sifir hayir", "kopru hayir", "disadres hayir", "internet evet", "sureclerde hayir", "ozellikte hayir", ""}
 	if s.Kod != 7 || s.SureDoldu || !slices.Equal(s.Satirlar, bek) {
 		t.Errorf("kod %d, süre %v\n%s\nbeklenen\n%s", s.Kod, s.SureDoldu, strings.Join(s.Satirlar, "\n"), strings.Join(bek, "\n"))
 	}
 	if g := <-gorunen; strings.Contains(g, deger) || !strings.Contains(g, "Description=skylab-deployer görev olgu") {
 		t.Errorf("sır birimin özelliğinde ya da süreç listesinde, ya da birim hiç görülmedi (%d bayt)", len(g))
 	}
-	for _, x := range []net.Listener{dis, agda} { // denetimin kendisi: aynı bağlantı birimin dışından kurulur
+	for _, x := range []net.Listener{dis, agda, acik} { // denetimin kendisi: aynı bağlantı birimin dışından kurulur
 		c, err := net.Dial("tcp", x.Addr().String())
 		if err != nil {
 			t.Fatal(err)
 		}
 		_ = c.Close()
 	}
-	if birimVar(t) {
+	if birimKaldi(t) {
 		t.Error("birim kaldı")
 	}
 }
@@ -134,7 +148,7 @@ func TestTumlesikBirimDurur(t *testing.T) {
 	if _, err := k.Kos(ctx, 7, betikTanimi, dizin, sirlar); !errors.Is(err, context.Canceled) {
 		t.Errorf("iptal: %v", err)
 	}
-	if birimVar(t) {
+	if birimKaldi(t) {
 		t.Error("iptalden sonra birim koşuyor")
 	}
 
@@ -151,9 +165,21 @@ func TestTumlesikBirimDurur(t *testing.T) {
 			t.Errorf("durdur: %v", err)
 		}
 	}
-	if birimVar(t) {
+	if birimKaldi(t) {
 		t.Error("artık birim koşuyor")
 	}
+}
+
+// birimKaldi biten birimin listeden düşmesini kısa süre bekler: systemd onu bir an sonra toplar.
+func birimKaldi(t *testing.T) bool {
+	t.Helper()
+	for range 30 {
+		if !birimVar(t) {
+			return false
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return true
 }
 
 func birimVar(t *testing.T) bool {

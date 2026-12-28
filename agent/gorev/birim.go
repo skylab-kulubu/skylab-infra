@@ -66,9 +66,13 @@ func (k *Kosucu) kos(ctx context.Context, id int64, t Tanim, dizin string, sirla
 		return Sonuc{}, err
 	}
 	defer os.RemoveAll(soketler)
+	kendi, err := kendiAdresleri()
+	if err != nil {
+		return Sonuc{}, err
+	}
 	arglar := []string{"--quiet", "--wait", "--pipe", "--collect", "--service-type=exec", "--unit=" + birim,
 		"--description=skylab-deployer görev " + t.Ad}
-	for _, o := range ozellikler(k.Gizle, dizin, sure) {
+	for _, o := range ozellikler(k.Gizle, dizin, kendi, sure) {
 		arglar = append(arglar, "-p", o)
 	}
 	var degerler []string
@@ -98,7 +102,7 @@ func (k *Kosucu) kos(ctx context.Context, id int64, t Tanim, dizin string, sirla
 	cikti, hata := &sinirli{kalan: enCokMetin}, &sinirli{kalan: enCokMetin}
 	c.Stdout, c.Stderr = cikti, hata
 	bas := time.Now()
-	err := c.Run()
+	err = c.Run()
 	if ctx.Err() != nil {
 		return Sonuc{}, ctx.Err()
 	}
@@ -124,8 +128,24 @@ func (k *Kosucu) Durdur(ctx context.Context) error {
 	return c.Run()
 }
 
-// ozellikler birimin kısıtlarıdır.
-func ozellikler(gizle, dizin string, sure time.Duration) []string {
+// kendiAdresleri sunucunun bütün adresleridir. Dış adresi de içindedir: oraya giden bağlantı sunucudan çıkmaz, dışarıya
+// kapalı bir kapıyı güvenlik duvarını atlayarak açardı.
+func kendiAdresleri() (string, error) {
+	l, err := net.InterfaceAddrs()
+	if err != nil {
+		return "", fmt.Errorf("sunucunun adresleri okunamadı: %w", err)
+	}
+	var b strings.Builder
+	for _, a := range l {
+		if n, var_ := a.(*net.IPNet); var_ {
+			b.WriteString(" " + n.IP.String())
+		}
+	}
+	return b.String(), nil
+}
+
+// ozellikler birimin kısıtlarıdır. kendi sunucunun adresleridir.
+func ozellikler(gizle, dizin, kendi string, sure time.Duration) []string {
 	return []string{
 		"DynamicUser=yes", "NoNewPrivileges=yes", "ProtectSystem=strict", "ProtectHome=yes", "PrivateTmp=yes",
 		"PrivateDevices=yes", "ProtectKernelTunables=yes", "ProtectKernelModules=yes", "ProtectKernelLogs=yes",
@@ -137,7 +157,10 @@ func ozellikler(gizle, dizin string, sure time.Duration) []string {
 		"RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX",
 		// İzin listesi yasağa üstündür: yalnız sistemin yerel ad çözücüsü açık kalır.
 		"IPAddressAllow=127.0.0.53 127.0.0.54",
-		"IPAddressDeny=localhost link-local multicast 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 fc00::/7",
+		// Yasak satırları toplanır. systemd-run bir adı yalnız kendi satırında çözer, başka adresle yan yana gelirse birimi
+		// başlatmaz.
+		"IPAddressDeny=localhost", "IPAddressDeny=link-local", "IPAddressDeny=multicast",
+		"IPAddressDeny=10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 fc00::/7" + kendi,
 		"InaccessiblePaths=-/etc/credstore -/etc/dokploy -/var/lib/docker -/etc/skylab-db-backup -/etc/openbao -/etc/skylab-infra -/root",
 		"TemporaryFileSystem=" + gizle + ":ro", "BindReadOnlyPaths=" + dizin,
 		"Environment=LANG=C.UTF-8 PATH=/usr/bin:/bin HOME=/tmp", "WorkingDirectory=/tmp",

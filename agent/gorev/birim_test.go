@@ -57,6 +57,33 @@ func TestKos(t *testing.T) {
 			t.Errorf("%q yok:\n%s", bek, a)
 		}
 	}
+	// systemd-run bir ağ adını ("localhost") yalnız kendi satırında çözer. Sunucunun her adresi yasaktır.
+	var aglar []string
+	for _, satir := range strings.Split(a, "\n") {
+		if yasak, var_ := strings.CutPrefix(satir, "IPAddressDeny="); var_ {
+			l := strings.Fields(yasak)
+			for _, x := range l {
+				if _, _, err := net.ParseCIDR(x); len(l) > 1 && err != nil && net.ParseIP(x) == nil {
+					t.Errorf("%q başka adresle yan yana: %s", x, satir)
+				}
+			}
+			aglar = append(aglar, l...)
+		}
+	}
+	for _, x := range []string{"localhost", "link-local", "multicast", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7"} {
+		if !slices.Contains(aglar, x) {
+			t.Errorf("%s yasak değil", x)
+		}
+	}
+	kendi, err := net.InterfaceAddrs()
+	if err != nil || len(kendi) == 0 {
+		t.Fatal(kendi, err)
+	}
+	for _, x := range kendi {
+		if !slices.Contains(aglar, x.(*net.IPNet).IP.String()) {
+			t.Errorf("sunucunun %s adresi yasak değil: %s", x, aglar)
+		}
+	}
 	if l, err := os.ReadDir(k.SoketKoku); err != nil || len(l) != 0 {
 		t.Errorf("soket kaldı: %v %v", l, err)
 	}
