@@ -38,8 +38,8 @@ type Motor struct {
 	Gunluk func(format string, a ...any)
 	Saat   func() time.Time
 
-	mu    sync.Mutex
-	bekle time.Duration // geri okumalar arası (test)
+	mu   sync.Mutex
+	uyku func(time.Duration) // beklemenin yerine geçer (test)
 }
 
 var _ motor.Motor = (*Motor)(nil)
@@ -48,9 +48,12 @@ var _ motor.Motor = (*Motor)(nil)
 func Yeni(ortam string) *Motor { return &Motor{Ortam: ortam} }
 
 const (
-	geriOkuma      = 15 // içe alma arka planda sürer; sonuç en çok bu kadar kez okunur
-	enCokSatir     = 40 // herkese açık özetin satır sınırı
-	enCokYedek     = 20
+	geriOkuma  = 15 // içe alma arka planda sürer; sonuç en çok bu kadar kez okunur
+	enCokSatir = 40 // herkese açık özetin satır sınırı
+	enCokYedek = 20
+	// Broker quorum kuyruğun mesaj sayısını beş saniyede bir tazeler. Bağları silinen kuyruğa yeni mesaj gelmez; bu kadar
+	// beklendikten sonraki sayı doğrudur.
+	sayimSuresi    = 15 * time.Second
 	sandboxKaydi   = "sandbox-uygulandi.json"
 	yedekOnEki     = "onceki-"
 	enBuyukYonetim = 4 << 10
@@ -200,6 +203,11 @@ func (m *Motor) uygula(ctx context.Context, g motor.Girdi, o *olcum) error {
 			return fmt.Errorf("bağ silinemedi: %w", err)
 		}
 	}
+	if len(f.Silinecek.Kuyruklar) > 0 {
+		if err := m.uyu(ctx, sayimSuresi); err != nil {
+			return err
+		}
+	}
 	for _, ad := range f.Silinecek.Kuyruklar {
 		m.gunluk("kuyruk siliniyor: %s", ad)
 		if err := br.kuyrukSil(ctx, o.kap, o.tanim.Vhost, ad); err != nil {
@@ -211,16 +219,10 @@ func (m *Motor) uygula(ctx context.Context, g motor.Girdi, o *olcum) error {
 
 // dogrula canlı istenen duruma gelene dek okur, sonra broker'ın aynı kap olduğuna bakar.
 func (m *Motor) dogrula(ctx context.Context, g motor.Girdi, once kap) error {
-	bekle := m.bekle
-	if bekle == 0 {
-		bekle = 2 * time.Second
-	}
 	var son error
 	for range geriOkuma {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(bekle):
+		if err := m.uyu(ctx, 2*time.Second); err != nil {
+			return err
 		}
 		o, err := m.olc(ctx, g)
 		if err != nil {
@@ -239,6 +241,19 @@ func (m *Motor) dogrula(ctx context.Context, g motor.Girdi, once kap) error {
 		}
 	}
 	return fmt.Errorf("yazıldı ama canlı durum tanımdaki gibi değil: %w", son)
+}
+
+func (m *Motor) uyu(ctx context.Context, sure time.Duration) error {
+	if m.uyku != nil {
+		m.uyku(sure)
+		return ctx.Err()
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(sure):
+		return nil
+	}
 }
 
 // olcum istenen durumun ve canlının aynı andaki okumasıdır.

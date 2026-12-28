@@ -30,16 +30,17 @@ const (
 type sahte struct {
 	t        *testing.T
 	ortam    string
-	durum    m   // dışa verilen tanımlar
-	basladi  int // artarsa broker yeniden başlamıştır
-	dolu     map[string]bool
-	yazimlar []string         // yazan komutlar
-	yazinca  func(tur string) // yazan komuttan sonra
-	hata     map[string]error // komut → hata
+	durum    m                        // dışa verilen tanımlar
+	basladi  int                      // artarsa broker yeniden başlamıştır
+	dolu     map[string]time.Duration // mesajı olan kuyruk → sayısının görüneceği an
+	gecen    time.Duration            // motorun beklediği süre
+	yazimlar []string                 // yazan komutlar
+	yazinca  func(tur string)         // yazan komuttan sonra
+	hata     map[string]error         // komut → hata
 }
 
 func yeniSahte(t *testing.T, ortam string) *sahte {
-	s := &sahte{t: t, ortam: ortam, dolu: map[string]bool{}, hata: map[string]error{}, durum: m{
+	s := &sahte{t: t, ortam: ortam, dolu: map[string]time.Duration{}, hata: map[string]error{}, durum: m{
 		"rabbit_version":    "4.3.6",
 		"global_parameters": l{m{"name": "cluster_name", "value": "ornek"}},
 		"vhosts":            l{m{"name": "/", "metadata": m{}}, m{"name": "skylab", "metadata": m{"default_queue_type": "quorum"}}},
@@ -111,7 +112,7 @@ func (s *sahte) kos(_ context.Context, argv []string, girdi io.Reader, cikti, ha
 		for _, q := range s.durum["queues"].(l) {
 			ad := q.(m)["name"].(string)
 			n := 0
-			if s.dolu[ad] {
+			if an, var_ := s.dolu[ad]; var_ && s.gecen >= an {
 				n = 1
 			}
 			k = append(k, m{"name": ad, "messages": n, "consumers": 0})
@@ -188,7 +189,7 @@ func kur(t *testing.T, ortam, dz, durum string) *duzen {
 	s := yeniSahte(t, ortam)
 	d := &duzen{s: s, depo: dz}
 	d.Motor = &Motor{Ortam: ortam, Durum: durum, YonetimDosyasi: yonetim, Yaz: true, Kapi: func(context.Context) error { return nil }, Komut: s.kos,
-		Gunluk: func(f string, a ...any) { fmt.Fprintf(&d.gunluk, f+"\n", a...) }, bekle: time.Microsecond}
+		Gunluk: func(f string, a ...any) { fmt.Fprintf(&d.gunluk, f+"\n", a...) }, uyku: func(d time.Duration) { s.gecen += d }}
 	return d
 }
 
@@ -414,14 +415,15 @@ func TestSilme(t *testing.T) {
 	}
 	t.Run("dolu kuyrukta durur", func(t *testing.T) {
 		d := uygulanmis(t, silinecek)
-		d.s.dolu["skymail.core.dlq"] = true
+		d.s.dolu["skymail.core.dlq"] = 0
 		if _, err := d.Planla(t.Context(), d.girdi(commit1)); err == nil || !strings.Contains(err.Error(), "silinecek kuyrukta mesaj ya da tüketici var") {
 			t.Errorf("durmalı: %v", err)
 		}
 	})
-	t.Run("silmeden hemen önce dolarsa durur", func(t *testing.T) {
+	t.Run("sayısı geç görünen mesajda durur", func(t *testing.T) {
+		// Broker sayıyı beş saniyede bir tazeler: onaydan sonra gelen mesaj ilk sayımda görünmez.
 		d := uygulanmis(t, silinecek)
-		d.s.yazinca = func(tur string) { d.s.dolu["skymail.core.dlq"] = tur == "bag-sil" }
+		d.s.dolu["skymail.core.dlq"] = d.s.gecen + 5*time.Second
 		if err := d.uygula(t, commit1); err == nil || slices.Contains(d.s.yazimlar, "kuyruk-sil") {
 			t.Errorf("kuyruk silinmemeli: %v, %v", err, d.s.yazimlar)
 		}

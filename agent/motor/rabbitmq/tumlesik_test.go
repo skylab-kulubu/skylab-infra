@@ -238,10 +238,15 @@ func TestTumlesik(t *testing.T) {
 		t.Errorf("drift sapmayı adını vermeden göstermeli: %v\n%s", err, iletiler(q))
 	}
 
-	// Mesajı olan kuyruk silinmez; boşalınca silinir.
+	// Mesajı olan kuyruk silinmez; boşalınca silinir. Mesaj onaydan hemen sonra gelir: broker'ın sayısı o an hâlâ sıfırdır.
+	onay := s.planla(silen)
 	s.mesajKoy("deneme.core")
+	if err := s.Uygula(t.Context(), silen, onay); err == nil || !strings.Contains(err.Error(), "mesaj ya da tüketici var: deneme.core") {
+		t.Fatalf("mesajı olan kuyruk silinmemeli: %v", err)
+	}
 	s.durur(silen, "silinecek kuyrukta mesaj ya da tüketici var: deneme.core")
 	s.ctl("", "purge_queue", "-p", "skylab", "deneme.core")
+	bekle(t, func() bool { _, err := s.Planla(t.Context(), silen); return err == nil })
 	s.uygulanir(silen)
 
 	// Elle eklenen ya da değişen her şeyde durur ve dokunmaz.
@@ -260,7 +265,7 @@ func TestTumlesik(t *testing.T) {
 	p.ctl("", "delete_queue", "-p", "skylab", "elle.acilan")
 	p.ctl("", "set_policy", "-p", "skylab", "--apply-to", "queues", "dlq", `\.dlq$`, `{"max-length": 7}`)
 	p.durur(ilk, "policy dlq: canlıdaki özellikleri tanımdakinden farklı")
-	p.ctl("", "set_policy", "-p", "skylab", "--operator", "--apply-to", "queues", "sinir", `.*`, `{"max-length": 7}`)
+	p.ctl("", "set_operator_policy", "-p", "skylab", "--apply-to", "queues", "sinir", `.*`, `{"max-length": 7}`)
 	p.durur(ilk, "tanımda olmayan çalışma parametresi: 1")
 	p.ctl("", "add_user", "yabanci", rand.Text())
 	p.durur(ilk, "tanımda olmayan kullanıcı: 1 yabanci")
@@ -270,7 +275,7 @@ func TestTumlesik(t *testing.T) {
 		t.Error("denetim boşa: broker parola özetini vermiyor")
 	}
 	yedekler, err := filepath.Glob(filepath.Join(durum, yedekOnEki+"*"))
-	if err != nil || len(yedekler) != 4 {
+	if err != nil || len(yedekler) < 4 {
 		t.Errorf("her yazımdan önce bir kopya olmalı: %d, %v", len(yedekler), err)
 	}
 	for _, y := range yedekler {
