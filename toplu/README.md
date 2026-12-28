@@ -175,6 +175,17 @@ Göç bilgisi taşıyan planı yalnız onu tanıyan ajan sürümü kabul eder. B
 koşuyu sonradan elle yinelemek hattı sürdürmez: etiket ilerler ama ajana haber
 gitmez, sunucu eski imajda kalır. Tablodaki ikinci satır geçerlidir.
 
+Göç taşıyan yayın yarıda kaldıysa iki hal ayrıca ele alınır:
+
+- **Doğrulama sorgusu yanlış yazılmış.** Sorguyu main'de düzeltmek tek başına yetmez: dosya production dalında da
+  olduğu için değişikliği `Migrations`ı kırmızı yapar. Sıra şudur: `geri_al` ile önceki kaynağa dönülür (o kaynakta
+  bulunmayan göçün sorgusu koşulmaz), düzeltme main'e girer, main'in `Migrations` koşusu yeşil olur, yeniden
+  yayımlanır. Göç veritabanında kaldığı için ikinci kez uygulanmaz, yalnız sorgusu koşar.
+- **Yarım yayının göç denetimi raporu artık yok** (90 gün geçti). Plan "Bu yayın elle yapılır" diye durur: göç production
+  dalında olduğu için yeni koşunun raporuna girmez. Yarım yayını sunucuda tamamlamak da yetmez, çünkü ajanın dağıtım
+  kaydına yazdığı `failure` değişmez ve sonraki plan yine o raporu arar. Elle yapılan yayının dağıtım kaydı yoktur, hat onu
+  doğrulanmış sayar ve sonraki yayından sürer.
+
 Koşu iptal edilirse komut aynı temizliği yapmaya çalışır, ama GitHub süreci on
 saniye içinde kapatır. Terfi bildirilmeden kesilen koşunun kaydında ajan yalnız
 hazırlık yapmıştır, hazırlık üç saatte eskir ve sunucu değişmez.

@@ -216,7 +216,7 @@ func (o *okuma) gocler(ctx context.Context, g akis.Girdi, main, prod, kaynak haz
 	for _, s := range slices.Sorted(maps.Keys(arada)) {
 		care := "Göçü çıkaran yayının kaynağındaki" + yenidenKosu + "."
 		if _, dalda := yayinda.ileri[s]; dalda {
-			care = "Göç production dalında olduğu için yeniden koşulan rapora girmez. Önce yarım kalan yayın tamamlanır (toplu/README.md, Yarıda kalan yayın)."
+			care = "Göç production dalında olduğu için yeniden koşulan rapora girmez. Bu yayın elle yapılır (toplu/README.md, Yarıda kalan yayın)."
 		}
 		x, err := ekle(s, yayinlar[arada[s]], yayinRaporlari[arada[s]], care)
 		if err != nil {

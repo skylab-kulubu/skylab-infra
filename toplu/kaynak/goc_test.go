@@ -690,7 +690,7 @@ func TestGocNedeniDogruIsiSoyler(t *testing.T) {
 			listesiz(g, "m2")
 			g.raporlar["m3"]["goc_listesi"] = g.raporlar["m3"]["goc_listesi"].([]any)[1:]
 		}, neden: "Göç " + birGoc + ": göç denetiminin raporunda yok. Göç production dalında olduğu için yeniden koşulan rapora girmez. " +
-			"Önce yarım kalan yayın tamamlanır (toplu/README.md, Yarıda kalan yayın)."},
+			"Bu yayın elle yapılır (toplu/README.md, Yarıda kalan yayın)."},
 		"geri alınmış yayının göçü raporlarda yok": {kaynak: "m2", boz: func(g *goclu) {
 			g.yayinla("Yayın", "m3", "900")
 			g.yayinla("Geri alma", "m1", "901")
