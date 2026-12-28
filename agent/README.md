@@ -24,6 +24,7 @@ yapar; ajanın sonucu onlarınkiyle karşılaştırılır. **Canlı kip** kodda 
 | `motor/tofu/denetim`, `arac`, `sabitler` | Yapılandırmanın güvenlik kuralları (CI ve sunucu), OpenTofu ve sağlayıcının özet doğrulamalı kurulumu, gömülü sürüm ve özetler |
 | `motor/rabbitmq` | RabbitMQ motoru: `rabbitmq/` dizinindeki topoloji ve servis izinleri; kapalı ([anlatımı](../rabbitmq/README.md)) |
 | `gorev` | Onaylı tek seferlik görev: tanımını okur ve denetler, betiğini yalıtımlı birimde koşar ([anlatımı](../gorevler/README.md)) |
+| `fark` | Her sabah canlı ayarların depodan ayrılıp ayrılmadığını toplar; yalnız okur, farkı bir kez postalar |
 | `icerik` | Onaylı commit'in ayar ya da görev dizinlerini GitHub arşivinden alıp salt okur açar |
 | `sunucu` | Bir ürün için yayından önceki ve sonraki salt okur denetimler; doğrulama düşerse geri dönüş kararı |
 | `uygula` | Canlı kipte yayını yazan yer: ürünü onaylı özete getirir, doğrular, tutmazsa önceki özete döndürür |
@@ -603,8 +604,9 @@ Ayar planı ve ayar kayıtlarında ajan şunları yapar (`motor/tofu`, `icerik`)
    state değiştiyse reddeder). Uygulamadan önce planın kopyası (yenilenmiş canlı değerleri şifreli taşır) saklanır;
    uygulama düşerse OpenTofu'nun bütün hata çıktısı (kurtarma için basılan şifreli state dahil) ajan dizinine yazılır.
    Uygulamadan sonra plan boş olmalı. Yedekleyici verilen motor, değişen şifreli state'i
-   uygulamadan hemen sonra kopyalar; uygulama düşse de. Yükleme düşerse ajan önce on dakika, sonra bir saate dek
-   uzayan aralıklarla yeniden dener; üçüncü düşüşte, sonra günde bir posta gönderir. Ürün yayınları yüklemeyi beklemez.
+   uygulamadan hemen sonra kopyalar; uygulama düşse de. Yükleme düşerse ajan önce yirmi dakika, sonra bir saate dek
+   uzayan aralıklarla yeniden dener; üçüncü düşüşte, sonra günde bir posta gönderir. Ürün yayınları bu denemeleri
+   beklemez; yalnız ayar kaydı işlenirken yapılan yükleme en çok bir dakika bekletir.
    State değişmese de kopya yedi günde bir yenilenir.
 
 **Ayar anahtarı kapalıyken uzak yedekleme de kapalıdır.** Ajan motora yedekleyici vermez ve `-tofu-yedek-ayari` dosyasını
@@ -653,6 +655,42 @@ Nasıl koşulur: sunucuda root olarak, servisle aynı OpenBao kimliğiyle (`Load
 OpenTofu ve sağlayıcı yalıtımlı birimde (`skylab-tofu` kullanıcısı) koşar.
 
 
+## Gece farkı
+
+`-gece-farki` ile ajan her sabah 07.00'de (İstanbul) canlı ayarların `main`'deki istenen hâlden ayrılıp ayrılmadığına
+bakar (`fark`). Varsayılan kapalıdır. Yalnız okur: motorların salt okur `Drift` yarısını kullanır, hiçbir farkı düzeltmez.
+
+| Kaynak | Nereden |
+|---|---|
+| `tofu-<kök>`, `rabbitmq-<ortam>` | ajanda açık olan motorun planı, `main`'in başına göre |
+| `openbao-politika`, `keycloak-eslemeler` | sunucudaki gece denetimlerinin son sonucu; bunlar kendi postalarını gönderir |
+| `github-ayarlari` | deponun dal kuralları ve ortamları, [`github/ayarlar.json`](../github/README.md) ile karşılaştırılır |
+| `tofu-cloudflare`, `ansible` | henüz yok; "kapalı" görünür |
+
+- **Dört durum var:** fark yok, fark, okunamadı, kapalı. Okunamayan kaynak "fark yok" sayılmaz. Başka bir denetimin 24
+  saatten eski sonucu okunamadı sayılır. Kurulmamış denetim ve açılmamış motor kapalıdır, hata değildir. Canlıda olmayan bir
+  RabbitMQ servis girişi de farktır: motor, girişin henüz açılmadığını mı yoksa silindiğini mi bilemez.
+- **Posta:** o sabah yeni ya da değişmiş bütün farklar tek postadır ve yalnız işletme alıcısına gider. Süren fark yeniden
+  postalanmaz. Okunamayan kaynak öğleye kadar saat başı yeniden denenir; o sabah hiç okunamadıysa yazılır, sürerse haftada
+  bir yinelenir. Kendi postasını gönderen denetimin okunamadığı da yazılır, çünkü hiç koşmadıysa kendi postası da gitmemiştir.
+  Açık bir kaynağın kapanması bir kez yazılır.
+- **Issue:** ayrı anahtar, `-gece-farki-issue` (yalnız canlı kipte). Kaynak başına tek issue vardır; fark değişince metni
+  güncellenir, kapanınca issue kapanır, okunamayan ya da kapalı kaynağınki açık kalır. Elle kapatılan issue, fark değişmedikçe
+  yeniden açılmaz. Depo herkese açık olduğu için metinde değer yoktur; OpenTofu kaynağının ya da kuyruğun adı yazılır,
+  kullanıcı, izin, GitHub ayarı ve başka denetimlerin farkında yalnız kaynağın adı kalır.
+- **Birleşmiş ama uygulanmamış değişiklik de farktır:** ajan iki durumu birbirinden ayıramaz.
+- **Zaman:** gece işleri (yedek, parola değişimi, politika ve Keycloak denetimleri) 07.00'ye kadar biter. O sırada bir
+  kayıt işleniyor ya da sunucuda başka bir iş koşuyorsa ölçüm bekler; sürerken başlarsa sonucu atılır. Posta gitmezse ya da
+  ölçüm atılırsa saat başı yeniden denenir. Öğleden sonra yalnız o anda işlenen kayıt beklenir: takılı kalmış bir kayıt
+  denetimi sessizce kapatmasın.
+- Ölçüm, posta ve issue yazımı ayrı iş parçasında koşar; ürün yayınları onları beklemez, orada bir panik ajanı düşürmez.
+  Aynı motorun ayar kaydı ölçümün bitmesini en çok 3 dakika bekler.
+- Durum `/var/lib/skylab-deployer/gece-farki.json` dosyasındadır; silinirse süren farklar bir kez daha postalanır.
+
+`skylab-deployer gece-farki` aynı kaynaklara bir kez bakar ve sonucu yazar; posta göndermez, durum dosyasına dokunmaz. Bir
+kaynak okunamazsa 1 ile çıkar. Servis koşarken de kullanılabilir, ama ayar kaydı sürerken koşma: OpenTofu'nun
+state kilidini tutar, uygulama düşebilir. Kimliği `dokploy-olc` gibi `systemd-run` ile alır.
+
 ## Kurulum için sözleşme (bilet 07)
 
 - İkili: bu deponun `vX.Y.Z` Release'indeki `skylab-deployer-linux-amd64` (ya da arm64). `Yayın ajanı sürümü` iş akışı
@@ -693,7 +731,8 @@ Ajanın GitHub App'i `skylab-deployer`'dır; anahtarı OpenBao'da `kv/ops` → `
 anahtarla yalnız `skylab-infra` deposuna ve o anki kipin izinlerine daraltılmış bir saatlik token ister. Gölge kipin
 izinleri yalnız okumadır (`actions`, `contents`, `deployments`, `metadata`), yani gölge kipte GitHub'a yazmak token
 düzeyinde de olanaksızdır. Canlı kipte bunlara yalnız dağıtım durumu ve check run yazma eklenir (`deployments: write`,
-`checks: write`). Token yalnız bellekte durur, bitmeden 5 dakika önce yenilenir ve basıldığında `[gizli]`
+`checks: write`). Gece farkının issue'ları için ayrı bir token istenir (`issues: write`): App'te bu izin yoksa yalnız issue
+yazımı düşer. Token yalnız bellekte durur, bitmeden 5 dakika önce yenilenir ve basıldığında `[gizli]`
 yazar. GitHub'ın verdiği token'ın izinleri ya da depoları istenenden farklıysa token kullanılmaz.
 
 ## Bilinen sınırlar

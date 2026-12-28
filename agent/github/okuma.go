@@ -346,6 +346,25 @@ func (i *Istemci) SonDegisim(ctx context.Context, sha, yol string) (string, erro
 	return c[0].SHA, nil
 }
 
+// Oku depo API'sinden JSON okur; yol "/repos/<sahip>/<depo>"dan sonrasıdır.
+func (i *Istemci) Oku(ctx context.Context, yol string, v any) error {
+	return i.al(ctx, i.depoYolu()+yol, v)
+}
+
+// DalBasi dalın son commit'idir.
+func (i *Istemci) DalBasi(ctx context.Context, dal string) (string, error) {
+	var c []struct {
+		SHA string `json:"sha"`
+	}
+	if err := i.al(ctx, i.depoYolu()+"/commits?per_page=1&sha="+url.QueryEscape(dal), &c); err != nil {
+		return "", err
+	}
+	if len(c) == 0 {
+		return "", errors.New("dal boş")
+	}
+	return c[0].SHA, nil
+}
+
 // IlkEbeveynde sha'nın dal'ın doğrudan geçmişinde (her commit'in ilk ebeveyni izlenerek; birleşmelerde dalın kendi
 // tarafı), dalın başından en çok sinir commit geride olup olmadığını söyler. Birleşmemiş bir dalın commit'i ya da bir
 // birleştirmenin öbür tarafından gelen commit hiçbir zaman dalın bir anki durumu olmamıştır; zincirde sayılmaz.

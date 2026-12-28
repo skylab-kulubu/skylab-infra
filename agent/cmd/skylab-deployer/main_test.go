@@ -84,6 +84,8 @@ func TestKipAnahtarlari(t *testing.T) {
 		{"calis", "", "", "golge ya da canli", nil},
 		{"calis", "CANLI", "skymail-frontend", "golge ya da canli", nil},
 		{"dokploy-olc", "canli", "skymail-frontend", "ölçüm", nil},
+		{"gece-farki", "canli", "skymail-frontend", "ölçüm", nil},
+		{"gece-farki", "golge", "", "", nil},
 	} {
 		acik, err := kipDenetle(o.komut, ayar{kip: o.kip, canliUrunler: o.urunler})
 		if !slices.Equal(acik, o.acik) || (err == nil) != (o.hata == "") || err != nil && !strings.Contains(err.Error(), o.hata) {
@@ -93,6 +95,26 @@ func TestKipAnahtarlari(t *testing.T) {
 	for _, u := range []string{"skynotify-frontend", "core-frontend", "account-center", "keycloak"} {
 		if _, err := kipDenetle("calis", ayar{kip: "canli", canliUrunler: u}); err == nil {
 			t.Errorf("%s canlı kipe açılabiliyor", u)
+		}
+	}
+}
+
+// Issue yazımı ayrı anahtardır: toplayıcı onsuz da açılır, gölge kipte ya da toplayıcı kapalıyken verilmez.
+func TestGeceFarkiAnahtari(t *testing.T) {
+	for _, o := range []struct {
+		kip         string
+		fark, issue bool
+		gecer       bool
+	}{
+		{"golge", true, false, true}, {"canli", true, false, true}, {"canli", true, true, true},
+		{"golge", true, true, false}, {"canli", false, true, false},
+	} {
+		a := ayar{kip: o.kip, geceFarki: o.fark, geceFarkiIssue: o.issue}
+		if o.kip == "canli" {
+			a.canliUrunler = "skymail-frontend"
+		}
+		if _, err := kipDenetle("calis", a); (err == nil) != o.gecer {
+			t.Errorf("%+v: %v", o, err)
 		}
 	}
 }

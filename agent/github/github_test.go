@@ -245,6 +245,18 @@ func TestSonDegisim(t *testing.T) {
 	}
 }
 
+func TestDalBasi(t *testing.T) {
+	gh := sahtegithub.Yeni(t)
+	i := &Istemci{Taban: gh.URL, Sahip: "o", Depo: "r"}
+	if s, err := i.DalBasi(t.Context(), "main"); err == nil {
+		t.Errorf("boş dal %q", s)
+	}
+	gh.Commitler = []any{sahtegithub.Commit("abc"), sahtegithub.Commit("def")}
+	if s, err := i.DalBasi(t.Context(), "main"); err != nil || s != "abc" {
+		t.Errorf("%q %v", s, err)
+	}
+}
+
 func TestYapitDosyasi(t *testing.T) {
 	gh := sahtegithub.Yeni(t)
 	gh.Jeton = "j"
