@@ -45,6 +45,16 @@ func (o ozellikler) MarshalJSON() ([]byte, error) {
 	return json.Marshal(map[string]any(o))
 }
 
+func (o *ozellikler) UnmarshalJSON(b []byte) error {
+	*o = nil
+	if string(b) == "[]" { // RabbitMQ boş sözlüğü bazen boş liste yazar
+		return nil
+	}
+	c := json.NewDecoder(bytes.NewReader(b))
+	c.UseNumber()
+	return c.Decode((*map[string]any)(o))
+}
+
 // Aşağıdaki türler RabbitMQ'nun tanım (definitions) biçimidir: dosyadan, broker'dan ve broker'a aynı alanlarla gider.
 type exchange struct {
 	Ad         string     `json:"name"`
@@ -99,10 +109,10 @@ type konuIzni struct {
 }
 
 type topoloji struct {
-	Exchanges []exchange `json:"exchanges"`
-	Kuyruklar []kuyruk   `json:"queues"`
-	Baglar    []bag      `json:"bindings"`
-	Policyler []policy   `json:"policies"`
+	Exchanges []exchange `json:"exchanges,omitempty"`
+	Kuyruklar []kuyruk   `json:"queues,omitempty"`
+	Baglar    []bag      `json:"bindings,omitempty"`
+	Policyler []policy   `json:"policies,omitempty"`
 }
 
 // silinecek motorun silmesine izin verilen nesnelerdir. Burada adı geçmeyen hiçbir şey silinmez.
@@ -210,7 +220,6 @@ func dosyaOku(yol string, v any) error {
 		return fmt.Errorf("%s okunamadı", filepath.Base(yol))
 	}
 	c := json.NewDecoder(bytes.NewReader(b))
-	c.UseNumber()
 	c.DisallowUnknownFields()
 	if err := c.Decode(v); err != nil {
 		return fmt.Errorf("%s: %w", filepath.Base(yol), err)
