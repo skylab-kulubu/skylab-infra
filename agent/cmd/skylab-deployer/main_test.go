@@ -111,7 +111,7 @@ func TestGeceFarkiAnahtari(t *testing.T) {
 		{"golge", true, true, false, false}, {"canli", false, true, false, false},
 		{"golge", true, false, true, true}, {"golge", false, false, true, false}, {"canli", false, false, true, false},
 	} {
-		a := ayar{kip: o.kip, geceFarki: o.fark, geceFarkiIssue: o.issue, geceFarkiAnsible: o.ansible}
+		a := ayar{kip: o.kip, geceFarki: o.fark, geceFarkiIssue: o.issue, geceFarkiAnsible: o.ansible, tofu: true}
 		if o.kip == "canli" {
 			a.canliUrunler = "skymail-frontend"
 		}
@@ -119,8 +119,10 @@ func TestGeceFarkiAnahtari(t *testing.T) {
 			t.Errorf("%+v: %v", o, err)
 		}
 	}
-	if _, err := kipDenetle("gece-farki", ayar{kip: "golge", geceFarkiAnsible: true}); err != nil {
-		t.Errorf("tek seferlik ölçümde Ansible açılamıyor: %v", err)
+	for _, tofu := range []bool{true, false} { // depo içeriğini tofu anahtarı açar
+		if _, err := kipDenetle("gece-farki", ayar{kip: "golge", geceFarkiAnsible: true, tofu: tofu}); (err == nil) != tofu {
+			t.Errorf("tek seferlik ölçümde Ansible, tofu %v: %v", tofu, err)
+		}
 	}
 }
 

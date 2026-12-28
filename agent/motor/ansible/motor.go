@@ -79,7 +79,13 @@ func (m *Motor) Drift(ctx context.Context, g motor.Girdi) (motor.Plan, error) {
 	if kos == nil {
 		kos = calistir
 	}
-	cikti, hata, err := kos(ctx, filepath.Join(g.Dizin, Dizin), m.komut())
+	// Geçici dosyalarda depo dışı değer olabilir ve yarıda kesilen koşu onları bırakır; bu yüzden her koşunun dizini ayrıdır.
+	ev, err := os.MkdirTemp("", "skylab-ansible-")
+	if err != nil {
+		return motor.Plan{}, err
+	}
+	defer os.RemoveAll(ev)
+	cikti, hata, err := kos(ctx, filepath.Join(g.Dizin, Dizin), m.komut(ev))
 	degisen, okuma := degisenler(cikti)
 	if err != nil || okuma != nil {
 		m.Gunluk("ansible: hata çıktısı: %.2000s", hata)
@@ -101,10 +107,8 @@ func (m *Motor) Drift(ctx context.Context, g motor.Girdi) (motor.Plan, error) {
 	return p, nil
 }
 
-// komut ansible/README.md'deki sözleşmenin komutudur. HOME, ajanın biriminde /root kapalı olduğu için verilir: Ansible
-// geçici dosyalarını orada açar.
-func (m *Motor) komut() []string {
-	ev := filepath.Join(m.Kurulum, "ev")
+// komut ansible/README.md'deki sözleşmenin komutudur; Ansible geçici dosyalarını ev'de açar.
+func (m *Motor) komut(ev string) []string {
 	return []string{"env", "-i", "PATH=/usr/bin:/bin", "LC_ALL=C.UTF-8", "HOME=" + ev, "ANSIBLE_HOME=" + ev,
 		"ANSIBLE_COLLECTIONS_PATH=" + filepath.Join(m.Kurulum, "koleksiyonlar"),
 		filepath.Join(m.Kurulum, "venv/bin/ansible-playbook"), "--check", "--diff", "sunucu.yml"}
@@ -114,9 +118,8 @@ func calistir(ctx context.Context, dizin string, komut []string) (cikti, hata []
 	var c, h bytes.Buffer
 	x := exec.CommandContext(ctx, "/usr/bin/env", komut[1:]...)
 	x.Dir, x.Stdout, x.Stderr = dizin, &c, &h
-	// Süre dolunca Ansible'ın açtığı çocuk süreçler de durur.
-	x.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	x.Cancel = func() error { return syscall.Kill(-x.Process.Pid, syscall.SIGKILL) }
+	// Ansible'ın işçileri kendi oturumlarındadır, süreç grubuna giden sinyal onlara ulaşmaz. SIGTERM'i ana süreç iletir.
+	x.Cancel = func() error { return x.Process.Signal(syscall.SIGTERM) }
 	x.WaitDelay = 10 * time.Second
 	err = x.Run()
 	return c.Bytes(), h.Bytes(), err
@@ -162,10 +165,12 @@ func degisenler(cikti []byte) ([]degisen, error) {
 			} `json:"tasks"`
 		} `json:"plays"`
 		Ozet map[string]struct {
-			Degisen   int `json:"changed"`
-			Dusen     int `json:"failures"`
-			Ulasmayan int `json:"unreachable"`
-			Tamam     int `json:"ok"`
+			Degisen    int `json:"changed"`
+			Dusen      int `json:"failures"`
+			Ulasmayan  int `json:"unreachable"`
+			Tamam      int `json:"ok"`
+			Yoksayilan int `json:"ignored"`
+			Kurtarilan int `json:"rescued"`
 		} `json:"stats"`
 	}
 	if err := json.Unmarshal(cikti, &c); err != nil {
@@ -200,7 +205,7 @@ func degisenler(cikti []byte) ([]degisen, error) {
 		}
 	}
 	oz := c.Ozet[konak]
-	if len(c.Ozet) != 1 || oz.Tamam == 0 || oz.Dusen+oz.Ulasmayan > 0 || oz.Degisen != len(l) {
+	if len(c.Ozet) != 1 || oz.Tamam == 0 || oz.Dusen+oz.Ulasmayan+oz.Yoksayilan+oz.Kurtarilan > 0 || oz.Degisen != len(l) {
 		return nil, errors.New("Ansible çıktısı kendi özetiyle uyuşmuyor")
 	}
 	return l, nil

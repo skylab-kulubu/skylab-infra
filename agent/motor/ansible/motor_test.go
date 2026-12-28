@@ -9,7 +9,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -103,7 +105,10 @@ func TestDrift(t *testing.T) {
 		t.Errorf("ham plan %s", h)
 	}
 	// Sözleşmenin komutu (ansible/README.md); ci/ansible-kap.sh aynısını koşar.
-	ev := m.Kurulum + "/ev"
+	ev := strings.TrimPrefix(k.komut[4], "HOME=")
+	if _, err := os.Stat(ev); !filepath.IsAbs(ev) || !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("geçici dizin %q kaldı: %v", ev, err)
+	}
 	bek := []string{"env", "-i", "PATH=/usr/bin:/bin", "LC_ALL=C.UTF-8", "HOME=" + ev, "ANSIBLE_HOME=" + ev,
 		"ANSIBLE_COLLECTIONS_PATH=" + m.Kurulum + "/koleksiyonlar", m.Kurulum + "/venv/bin/ansible-playbook", "--check", "--diff", "sunucu.yml"}
 	if k.dizin != filepath.Join(depo, "ansible") || !slices.Equal(k.komut, bek) {
@@ -144,6 +149,8 @@ func TestPlanYok(t *testing.T) {
 		"düşen görev":         {cikti(1, 0, dosya, dustu), nil},
 		"ulaşılamayan":        {cikti(0, 0, ulasmadi), nil},
 		"özette düşen":        {cikti(0, 1, ayni), nil},
+		"yok sayılan hata":    {strings.Replace(cikti(0, 0, ayni), `"ignored":0`, `"ignored":1`, 1), nil},
+		"kurtarılan hata":     {strings.Replace(cikti(0, 0, ayni), `"rescued":0`, `"rescued":1`, 1), nil},
 		"eksik görev":         {cikti(2, 0, dosya), nil},
 		"fazla görev":         {cikti(0, 0, dosya), nil},
 		"boş çıktı":           {"", nil},
@@ -193,7 +200,7 @@ func TestOnKosul(t *testing.T) {
 	}
 }
 
-// Ortam temizdir; süre dolunca çocuk süreçler de durur.
+// Ortam temizdir; süre dolunca işçiler de durur.
 func TestCalistir(t *testing.T) {
 	t.Setenv("SIR", "sızdı")
 	d := t.TempDir()
@@ -202,11 +209,21 @@ func TestCalistir(t *testing.T) {
 	if err == nil || string(c) != "|"+gercek+"\n" || string(h) != "hata\n" {
 		t.Errorf("%q %q %v", c, h, err)
 	}
-	ctx, iptal := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	// Ansible'ın işçisi gibi: çocuk kendi oturumundadır, sinyali ona ana süreç iletir.
+	ctx, iptal := context.WithTimeout(t.Context(), 500*time.Millisecond)
 	defer iptal()
+	const ana = `perl -MPOSIX -e 'setsid() > 0 or die; $|=1; print "$$\n"; exec "sleep", "60"' & trap "kill $!" TERM; wait; wait`
 	bas := time.Now()
-	if _, _, err := calistir(ctx, d, []string{"env", "-i", "PATH=/usr/bin:/bin", "sh", "-c", "sleep 30 & wait"}); err == nil || time.Since(bas) > 5*time.Second {
-		t.Errorf("çocuk süreç bekletti: %v %s", err, time.Since(bas))
+	c, _, err = calistir(ctx, d, []string{"env", "-i", "PATH=/usr/bin:/bin", "sh", "-c", ana})
+	isci, cozum := strconv.Atoi(strings.TrimSpace(string(c)))
+	if err == nil || cozum != nil || time.Since(bas) > 8*time.Second {
+		t.Fatalf("%q %v %s", c, err, time.Since(bas))
+	}
+	for son := time.Now().Add(5 * time.Second); syscall.Kill(isci, 0) == nil; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(son) {
+			_ = syscall.Kill(isci, syscall.SIGKILL)
+			t.Fatal("süre doldu, işçi yaşıyor")
+		}
 	}
 }
 
