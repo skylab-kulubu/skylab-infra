@@ -1,0 +1,29 @@
+---
+# Yalnız okur. Koşul tutmazsa hiçbir rol koşmaz.
+- name: Depo dışı değer dosyasına bakılır
+  ansible.builtin.stat:
+    path: /etc/skylab-infra/ansible/depo-disi.yml
+  register: on_kosul_dosya
+
+- name: Depo dışı değer dosyasını yalnız root okuyabilmeli
+  ansible.builtin.assert:
+    that:
+      - on_kosul_dosya.stat.exists
+      - on_kosul_dosya.stat.isreg
+      - on_kosul_dosya.stat.uid == 0
+      - on_kosul_dosya.stat.mode == '0600'
+    fail_msg: Depo dışı değer dosyası yok ya da sahibi root, kipi 0600 değil
+    quiet: true
+
+- name: Depo dışı değerler yüklenir
+  ansible.builtin.include_vars:
+    file: /etc/skylab-infra/ansible/depo-disi.yml
+    name: depo_disi
+  no_log: true
+
+- name: Gereken depo dışı değerler dosyada olmalı
+  ansible.builtin.assert:
+    that: item in depo_disi
+    fail_msg: "Depo dışı değer dosyasında yok: {{ item }}"
+    quiet: true
+  loop: "{{ on_kosul_gerekli }}"

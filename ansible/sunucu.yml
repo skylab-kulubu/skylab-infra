@@ -1,0 +1,7 @@
+---
+- name: Sunucu ayarları
+  hosts: sunucu
+  gather_facts: false
+  roles:
+    - role: on_kosul
+    - role: traefik
