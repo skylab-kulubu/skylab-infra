@@ -61,13 +61,18 @@ type dunya struct {
 	imajYaz       func() error     // nil değilse alanı yazmadan önce
 	yutulan       bool             // Dokploy alanı kaydetmiyor
 	dagit         func() (al bool, err error)
-	olum          func() bool // her beklemede: süreç burada ölsün mü
-	disKesik      time.Time   // bu ana dek siteye dışarıdan bağlanılamıyor
+	olum          func() bool     // her beklemede: süreç burada ölsün mü
+	kapida        func()          // yazımdan önceki son kapı okunurken
+	ctx           context.Context // boşsa testin bağlamı; iptal edilirse kosPlan süreç ölmüş gibi döner
+	disKesik      time.Time       // bu ana dek siteye dışarıdan bağlanılamıyor
 	izOkuma       int
+	goc           *vt    // veritabanı olan üründe
+	gocIsi        GocIsi // göçü ayrı işte uygulanan üründe
 
 	yazimlar []string
 	isaretli []bool // her yazımda yarım yayın işareti yerinde miydi
 	k        *gunluk.Kayit
+	bellek   *bellekIsaret // k yerine (diske yazmadan)
 	satirlar []rapor.Satir
 	ayrinti  []string
 }
@@ -82,9 +87,22 @@ func yeni(t *testing.T) *dunya {
 	if err != nil {
 		t.Fatal(err)
 	}
+	d := kayitsiz(t)
+	d.k = k
+	return d
+}
+
+func kayitsiz(t *testing.T) *dunya {
 	return &dunya{t: t, simdi: saat0, ghcr: hedef, konu: "Yayın (toplu 4242)", alan: alanEtiket, tanim: alanEtiket, kosan: onceki,
-		swarm: "completed", surer: 40 * time.Second, gecikme: 5 * time.Second, hata: map[string]error{}, k: k,
+		swarm: "completed", surer: 40 * time.Second, gecikme: 5 * time.Second, hata: map[string]error{},
 		kayitli: []dokploy.Dagitim{{Durum: "done", Olusturma: "2026-12-01T00:00:00.000Z"}}}
+}
+
+func (d *dunya) yarimOku() (gunluk.Yarim, bool, error) {
+	if d.bellek != nil {
+		return d.bellek.YarimOku()
+	}
+	return d.k.YarimOku()
 }
 
 func damga(z time.Time) string { return z.UTC().Format("2006-01-02T15:04:05.000Z") }
@@ -117,10 +135,18 @@ func (d *dunya) ilerle() {
 		return
 	}
 	d.kosan, d.tanim, d.swarm = ozet, urun.Imaj+"@"+ozet, "completed"
+	if d.goc != nil && ozet == hedef && d.goc.uygula != nil {
+		d.goc.uygula(d.goc)
+	}
 }
 
+// sadeIsaret ürünün sonucunu yazmaz: onu ajan paketi yapar.
+type sadeIsaret struct{ *gunluk.Kayit }
+
+func (i sadeIsaret) Kapat(Tur) error { return i.YarimSil() }
+
 func (d *dunya) yazdi(ne string) {
-	_, var_, err := d.k.YarimOku()
+	_, var_, err := d.yarimOku()
 	d.yazimlar, d.isaretli = append(d.yazimlar, ne), append(d.isaretli, var_ && err == nil)
 }
 
@@ -225,6 +251,9 @@ func (d *dunya) Derleme(context.Context, string) (string, error) {
 
 func (d *dunya) ProductionKonusu(context.Context, string) (string, error) {
 	d.izOkuma++
+	if d.kapida != nil {
+		d.kapida()
+	}
 	return d.konu, d.hata["iz"]
 }
 
@@ -236,7 +265,8 @@ func (d *dunya) kos(u politika.Urun) (s Sonuc, oldu_ bool) {
 
 func (d *dunya) kosPlan(u politika.Urun, p plan.Urun) (s Sonuc, oldu_ bool) {
 	d.t.Helper()
-	y := &Uygulayici{Dokploy: d, Denetci: &sunucu.Denetci{Dokploy: d, Docker: d, GHCR: d, Saglik: d, Isaret: d, Iz: d}, Sureler: UrunSureleri(urun),
+	y := &Uygulayici{Dokploy: d, Denetci: &sunucu.Denetci{Dokploy: d, Docker: d, GHCR: d, Saglik: d, Isaret: d, Iz: d}, Sureler: UrunSureleri(u),
+		GocIsi:  d.gocIsi,
 		Yaz:     func(x ...rapor.Satir) { d.satirlar = append(d.satirlar, x...) },
 		Ayrinti: func(f string, a ...any) { d.ayrinti = append(d.ayrinti, fmt.Sprintf(f, a...)) },
 		Saat:    func() time.Time { return d.simdi },
@@ -247,6 +277,17 @@ func (d *dunya) kosPlan(u politika.Urun, p plan.Urun) (s Sonuc, oldu_ bool) {
 			d.simdi = d.simdi.Add(sure)
 			return nil
 		}}
+	if d.goc != nil {
+		y.Denetci.Goc = &sunucu.GocKaynaklari{Veritabani: d.goc, Dokploy: d.goc, Docker: d.goc, GocIsi: d.goc, BosAlan: func(string) (int64, error) { return 1 << 40, nil },
+			DokumHazir: func() error { return nil }}
+	}
+	var isaret Isaret = sadeIsaret{d.k}
+	if d.bellek != nil {
+		y.Dokploy, isaret = kesilenDokploy{d}, d.bellek
+		if d.gocIsi != nil {
+			y.GocIsi = kesilenIs{d.gocIsi, d}
+		}
+	}
 	defer func() {
 		if r := recover(); r != nil {
 			if _, ok := r.(oldu); !ok {
@@ -255,15 +296,22 @@ func (d *dunya) kosPlan(u politika.Urun, p plan.Urun) (s Sonuc, oldu_ bool) {
 			oldu_ = true
 		}
 	}()
-	s, err := y.Kos(d.t.Context(), d.k, u, p, kosu)
+	ctx := d.ctx
+	if ctx == nil {
+		ctx = d.t.Context()
+	}
+	s, err := y.Kos(ctx, isaret, u, p, kosu)
 	if err != nil {
+		if ctx.Err() != nil && errors.Is(err, context.Canceled) {
+			return s, true
+		}
 		d.t.Fatal(err)
 	}
 	return s, false
 }
 
 func (d *dunya) isaret() bool {
-	_, var_, err := d.k.YarimOku()
+	_, var_, err := d.yarimOku()
 	if err != nil {
 		d.t.Fatal(err)
 	}
@@ -356,6 +404,31 @@ func TestKapilar(t *testing.T) {
 			// Yalnız sitenin kötü yanıtı ayrıca söylenir: çağıran onu birkaç dakika bekler.
 			if (len(s.Sagliksiz) > 0) != (ad == "site zaten sağlıksız") {
 				t.Fatalf("sağlıksız satırları %v", s.Sagliksiz)
+			}
+		})
+	}
+}
+
+// Yeni imaj sağlıksızken Dokploy da okunamıyor: ajan tutmayan yazımdan sonra araya giren yayını bir kez sorar, yanıt
+// beklemez. Bozuk imaj koşarken geri dönüş ve haber gecikmesin.
+func TestArayaBakisGeciktirmez(t *testing.T) {
+	for ad, d := range map[string]struct {
+		kur  func(*dunya) (politika.Urun, plan.Urun)
+		sure func(Sureler) time.Duration // ajanın kendi beklemeleri
+	}{
+		"göçsüz ürün":               {func(*dunya) (politika.Urun, plan.Urun) { return urun, pl }, func(s Sureler) time.Duration { return s.Yerlesme + s.Yon }},
+		"göçü ayrı işte":            {func(d *dunya) (politika.Urun, plan.Urun) { u, p, _ := ayriIs(d); return u, p }, func(s Sureler) time.Duration { return s.Yerlesme + s.Yon }},
+		"açılışta göçlü (dönülmez)": {func(d *dunya) (politika.Urun, plan.Urun) { return goclu(d, yeniGoc) }, func(s Sureler) time.Duration { return s.Yerlesme }},
+	} {
+		t.Run(ad, func(t *testing.T) {
+			w := yeni(t)
+			u, p := d.kur(w)
+			w.kotu, w.kotuluk = hedef, "sagliksiz"
+			w.dagit = func() (bool, error) { w.dagit, w.hata["uygulama"] = nil, errors.New("HTTP 502"); return true, nil }
+			s, _ := w.kosPlan(u, p)
+			w.bek(s, Yarim, true, alanHedef, hedef)
+			if gecen, enCok := w.simdi.Sub(saat0), d.sure(UrunSureleri(u))+w.surer+time.Minute; gecen > enCok {
+				t.Errorf("ajan %s sonra durdu, en çok %s olmalı (%s)", gecen, enCok, s.Neden)
 			}
 		})
 	}
@@ -707,6 +780,9 @@ func TestDisKesinti(t *testing.T) {
 		if tc.isaret && !strings.Contains(s.Neden, "yeni özet koşuyor, geri dönülmedi") {
 			t.Fatalf("neden %q", s.Neden)
 		}
+		if tc.isaret && s.Donus != sunucu.DonusUlasilmaz {
+			t.Fatalf("dönüş kararı %q", s.Donus)
+		}
 	}
 	d := yeni(t)
 	d.kotu, d.kotuluk = hedef, "dis"
@@ -765,7 +841,7 @@ func TestDuzeltmeYayini(t *testing.T) {
 		d.kotu, d.kotuluk = hedef, "sagliksiz"
 		s, _ := d.kosPlan(urun, p)
 		d.bek(s, Yarim, true, alanHedef, hedef)
-		if d.dagitimSayisi() != 1 || !strings.Contains(s.Neden, "geri dönüş elle") {
+		if d.dagitimSayisi() != 1 || !strings.Contains(s.Neden, "geri dönüş elle") || s.Donus != sunucu.DonusDuzeltme {
 			t.Fatalf("%q %v", s.Neden, d.yazimlar)
 		}
 	})
@@ -869,7 +945,7 @@ func TestAjanDurduruluyor(t *testing.T) {
 	y := &Uygulayici{Dokploy: d, Denetci: &sunucu.Denetci{Dokploy: d, Docker: d, GHCR: d, Saglik: d, Isaret: d, Iz: d}, Sureler: UrunSureleri(urun),
 		Saat: func() time.Time { return d.simdi },
 		Uyu:  func(ctx context.Context, _ time.Duration) error { iptal(); return ctx.Err() }}
-	if _, err := y.Kos(ctx, d.k, urun, pl, kosu); !errors.Is(err, context.Canceled) || !d.isaret() {
+	if _, err := y.Kos(ctx, sadeIsaret{d.k}, urun, pl, kosu); !errors.Is(err, context.Canceled) || !d.isaret() {
 		t.Fatalf("%v, işaret %v", err, d.isaret())
 	}
 	s, _ := d.kos(urun)
@@ -884,6 +960,9 @@ func TestYarimKalir(t *testing.T) {
 		d.kotu, d.kotuluk = hedef, "sagliksiz"
 		s, _ := d.kos(urun)
 		d.bek(s, Yarim, true, alanOnceki, hedef)
+		if s.Donus != sunucu.DonusVar {
+			t.Fatalf("dönüş kararı %q", s.Donus)
+		}
 	})
 	t.Run("Dokploy hiçbir dağıtımı kabul etmiyor", func(t *testing.T) {
 		d := yeni(t)
@@ -938,14 +1017,6 @@ func TestYarimKalir(t *testing.T) {
 			t.Fatal("başka yayının üstüne geri dönüldü")
 		}
 	})
-	t.Run("göçlü ürün kendiliğinden geri dönmez", func(t *testing.T) {
-		d := yeni(t)
-		d.kotu, d.kotuluk = hedef, "sagliksiz"
-		u := urun
-		u.Goc = true
-		s, _ := d.kos(u)
-		d.bek(s, Yarim, true, alanHedef, hedef)
-	})
 	t.Run("dağıtım hiç bitmiyor", func(t *testing.T) {
 		d := yeni(t)
 		d.surer = 3 * time.Hour
@@ -964,6 +1035,9 @@ func TestYarimKalir(t *testing.T) {
 		p.OncekiOzet = hedef
 		s, _ := d.kosPlan(urun, p)
 		d.bek(s, Yarim, true, alanHedef, hedef)
+		if s.Donus != sunucu.DonusAyniOzet {
+			t.Fatalf("dönüş kararı %q", s.Donus)
+		}
 	})
 }
 
@@ -1046,7 +1120,7 @@ func TestBozukIsaret(t *testing.T) {
 	}
 	s, _ := d.kos(urun)
 	d.bek(s, Yarim, true, alanEtiket, onceki)
-	if len(d.yazimlar) != 0 {
+	if len(d.yazimlar) != 0 || s.Donus != sunucu.DonusBelirsiz {
 		t.Fatalf("yazdı: %v", d.yazimlar)
 	}
 }

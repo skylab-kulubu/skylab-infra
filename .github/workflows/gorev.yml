@@ -1,0 +1,121 @@
+name: Tek seferlik görev
+
+# gorevler/<ad>/ altındaki etkileşimsiz bir işi onayla ve bir kez koşturur (gorevler/README.md).
+#   1. plan işi görevin tanımını denetler; ne koşacağını, hangi sırları kullanacağını ve koşacak dosyanın tamamını onay
+#      ekranına yazar.
+#   2. gorev işi production-config onayını bekler (onay yalnız GitHub arayüzünde verilir). Onaydan sonraki ilk adımda
+#      dağıtım kaydını açar. Sunucudaki yayın ajanı kaydı görünce dosyayı bu commit'ten alır, özetini onaylananla
+#      karşılaştırır ve koşar; iş sonucu kayıttan okur.
+# Varsayılan kapalıdır: depo değişkeni GOREV_ACIK "true" değilse hiçbir iş koşmaz. Ajanın görev anahtarı açılmadan
+# değişken açılmaz: ajan o zaman yalnız denetler ve kayda sonuç yazmaz.
+on:
+  workflow_dispatch:
+    inputs:
+      gorev:
+        description: Koşacak görev
+        type: choice
+        options:
+          - cdn-onbellek-temizligi
+          - skynotify-veritabani
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: gorev
+  cancel-in-progress: false
+
+env:
+  GOREV_ACIK: ${{ vars.GOREV_ACIK }}
+
+jobs:
+  plan:
+    if: github.repository == 'skylab-kulubu/skylab-infra' && github.ref == 'refs/heads/main' && vars.GOREV_ACIK == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      deneme: ${{ steps.plan.outputs.deneme }}
+      plan_sha256: ${{ steps.plan.outputs.plan_sha256 }}
+      yapit_id: ${{ steps.yapit.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Plan ve onay metni
+        id: plan
+        env:
+          GOREV: ${{ inputs.gorev }}
+        run: go run -mod=readonly ./toplu/cmd/gorev-plan
+
+      - name: Yalnız plan.json dosyasını yükle
+        id: yapit
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: plan-${{ github.run_attempt }}
+          path: plan.json
+          if-no-files-found: error
+          retention-days: 2
+          overwrite: false
+
+  # Eksik çıktılar ve kısmi yeniden koşu onay istemez.
+  gorev:
+    needs: plan
+    if: >-
+      vars.GOREV_ACIK == 'true' && needs.plan.outputs.deneme == github.run_attempt &&
+      needs.plan.outputs.plan_sha256 != '' && needs.plan.outputs.yapit_id != ''
+    runs-on: ubuntu-24.04
+    # Ajanın en uzun yolu: ortak kilit 60, geçici okuma hatası 60, betik 30 dakika.
+    timeout-minutes: 170
+    environment:
+      name: production-config
+      deployment: false
+    permissions:
+      deployments: write
+    steps:
+      - name: Onaylı görev kaydı
+        id: kayit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          R: ${{ github.repository }}
+          OZET: ${{ needs.plan.outputs.plan_sha256 }}
+        run: |
+          set -euo pipefail
+          test "$GOREV_ACIK" = true
+          [[ $OZET =~ ^[0-9a-f]{64}$ ]] || { echo "plan özeti biçimsiz"; exit 1; }
+          govde=$(jq -nc --arg sha "$GITHUB_SHA" --argjson kosu "$GITHUB_RUN_ID" --argjson deneme "$GITHUB_RUN_ATTEMPT" \
+            --arg ozet "$OZET" \
+            '{ref: $sha, environment: "production-config", task: "deploy:gorev", auto_merge: false, required_contexts: [],
+              production_environment: true, description: "Onaylı tek seferlik görev",
+              payload: {surum: 1, kosu: $kosu, deneme: $deneme, plan_sha256: $ozet}}')
+          id=$(gh api -X POST "repos/$R/deployments" --input - --jq .id <<<"$govde")
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+          echo "Görev kaydı açıldı: $id"
+
+      - name: Ajanın sonucu
+        env:
+          GH_TOKEN: ${{ github.token }}
+          R: ${{ github.repository }}
+          ID: ${{ steps.kayit.outputs.id }}
+        run: |
+          set -euo pipefail
+          # Yalnız ajanın App'inin yazdığı durum okunur.
+          for _ in $(seq 1 480); do
+            durum=$(gh api "repos/$R/deployments/$ID/statuses?per_page=100" \
+              --jq '[.[] | select(.creator.login == "skylab-deployer[bot]") | .state | select(. == "success" or . == "failure" or . == "error")] | first // empty' || true)
+            case $durum in
+              success) echo "Görev tamamlandı. Yazdığı değerler skylab-deployer-gorev denetiminde."; exit 0 ;;
+              failure|error) echo "Görev durdu. Nedeni skylab-deployer-gorev denetiminde."; exit 1 ;;
+            esac
+            sleep 20
+          done
+          echo "Ajanın sonucu 160 dakikada gelmedi. Görev koşmuş olabilir; sunucudaki ajan günlüğüne bakın."
+          exit 1

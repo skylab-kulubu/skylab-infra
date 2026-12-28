@@ -79,7 +79,7 @@ eposta_tara() {
 
 forms_tara() {
   local d='' satir=''
-  for d in tofu ansible rabbitmq dokploy cloudflare gorev; do
+  for d in tofu ansible rabbitmq dokploy cloudflare gorevler; do
     [[ -d $d ]] || continue
     while IFS= read -r satir; do
       bulgu "${satir%%:*}:$(printf '%s' "${satir#*:}" | cut -d: -f1)" "forms: Forms kaynağı istenen durumda (Forms bu depoda yönetilmez)"

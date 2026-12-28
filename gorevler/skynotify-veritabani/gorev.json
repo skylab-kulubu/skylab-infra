@@ -1,0 +1,12 @@
+{
+  "surum": 1,
+  "aciklama": "SkyNotify production veritabanının tablo sayısını, boyutunu ve yarım kalmış (geçersiz) indeks olup olmadığını okur. Hiçbir şey yazmaz.",
+  "kip": "teshis",
+  "veritabani": "skynotify",
+  "cikti": [
+    { "ad": "tablo-sayisi" },
+    { "ad": "boyut-mb" },
+    { "ad": "gecersiz-indeks" },
+    { "ad": "indeks-durumu", "sinif": ["temiz", "bozuk"] }
+  ]
+}

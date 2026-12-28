@@ -146,6 +146,11 @@ func TestHazirlaYenidenIndirmez(t *testing.T) {
 	if err != nil || d1 != d2 || a.n != 1 {
 		t.Fatalf("ikinci hazırlık indirdi: %d %v", a.n, err)
 	}
+	// Yeni sürüm bir dizin daha açıyorsa eski içerik yeterli sayılmaz.
+	k.Dizinler = []string{"tofu", "github"}
+	if _, err := k.Hazirla(context.Background(), sha); err != nil || a.n != 2 {
+		t.Fatalf("yeni dizin için yeniden indirilmedi: %d %v", a.n, err)
+	}
 	if _, err := k.Hazirla(context.Background(), "kisa"); err == nil {
 		t.Fatal("geçersiz SHA kabul edildi")
 	}

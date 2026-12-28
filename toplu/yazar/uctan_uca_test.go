@@ -58,7 +58,7 @@ func (g *sahteGitHub) kayitli(ad string, b nesne) (int, any, bool) {
 		g.commitler[s] = commitYaniti(s, g.commitler[adaySHA]["tree"].(nesne)["sha"].(string), g.uretim, b["commit_title"].(string)+"\n\n"+b["commit_message"].(string))
 		g.etiket["production"] = g.etiket["sha-"+sha(5)[:7]]
 		g.pr["state"], g.pr["merged"], g.pr["merge_commit_sha"], g.uretim = "closed", true, s, s
-		depo := nesne{"full_name": politika.Sahip + "/" + pilot}
+		depo := nesne{"full_name": politika.Sahip + "/" + urunu.Ad}
 		g.okunan["/actions/runs"] = append(g.okunan["/actions/runs"].([]any), nesne{"id": id, "run_number": id, "run_attempt": 1, "name": "GHCR",
 			"path": ".github/workflows/ghcr.yml", "event": "push", "head_branch": "production", "head_sha": s, "status": "completed",
 			"conclusion": "success", "repository": depo, "head_repository": depo})
@@ -92,15 +92,15 @@ func TestYayinUctanUca(t *testing.T) {
 		ag := http.DefaultTransport
 		http.DefaultTransport = g
 		t.Cleanup(func() { http.DefaultTransport = ag })
-		y.kosular = kaynak.Yeni("urun").UretimKosulari
+		y.kosular = kaynak.Yeni("urun", urunu).UretimKosulari
 		eski, yeni := "sha256:"+strings.Repeat("d", 64), "sha256:"+strings.Repeat("c", 64)
 		g.etiket = map[string]string{"production": eski, "sha-" + sha(5)[:7]: yeni}
-		u := plan.Urun{Ad: pilot, KaynakSHA: sha(5), Agac: hedefAgac, HedefOzet: yeni, OncekiOzet: eski, OncekiProduction: uretimUcu}
+		u := plan.Urun{Ad: urunu.Ad, KaynakSHA: sha(5), Agac: hedefAgac, HedefOzet: yeni, OncekiOzet: eski, OncekiProduction: uretimUcu}
 		k := kanitlar{{Urun: u,
 			Kapsam: []akis.PR{{No: 8, Yazar: "ekip", Birlestiren: "ekip", SHA: sha(5), BasSHA: sha(7), KanitOzeti: strings.Repeat("2", 64)}},
 			Surum:  "v1.1.4", SurumNotu: onayli(u, "v1.1.3", "v1.1.4", onayliDegisiklikler).SurumNotu}}
 		girdi := akis.Girdi{Kosu: 312, Deneme: 2, KaynakCommit: strings.Repeat("1", 40), AjanSurumu: akis.AjanSurumu,
-			Urunler: []akis.Istek{{Ad: pilot}}, Ekip: []string{"ekip"}, Gercek: true, Simdi: saat}
+			Urunler: []akis.Istek{{Ad: urunu.Ad}}, Ekip: []string{"ekip"}, Gercek: true, Simdi: saat}
 		c, err := akis.Hazirla(t.Context(), girdi, k)
 		if err != nil {
 			t.Fatal(err)

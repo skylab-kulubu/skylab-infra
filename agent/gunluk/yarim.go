@@ -26,7 +26,8 @@ const (
 )
 
 func (y Yarim) gecerli() bool {
-	return y.Urun != "" && y.Ozet != "" && slices.Contains([]string{YonIleri, YonGeri, YonIptal}, y.Yon)
+	return y.Urun != "" && y.Ozet != "" && slices.Contains([]string{YonIleri, YonGeri, YonIptal}, y.Yon) &&
+		slices.Contains([]string{"", GocBasladi, GocBitti}, y.Goc)
 }
 
 // Yarim işaretin içeriğidir.
@@ -41,7 +42,20 @@ type Yarim struct {
 	OncekiDagitim  string `json:"onceki_dagitim,omitempty"`
 	// Baslama bu ürüne ilk yazımın anı.
 	Baslama time.Time `json:"baslama"`
+	// Goc göçü ayrı işte uygulanan ürünün göç işinin yeridir: boş (iş yok ya da daha başlamadı), basladi, bitti. Göçünü
+	// açılışta uygulayan üründe yazılmaz.
+	Goc string `json:"goc,omitempty"`
+	// GocOncesi göç kaydının iş başlarkenki izidir (veritabani.GocKaydi.Iz): ajan iş sürerken ölürse işin göç uygulayıp uygulamadığı buna bakarak
+	// anlaşılır.
+	GocOncesi string `json:"goc_oncesi,omitempty"`
 }
+
+// Göç işinin yeri. basladi, iş başlamadan önce diske yazılır: ajan o arada ölürse yeniden başlayınca önce yaşayan göç kabına
+// bakar.
+const (
+	GocBasladi = "basladi"
+	GocBitti   = "bitti"
+)
 
 // YarimYaz işareti yazar ya da günceller. Hata dönerse çağıran production'a yazmaz.
 func (k *Kayit) YarimYaz(y Yarim) error {
