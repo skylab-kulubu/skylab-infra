@@ -120,8 +120,13 @@ resource "terraform_data" "deneme" {
   input = file("${path.module}/README.md")
 }
 
+variable "uygulama_kimligi" {
+  type      = string
+  sensitive = true
+}
+
 data "dokploy_application" "a" {
-  application_id = "x"
+  application_id = var.uygulama_kimligi
 }
 
 import {
@@ -135,7 +140,7 @@ module "ortak" {
 
 check "saglik" {
   data "dokploy_application" "b" {
-    application_id = "y"
+    application_id = nonsensitive(var.uygulama_kimligi)
   }
   assert {
     condition     = true
@@ -383,7 +388,7 @@ func TestDockerImajiYayinin(t *testing.T) {
 			}
 		})
 	}
-	if b := denetle(t, iyiDepo(map[string]string{"tofu/dokploy/x.tf": "data \"dokploy_application\" \"a\" {\n application_id = \"x\"\n}\n"})); len(b) != 0 {
+	if b := denetle(t, iyiDepo(map[string]string{"tofu/dokploy/x.tf": "data \"dokploy_application\" \"a\" {\n name = \"x\"\n}\n"})); len(b) != 0 {
 		t.Fatalf("veri kaynağına uygulandı: %v", b)
 	}
 }
@@ -462,4 +467,102 @@ func kuralVar(b []Bulgu, kural string) bool {
 		}
 	}
 	return false
+}
+
+// Dokploy'un iç kimlikleri herkese açık depoya yazılmaz: değişkenden gelir, değişken gizlidir ve varsayılanı yoktur.
+func TestIcKimlikDepodaDegil(t *testing.T) {
+	turlereIzinVer(t, []string{"dokploy_application"}, nil)
+	const gizli = "variable \"k\" {\n type = string\n sensitive = true\n}\n"
+	al := func(id string) string {
+		return "import {\n to = dokploy_application.a\n id = " + id + "\n}\n"
+	}
+	kaynak := func(alan string) string {
+		return "resource \"dokploy_application\" \"a\" {\n source_type = \"github\"\n " + alan + "\n}\n"
+	}
+	for _, d := range []struct {
+		ad, icerik string
+		temiz      bool
+	}{
+		{"import değişkenden", gizli + al("var.k"), true},
+		{"import nonsensitive", gizli + al("nonsensitive(var.k)"), true},
+		{"import düz", al("\"x\""), false},
+		{"import nonsensitive düz", al("nonsensitive(\"x\")"), false},
+		{"import birleştirme", gizli + al("\"x-${var.k}\""), false},
+		{"değişken gizli değil", "variable \"k\" {\n type = string\n}\n" + al("var.k"), false},
+		{"değişkenin varsayılanı var", "variable \"k\" {\n type = string\n sensitive = true\n default = \"x\"\n}\n" + al("var.k"), false},
+		{"değişken bildirilmemiş", al("var.k"), false},
+		{"local üzerinden", "locals {\n k = \"x\"\n}\n" + al("local.k"), false},
+		{"alan değişkenden", gizli + kaynak("environment_id = var.k"), true},
+		{"alan başka kaynaktan", kaynak("environment_id = dokploy_environment.x.id"), true},
+		{"alan null", kaynak("registry_id = null"), true},
+		{"alan düz", kaynak("environment_id = \"x\""), false},
+		{"alan koşullu düz", gizli + kaynak("environment_id = true ? \"x\" : var.k"), false},
+	} {
+		t.Run(d.ad, func(t *testing.T) {
+			b := denetle(t, iyiDepo(map[string]string{"tofu/dokploy/x.tf": d.icerik}))
+			if d.temiz && len(b) != 0 || !d.temiz && !kuralVar(b, KuralIcKimlik) {
+				t.Fatalf("temiz = %v bekleniyordu: %v", d.temiz, b)
+			}
+		})
+	}
+}
+
+func TestIcKimlikModulVeListe(t *testing.T) {
+	turlereIzinVer(t, []string{"dokploy_application"}, nil)
+	const gizli = "variable \"k\" {\n type = string\n sensitive = true\n}\n"
+	const modul = "tofu/moduller/m/ana.tf"
+	uygulama := func(alan string) string {
+		return "resource \"dokploy_application\" \"a\" {\n source_type = \"github\"\n " + alan + "\n}\n"
+	}
+	cagri := func(alan string) string {
+		return "module \"m\" {\n source = \"../moduller/m\"\n " + alan + "\n}\n"
+	}
+	ortamDegiskeni := func(ek string) string { return "variable \"ortam\" {\n type = string\n" + ek + "}\n" }
+	icModul := uygulama("environment_id = var.ortam")
+	for _, d := range []struct {
+		ad, kok, modul string
+		temiz          bool
+	}{
+		{"liste değişkenden", gizli + uygulama("network_ids = [var.k, nonsensitive(var.k)]"), "", true},
+		{"liste bütün olarak değişkenden", gizli + uygulama("network_ids = var.k"), "", true},
+		{"boş liste", uygulama("network_ids = []"), "", true},
+		{"listede düz öğe", gizli + uygulama("network_ids = [var.k, \"x\"]"), "", false},
+		{"işlevle kurulan liste", uygulama("network_ids = tolist([\"x\"])"), "", false},
+		{"çağrıda değişken", gizli + cagri("ortam = var.k"), ortamDegiskeni("") + icModul, true},
+		{"çağrıda düz, adı _id değil", cagri("ortam = \"x\""), ortamDegiskeni("") + icModul, false},
+		{"çağrıda düz _id", cagri("ortam_id = \"x\""), "variable \"ortam_id\" {\n type = string\n}\n", false},
+		{"çağrıda düz _ids", cagri("ag_ids = [\"x\"]"), "variable \"ag_ids\" {\n type = list(string)\n}\n", false},
+		{"çağrıdaki değişken gizli değil", "variable \"k\" {\n type = string\n}\n" + cagri("ortam = var.k"), ortamDegiskeni("") + icModul, false},
+		{"kimlik olmayan alan", cagri("ad = \"x\""), "variable \"ad\" {\n type = string\n default = \"y\"\n}\n", true},
+		{"modülde varsayılan", gizli + cagri("ortam = var.k"), ortamDegiskeni(" default = \"x\"\n") + icModul, false},
+		{"modülde boş varsayılan", gizli + cagri("ortam = var.k"), ortamDegiskeni(" default = null\n") + icModul, true},
+		{"modülde _id varsayılanı", "", "variable \"ortam_id\" {\n type = string\n default = \"x\"\n}\n", false},
+		{"modülde düz", "", uygulama("environment_id = \"x\""), false},
+		{"import identity", "import {\n to = dokploy_application.a\n identity = {\n  id = \"x\"\n }\n}\n", "", false},
+		{"terraform_data nesnesi", "resource \"terraform_data\" \"a\" {\n input = {\n  environment_id = \"x\"\n }\n}\n", "", false},
+		{"locals", "locals {\n ortam_id = \"x\"\n}\n", "", false},
+		{"yorumda kimlik", "# V1StGXR8_Z5jdHi6B-myT\nlocals {}\n", "", false},
+	} {
+		t.Run(d.ad, func(t *testing.T) {
+			ek := map[string]string{"tofu/dokploy/x.tf": d.kok}
+			if d.modul != "" {
+				ek[modul] = d.modul
+			}
+			b := denetle(t, iyiDepo(ek))
+			if d.temiz && len(b) != 0 || !d.temiz && !kuralVar(b, KuralIcKimlik) {
+				t.Fatalf("temiz = %v bekleniyordu: %v", d.temiz, b)
+			}
+		})
+	}
+	// İç içe modül: kimliği içteki modül kullanır, dıştaki çağrıda düz yazılmıştır.
+	b := denetle(t, iyiDepo(map[string]string{
+		"tofu/dokploy/x.tf":           cagri("dis = \"x\""),
+		modul:                         "variable \"dis\" {\n type = string\n}\nmodule \"n\" {\n source = \"../n\"\n ortam = var.dis\n}\n",
+		"tofu/moduller/n/ana.tf":      ortamDegiskeni("") + icModul,
+		"tofu/moduller/n/README.md":   "V1StGXR8_Z5jdHi6B-myT\n",
+		"tofu/moduller/n/aciklama.md": "Bu satırda kimlik yok.\n",
+	}))
+	if len(b) != 2 || b[0].Dosya != "tofu/dokploy/x.tf" || b[1].Dosya != "tofu/moduller/n/README.md" || strings.Contains(b[1].String(), "V1St") {
+		t.Fatalf("iç içe modül ve belge: %v", b)
+	}
 }

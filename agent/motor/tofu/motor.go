@@ -226,6 +226,15 @@ func (m *Motor) Uygula(ctx context.Context, g motor.Girdi, p motor.Plan) error {
 	if taze.Ozet() != ozet {
 		return errors.New("plan onaylanandan farklı; canlı arada değişti, yeni onay gerekir")
 	}
+	if len(m.Kok.DokployYazma) == 0 {
+		yazar, err := saglayiciyaYazar(taze.Ham)
+		if err != nil {
+			return err
+		}
+		if yazar {
+			return errors.New("kökün yazma uçları kapalı: yalnız içe aktarma uygulanır, planda başka değişiklik var")
+		}
+	}
 	if p.Bos {
 		// Boş plan da uygulanır: state'i (ör. ilk koşuda) yazar ve sonraki planla döngüyü kapatır.
 		m.gunluk("boş plan uygulanıyor (%s)", rapor.KisaOzet(ozet))
