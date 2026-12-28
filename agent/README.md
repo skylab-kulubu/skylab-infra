@@ -365,7 +365,10 @@ okunup geçerli yapılandırma üretilemeyen kaynaklar ayrı gösterilir.
 Ortam metinlerinde OpenBao referansı olmayan ve sır gibi görünen satırlar sayılır. JSON raporunda `sir_adlari` her birinin
 yerini, alanını ve değişken adını verir. `durum` alanı `bak` ise satır düz sır olabilir. `ayar` ise adın eki ve değerin
 biçimi bilinen bir ayara uyar (`…_MODE=log` gibi bir kip, `/run` ya da `/etc` altında `…_FILE`, `/token` ile biten
-`…_TOKEN_URL`) ve sayıma girmez. `${{environment.X}}` gibi iç başvurular `bak` çıkar: asıl değer ortam satırındadır.
+`…_TOKEN_URL`, sayı taşıyan `…_TTL`) ve sayıma girmez. Sınıflama izin listesiyledir (`agent/motor/tofu/sir`): adı ya da
+biçimi ne sır ne de olağan bir ayar olarak tanınan satır `taninmayan` listesine girer. Bu liste boş değilse "düz sır yok"
+sonucu o satırlar için geçerli değildir; satıra Dokploy'da bakılır. OpenBao başvurusu sır sayılmaz, yolu da yazılmaz;
+yanında düz metin varsa o metin ayrıca sınıflanır. Sır adlı bir satırda `${{environment.X}}` gibi iç başvurular `bak` çıkar: asıl değer ortam satırındadır.
 Değer hiçbir yere yazılmaz. Ortam düzeyindeki ortak metin proje listesinde yoktur, `environment.one` ile okunur. Okunamazsa rapor o düzeyi
 “ölçülemedi” diye belirtir.
 Rapora ve günlüğe ham sağlayıcı hataları yerine hata sınıfları yazılır. `-olcum-raporu` ile seçilen JSON
