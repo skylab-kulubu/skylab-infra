@@ -1,0 +1,44 @@
+name: Ansible
+
+# ansible/ dizininin sözdizimi ve lint denetimi, bir de boş bir kapta denetim → uygulama → denetim denemesi.
+# Bu iş akışı sunucuya bağlanmaz.
+# Güvenlik kuralları (izinli modüller ve yollar, açık değer yasağı) burada değil, zorunlu olan CI-5'tedir.
+on:
+  pull_request:
+    paths:
+      - "ansible/**"
+      - "ci/ansible*.sh"
+      - ".github/workflows/ansible.yml"
+
+permissions: {}
+
+concurrency:
+  group: ansible-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  denetim:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Sözdizimi ve lint
+        run: ci/ansible.sh denetim
+
+  kap:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Boş kapta denetim, uygulama, denetim
+        run: ci/ansible-kap.sh

@@ -1,0 +1,14 @@
+# Ansible yönetir: skylab-infra, ansible/roller/birimler. Elle değiştirilmez.
+[Unit]
+Description=SKY LAB: erişim kaydı
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+UMask=0077
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+TimeoutStartSec=2h
+ExecStart=/usr/local/sbin/skylab-erisim-kaydi gunluk

@@ -1,0 +1,3 @@
+# Koleksiyonlar: ad, sürüm, kaynak depo, sürümün commit'i. Commit içeriğin özetidir; Galaxy'den indirilmez.
+# ansible.posix yalnız JSON çıktısı (stdout_callback) içindir; modülleri denetim paketinin izin listesinde değildir.
+ansible.posix 2.2.2 https://github.com/ansible-collections/ansible.posix e98d9a0756458be1ac710988498000973889075c

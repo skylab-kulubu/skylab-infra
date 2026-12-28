@@ -1,0 +1,9 @@
+# Ansible yönetir: skylab-infra, ansible/roller/traefik. Elle değiştirilmez.
+http:
+  middlewares:
+    skylab-cf-kilit:
+      ipAllowList:
+        sourceRange:
+{% for a in depo_disi.traefik_koken_araliklari %}
+          - "{{ a }}"
+{% endfor %}

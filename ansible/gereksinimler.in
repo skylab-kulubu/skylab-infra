@@ -1,0 +1,2 @@
+# Sunucuda ve CI'da koşan ansible-core. Ubuntu 24.04'ün Python 3.12'siyle çalışan son dal 2.21'dir (2.22 Python 3.13 ister).
+ansible-core==2.21.7
