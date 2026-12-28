@@ -1,0 +1,3 @@
+# Yalnız CI: lint araçları, çalışan ansible-core ile aynı ortamda.
+-r ../gereksinimler.in
+ansible-lint==26.11.1

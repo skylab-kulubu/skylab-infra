@@ -1,0 +1,6 @@
+---
+# Ansible yönettiği sunucunun üzerinde koşar: bağlantı yerel, SSH yok.
+all:
+  hosts:
+    sunucu:
+      ansible_connection: local

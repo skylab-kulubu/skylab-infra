@@ -1,0 +1,7 @@
+---
+# Kuralların hepsi açık (production profili).
+profile: production
+offline: true
+exclude_paths:
+  - denetim/
+  - deneme/
