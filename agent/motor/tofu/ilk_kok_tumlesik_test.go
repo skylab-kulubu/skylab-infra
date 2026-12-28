@@ -87,7 +87,7 @@ func TestTumlesikIlkKokYalnizIceAktarir(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s := p.Satirlar[0].Metin(); !strings.Contains(s, "içe aktar ve güncelle (description)") {
+	if s := p.Satirlar[0].Metin(); !strings.Contains(s, "içe aktar ve güncelle (") || !strings.Contains(s, "description") {
 		t.Fatalf("plan satırı: %s", s)
 	}
 	if err := m.Uygula(context.Background(), g, p); err == nil || !strings.Contains(err.Error(), "yazma uçları kapalı") {

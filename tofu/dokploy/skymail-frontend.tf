@@ -5,8 +5,9 @@
 # Kimlikler depoda durmaz: değerleri sunucudaki yerel değişken dosyasındadır. Dosya yokken plan "değer yok" diye düşer,
 # hiçbir şey uygulanmaz.
 #
-# Burada yalnız zorunlu alanlar ve kaynağın türü yazılı. Planda içe aktarmanın yanında bir "güncelle" görünürse adı
-# geçen alan Dokploy'da dolu, burada boştur: içe aktarmadan önce buraya eklenir.
+# Burada yalnız zorunlu alanlar ve kaynağın türü yazılı. Planda içe aktarmanın yanında bir "güncelle" görünürse
+# Dokploy'da dolu, burada boş bir alan vardır: içe aktarmadan önce buraya eklenir. Aynı satırda application_status ve
+# network_ids gibi sağlayıcının hesapladığı alanlar da görünür, onlar eklenmez.
 
 variable "sandbox_ortam_kimligi" {
   description = "Sandbox projesinin varsayılan ortamının Dokploy kimliği."
