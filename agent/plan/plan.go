@@ -35,8 +35,15 @@ type Plan struct {
 	SonGecerlilik time.Time `json:"son_gecerlilik"`
 	Urunler       []Urun    `json:"urunler,omitempty"`
 	Sonra         []Sonra   `json:"sonra,omitempty"`
-	// Gorev tek seferlik görevin tanımıdır (bilet 25 biçimler); burada yalnız varlığı denetlenir.
-	Gorev json.RawMessage `json:"gorev,omitempty"`
+	// Gorev yalnız görev planında ve onda her zaman vardır.
+	Gorev *Gorev `json:"gorev,omitempty"`
+}
+
+// Gorev onaylı tek seferlik görevdir. Ne koşacağı planda değil, kaynak_commit'in gorevler/<ad>/ dizinindedir; Ozet o
+// tanımın özetidir (gorev paketi). Ajan içeriği GitHub'dan alır ve özeti tutmuyorsa koşmaz.
+type Gorev struct {
+	Ad   string `json:"ad"`
+	Ozet string `json:"ozet"`
 }
 
 // Urun toplu yayındaki bir ürünün planıdır. Uygulama, imaj ve sağlık ucu plandan değil ajanın kataloğundan gelir.
@@ -77,7 +84,11 @@ var (
 	reOzet    = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 	reSurum   = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$`)
 	reAnahtar = regexp.MustCompile(`^[a-z0-9_]+$`)
+	reGorev   = regexp.MustCompile(`^[a-z][a-z0-9-]{1,23}$`)
 )
+
+// GorevAdi adın bir görev adı (gorevler dizinindeki bir alt dizin) olabileceğini söyler.
+func GorevAdi(ad string) bool { return reGorev.MatchString(ad) }
 
 // Hata plan dosyasının neden reddedildiğidir. Katalog dışı ürün ayrı bir türdür (raporda ayrı neden).
 type Hata struct {
@@ -131,12 +142,15 @@ func Ayristir(ham []byte) (*Plan, error) {
 		return nil, hata("geçerlilik %s'ten uzun", politika.EnUzunPlanOmru)
 	}
 	if politika.Tur(p.Tur) == politika.Gorev {
-		if len(p.Urunler) != 0 || len(p.Sonra) != 0 || len(p.Gorev) == 0 || p.Gorev[0] != '{' {
+		if len(p.Urunler) != 0 || len(p.Sonra) != 0 || p.Gorev == nil {
 			return nil, hata("görev planı yalnız gorev nesnesi taşır")
+		}
+		if !GorevAdi(p.Gorev.Ad) || !reDosyaOzet.MatchString(p.Gorev.Ozet) {
+			return nil, hata("görevin adı ya da özeti geçersiz")
 		}
 		return &p, nil
 	}
-	if len(p.Gorev) != 0 {
+	if p.Gorev != nil {
 		return nil, hata("toplu planda gorev alanı olmaz")
 	}
 	if len(p.Urunler) == 0 {
@@ -167,7 +181,7 @@ func Ayristir(ham []byte) (*Plan, error) {
 		if k.Goc && k.Veritabani.DuzenHatasi() != nil {
 			return nil, &Hata{Urun: true, Ileti: "ajan ürünün göç düzenini koşturamıyor"}
 		}
-		if err := u.Gocler.denetle(); err != nil {
+		if err := u.Gocler.denetle(k.Veritabani.Kayit); err != nil {
 			return nil, hata("%v", err)
 		}
 	}

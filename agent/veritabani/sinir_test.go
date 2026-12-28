@@ -38,6 +38,7 @@ func kaynak(t *testing.T) map[string]string {
 // Süreç başlatabilen dosyalar. Yeni bir dosya, ne koştuğu gözden geçirilerek eklenir.
 var surecBaslatan = []string{
 	"gocisi/gocisi.go",
+	"gorev/birim.go",
 	"kilit/cakisma.go",
 	"motor/ansible/motor.go", "motor/rabbitmq/broker.go", "motor/tofu/calistir.go", "motor/tofu/systemd.go", "motor/tofu/yedek.go",
 	"rapor/tam.go",
@@ -72,15 +73,22 @@ var icKullanan = map[string][]string{
 	"exec.CommandContext": {"kos"},
 	"exec.LookPath":       {"Hazir"},
 	"kos":                 {"komut"},
-	"komut":               {"akit", "akit", "oku", "sahipYaz"},
+	"komut":               {"akit", "akit", "okuRolle", "sahipYaz"},
 	".Komut":              {"komut", "komut"},
 	"psql":                {"oku", "sahipYaz"},
+	"psqlTeshis":          {"Teshis"},
 	"pgDump":              {"akit"},
 	// Okuma.
-	".oku":        {"Dogrula", "GocKaydi", "Indeksler", "Mesgul", "RolDenetimi", "SahipDurumu", "TabloBoylari"},
+	".oku":        {"Dogrula", "GocKaydi", "Indeksler", "Mesgul", "RolDenetimi", "SahipDurumu", "TabloBoylari", "Teshis"},
 	".akit":       {"Al"},
-	"oturum":      {"oku"},
+	".okuRolle":   {"Teshis", "oku"},
+	"oturum":      {"okuRolle"},
+	"teshisRolu":  {"Teshis"},
 	"rolDenetimi": {"RolDenetimi"},
+	// Tablo adını olduğu gibi yazan tek sorgu; adı KayitHatasi denetler ve onu yalnız GocKaydi çağırır.
+	"kayitSorgusu": {"GocKaydi"},
+	"KayitHatasi":  {"GocKaydi"},
+	"GocTablosu":   {"RolDenetimi", "kayitSorgusu", "kayitSorgusu"},
 	// Yazma.
 	"sahipYaz":       {"sahipAc", "sahipKapat"},
 	"sahipAc":        {"SahipGirisiyle"},
@@ -98,6 +106,7 @@ var sunucuIslevi = map[string][]string{
 	"Dogrula":        {"set_config"},
 	"Mesgul":         {"pg_backend_pid"},
 	"TabloBoylari":   {"pg_total_relation_size"},
+	"Teshis":         {"set_config"},
 	"sahipKosulu":    {"pg_advisory_xact_lock"},
 	"sahipKilidiSQL": {"pg_advisory_lock"},
 	"sahipKapatSQL":  {"pg_sleep", "pg_stat_clear_snapshot", "pg_terminate_backend"},
@@ -196,7 +205,7 @@ func sinirIhlalleri(dosyalar map[string]string) (ihlal []string) {
 						}
 						goc[alt] = append(goc[alt], ad)
 					}
-					if s, secili := x.Fun.(*ast.SelectorExpr); bizim && secili && s.Sel.Name == "oku" && (len(x.Args) != 3 || !kendiMetni(x.Args[2])) {
+					if s, secili := x.Fun.(*ast.SelectorExpr); bizim && secili && (s.Sel.Name == "oku" || s.Sel.Name == "okuRolle" && ad != "oku") && !kendiMetni(x.Args[len(x.Args)-1]) {
 						kotu("%s: %s oku'ya bu paketin metni olmayan bir sorgu veriyor", yol, ad)
 					}
 				case *ast.BasicLit:
@@ -267,7 +276,7 @@ func sinirIhlalleri(dosyalar map[string]string) (ihlal []string) {
 	if !strings.Contains(metinler["sahipAcSQL"], "ALTER ROLE %I LOGIN PASSWORD %L VALID UNTIL %L") || !strings.Contains(metinler["sahipKapatSQL"], "ALTER ROLE %I NOLOGIN PASSWORD NULL") {
 		kotu("iki sabit metin beklenen biçimde değil")
 	}
-	if !strings.Contains(metinler["oku"], "BEGIN TRANSACTION READ ONLY;\n") || !strings.Contains(metinler["oturum"], "default_transaction_read_only=on") {
+	if !strings.Contains(metinler["okuRolle"], "BEGIN TRANSACTION READ ONLY;\n") || !strings.Contains(metinler["oturum"], "default_transaction_read_only=on") {
 		kotu("okuma salt okur işlemde koşmuyor")
 	}
 	return ihlal
@@ -290,10 +299,10 @@ func kendiMetni(e ast.Expr) bool {
 	case *ast.BasicLit:
 		return true
 	case *ast.Ident:
-		return x.Name == "rolDenetimi"
+		return x.Name == "rolDenetimi" || x.Name == "teshisRolu"
 	case *ast.CallExpr:
 		f, islev := x.Fun.(*ast.Ident)
-		return islev && slices.Contains([]string{"dize", "saniye", "tablolarSorgusu"}, f.Name)
+		return islev && slices.Contains([]string{"dize", "saniye", "tablolarSorgusu", "kayitSorgusu"}, f.Name)
 	}
 	return false
 }
@@ -339,6 +348,8 @@ func TestYazmaSiniriAsilamaz(t *testing.T) {
 			bek: ".oku kullananlar"},
 		"var olan sorguda oturum sonlandırma": {yol: "veritabani/goc.go", eski: "SELECT count(*) FROM pg_stat_activity\n", yeni: "SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity\n",
 			bek: `Mesgul içinde sunucu işlevleri ["pg_backend_pid" "pg_terminate_backend"]`},
+		"teşhis süper kullanıcıyla": {yol: "veritabani/teshis.go", eski: "i.okuRolle(ctx, psqlTeshis,", yeni: "i.okuRolle(ctx, psql,", bek: "psql kullananlar"},
+		"teşhis sorgusu SQL olarak": {yol: "veritabani/teshis.go", eski: "`+dize(sorgu)+`", yeni: "`+sorgu+`", bek: "Teshis oku'ya bu paketin metni olmayan"},
 		"yeni yazan metin": {yol: "veritabani/yeni.go", metin: bas + "const temizle = `DELETE FROM users`\n\nfunc (i *Istemci) Temizle(ctx context.Context) error { return i.sahipYaz(ctx, ayar, temizle, \"\", \"\") }\n",
 			bek: "yazan deyim"},
 		"komut koşucusu dışarıdan": {yol: "veritabani/yeni.go", metin: bas + "func (i *Istemci) Kos(ctx context.Context, argv []string) error { return i.komut()(ctx, argv, nil, nil, nil) }\n",

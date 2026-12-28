@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/skylab-kulubu/skylab-infra/agent/gocisi"
+	"github.com/skylab-kulubu/skylab-infra/agent/gunluk"
 	"github.com/skylab-kulubu/skylab-infra/agent/kilit"
 	"github.com/skylab-kulubu/skylab-infra/agent/politika"
 	"github.com/skylab-kulubu/skylab-infra/agent/veritabani"
@@ -181,6 +182,53 @@ func TestGocIsiTopla(t *testing.T) {
 			if err := g.Topla(ctx, u); !errors.Is(err, context.Canceled) || s.kapatma != tc.kapatma {
 				t.Errorf("%v, %d kapatma", err, s.kapatma)
 			}
+		})
+	}
+}
+
+// Göç işi tutmayan deneme yayın sayılmaz: kayıt sürer ve yayın yeniden denenir, üç denemede tutmazsa düşer.
+func TestGocIsiTutmayanDeneme(t *testing.T) {
+	for ad, tc := range map[string]struct {
+		dusen int // işin düştüğü deneme sayısı
+		alan  string
+		kosan string
+		son   func(neden string) string
+	}{
+		"ikincide tutuyor": {1, "@" + hedef, hedef, func(string) string { return basarili }},
+		"hiç tutmuyor":     {3, "@" + onceki, onceki, func(neden string) string { return dustu(neden) }},
+	} {
+		t.Run(ad, func(t *testing.T) {
+			g := yeniGocluUrun(t, "account-center", "0010", "0011")
+			g.ayri = g.urun.Veritabani.Duzen == politika.GocAyriIs
+			s := &sahipDunya{canliDunya: g.canliDunya}
+			g.a.Sahip, g.a.GocKabi = s, func(context.Context, string) (bool, error) { return false, nil }
+			n := 0
+			g.a.Canli.GocIsi = &sahteKosucu{s: s, kos: func(context.Context) error {
+				if n++; n <= tc.dusen {
+					return &gocisi.Hata{Neden: "göç komutu 1 koduyla bitti"}
+				}
+				g.goc = g.sonra
+				return nil
+			}}
+			g.tur()
+			g.terfi()
+			for i := 1; i <= tc.dusen; i++ {
+				g.tur()
+				k, b := g.kayit()
+				if m, err := denemeler(k, adimIptal+g.urun.Ad); err != nil || m != i || urunSonucu(k, g.urun.Ad) != "" || i < baslamaDenemesi && b.Durum != gunluk.DurumSuruyor {
+					t.Fatalf("%d. deneme: %d sayıldı, sonuç %q, kayıt %q, %v\n%s", i, m, urunSonucu(k, g.urun.Ad), b.Durum, err, g.cikti)
+				}
+			}
+			g.tur()
+			_, b := g.kayit()
+			durum := gunluk.DurumBitti
+			if tc.kosan == onceki {
+				durum = gunluk.DurumKaldi
+				if !strings.HasPrefix(b.Neden, "yayın 3 denemede başlamadı: göç komutu 1 koduyla bitti") {
+					t.Errorf("neden %q", b.Neden)
+				}
+			}
+			g.bek(durum, g.urun.Imaj+tc.alan, tc.kosan, terfiDurumu+" | "+tc.son(b.Neden))
 		})
 	}
 }

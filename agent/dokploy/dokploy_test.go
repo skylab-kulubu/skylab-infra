@@ -201,11 +201,16 @@ func TestOrtamdaMi(t *testing.T) {
 		`null`:                          false,
 	} {
 		i := sahteDokploy(t, liste, `{"applicationId":"a1","env":`+ortam+`}`, baska)
-		if v, err := i.OrtamdaMi(t.Context(), "a1", "GOC", "apply"); err != nil || v != bek {
+		if v, err := i.OrtamdaMi(t.Context(), "a1", "GOC", "apply", false); err != nil || v != bek {
 			t.Errorf("%s: %v %v", ortam, v, err)
 		}
+		// Yazılı değilken geçerli değeri istenen olan üründe yalnız başka bir değer yazılıysa tutmaz.
+		baskasi := strings.Contains(ortam, "GOC=off") || strings.Contains(ortam, "vault")
+		if v, err := i.OrtamdaMi(t.Context(), "a1", "GOC", "apply", true); err != nil || v == baskasi {
+			t.Errorf("%s, yokken: %v %v", ortam, v, err)
+		}
 	}
-	if _, err := sahteDokploy(t, liste, `{"applicationId":"baska","env":"GOC=apply"}`, baska).OrtamdaMi(t.Context(), "a1", "GOC", "apply"); err == nil {
+	if _, err := sahteDokploy(t, liste, `{"applicationId":"baska","env":"GOC=apply"}`, baska).OrtamdaMi(t.Context(), "a1", "GOC", "apply", true); err == nil {
 		t.Error("başka uygulamanın ortamı kabul edildi")
 	}
 }

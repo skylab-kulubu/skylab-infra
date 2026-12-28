@@ -84,6 +84,7 @@ func TestListeler(t *testing.T) {
 
 // Canlı kipe açılabilen tek ürün pilottur; göçlü ürün kataloğa kapalı girer ve bu sürümün koşturabildiği düzendedir.
 func TestKatalog(t *testing.T) {
+	kayitlar := map[string]KayitBicimi{"skynotify-backend": KayitGolangMigrate, "core-backend": KayitSurumSatiri, "account-center": KayitDosyaAdi}
 	uygulamalar := map[string]bool{}
 	for _, u := range katalog {
 		if u.CanliOlabilir != (u.Ad == "skymail-frontend") {
@@ -94,8 +95,12 @@ func TestKatalog(t *testing.T) {
 		}
 		uygulamalar[u.Uygulama] = true
 		v := u.Veritabani
-		if u.Goc != (v.Ad != "") || u.Goc && (v.Duzen != GocAcilista || v.AracKilidi == "" || !slices.Contains(v.DokumTablolari, "schema_migrations")) {
+		if u.Goc != (v.Ad != "") || v.Kayit != kayitlar[u.Ad] || u.Goc && (v.DuzenHatasi() != nil || !slices.Contains(v.DokumTablolari, v.GocTablosu)) {
 			t.Errorf("%s veritabanı tanımı eksik: %+v", u.Ad, v)
+		}
+		// Uygulaması açılışta göç koşan ürünün rolleri ayrılana dek düzeni değişmez; koşmayanın göçünü yalnız ayrı iş uygulayabilir.
+		if u.Goc && (v.Duzen == GocAyriIs) != v.KipAyariYok {
+			t.Errorf("%s göç düzeni %s", u.Ad, v.Duzen)
 		}
 		// Ürün göçü ayrı işe yalnız Duzen değişerek geçer; o satırın geri kalanı bugünden doğru olmalı.
 		if v.Duzen = GocAyriIs; u.Goc && v.RolHatasi() != nil {
@@ -144,10 +149,40 @@ func TestDuzenHatasi(t *testing.T) {
 	if v.DuzenHatasi() == nil {
 		t.Error("göç komutu olmayan ürün ayrı işte koşturuluyor")
 	}
+	v = hesapMerkezi
+	if v.Duzen = GocAcilista; v.DuzenHatasi() == nil {
+		t.Error("uygulaması göç koşmayan ürünün göçü açılışa bırakılıyor")
+	}
+}
+
+// Kaydı ya da kilidi tarif edilmemiş ürün hiçbir düzende yayınlanmaz: ajan yanlış tabloya ya da boş görünen bir kilide bakardı.
+func TestKayitHatasi(t *testing.T) {
+	for ad, boz := range map[string]func(v *Veritabani){
+		"biçim yok":         func(v *Veritabani) { v.Kayit = "" },
+		"tanınmayan biçim":  func(v *Veritabani) { v.Kayit = "flyway" },
+		"tablo yok":         func(v *Veritabani) { v.GocTablosu = "" },
+		"tablo tırnaklı":    func(v *Veritabani) { v.GocTablosu = "a'; DROP" },
+		"kilit yok":         func(v *Veritabani) { v.AracKilidi, v.AracKilidiSayisi = "", 0 },
+		"kilit iki biçimde": func(v *Veritabani) { v.AracKilidi, v.AracKilidiSayisi = "a", 1 },
+	} {
+		for _, v := range []Veritabani{skynotify, core, hesapMerkezi} {
+			if err := v.DuzenHatasi(); err != nil {
+				t.Fatalf("%s: %v", v.Ad, err)
+			}
+			if boz(&v); v.KayitHatasi() == nil || v.DuzenHatasi() == nil {
+				t.Errorf("%s: %s kabul edildi", v.Ad, ad)
+			}
+		}
+	}
+	for b, hane := range map[KayitBicimi]int{KayitGolangMigrate: 14, KayitSurumSatiri: 14, KayitDosyaAdi: 4, "": 0} {
+		if b.SurumHanesi() != hane {
+			t.Errorf("%q: %d hane", b, b.SurumHanesi())
+		}
+	}
 }
 
 func TestRolHatasi(t *testing.T) {
-	iyi := Veritabani{Ad: "deneme", Duzen: GocAyriIs, UygulamaRolu: "account_center", SahipRolu: "account_center_owner", GocTablosu: "account_center_schema_migrations",
+	iyi := Veritabani{Ad: "deneme", Duzen: GocAyriIs, Kayit: KayitDosyaAdi, AracKilidiSayisi: 7, UygulamaRolu: "account_center", SahipRolu: "account_center_owner", GocTablosu: "account_center_schema_migrations",
 		GocKomutu: []string{"node", "scripts/migrate.mjs"}}
 	if err := iyi.RolHatasi(); err != nil {
 		t.Fatal(err)

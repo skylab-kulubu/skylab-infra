@@ -25,6 +25,7 @@ import (
 	"github.com/skylab-kulubu/skylab-infra/toplu/hazirlik"
 	"github.com/skylab-kulubu/skylab-infra/toplu/imaj"
 	"github.com/skylab-kulubu/skylab-infra/toplu/kapi"
+	"github.com/skylab-kulubu/skylab-infra/toplu/urun"
 )
 
 const (
@@ -40,9 +41,6 @@ const (
 )
 
 var (
-	reIleri     = regexp.MustCompile(`^([0-9]{14})_[a-z0-9_]+\.up\.sql$`)
-	reGeri      = regexp.MustCompile(`^[0-9]{14}_[a-z0-9_]+\.down\.sql$`)
-	reDogrulama = regexp.MustCompile(`^([0-9]{14})\.verify\.sql$`)
 	// Bu hattın production commit'lerinin izi. Hattın dışında yapılan yayınlarda koşu numarası yoktur.
 	reTopluIzi = regexp.MustCompile(`\(toplu ([1-9][0-9]{0,18})\) \(#[0-9]+\)$`)
 	reKaynak   = regexp.MustCompile(`(?m)^Kaynak ([0-9a-f]{40})\b`)
@@ -68,20 +66,23 @@ func (o *okuma) gocAgaci(ctx context.Context, sha string) (gocAgaci, error) {
 			a.belge = x.SHA
 		}
 		ad, icinde := strings.CutPrefix(x.Yol, o.urun.Goc.Dizin)
-		if !icinde || !strings.HasSuffix(ad, ".sql") || reGeri.MatchString(ad) {
+		if !icinde || !strings.HasSuffix(ad, ".sql") {
 			continue
 		}
-		hedef, m := a.ileri, reIleri.FindStringSubmatch(ad)
-		if m == nil {
-			hedef, m = a.dogrulama, reDogrulama.FindStringSubmatch(ad)
-		}
-		if m == nil {
+		hedef := a.ileri
+		tur, surum := o.urun.Goc.Duzen.Coz(ad)
+		switch tur {
+		case urun.Geri:
+			continue
+		case urun.Dogrulama:
+			hedef = a.dogrulama
+		case urun.Taninmayan:
 			return a, kapi.Acik("Göç dizininde adı kurala uymayan bir .sql dosyası var. Adı düzeltilir ya da dosya dizinden çıkarılır.", nil)
 		}
-		if _, var_ := hedef[m[1]]; var_ {
-			return a, kapi.Acik("Göç "+m[1]+" iki dosyada. Birine yeni bir sürüm numarası verilir.", nil)
+		if _, var_ := hedef[surum]; var_ {
+			return a, kapi.Acik("Göç "+surum+" iki dosyada. Birine yeni bir sürüm numarası verilir.", nil)
 		}
-		hedef[m[1]] = x
+		hedef[surum] = x
 	}
 	if len(a.ileri) == 0 {
 		return a, errors.New("göçlü ürünün ağacında göç yok")
@@ -96,6 +97,26 @@ func (a gocAgaci) son() string { return slices.Max(a.surumler()) }
 // disinda b'de olup a'da olmayan göçlerdir, sürüm sırasıyla.
 func (a gocAgaci) disinda(b gocAgaci) []string {
 	return slices.DeleteFunc(b.surumler(), func(s string) bool { _, var_ := a.ileri[s]; return var_ })
+}
+
+// kayittaBelirsiz her göçün satırı ayrı tutulan üründe tabanı, geri alınmış bir yayının dalda olmayan göçlerinin önüne çeker.
+// Öyle bir göç dalın son göçünden eski numaralı olabilir. golang-migrate yalnız son sürümü yazdığı için orada görünmez, burada
+// satırı veritabanında durur ve planda açıklanmalıdır.
+func kayittaBelirsiz(taban string, yayinda gocAgaci, yayinlar []gocAgaci) string {
+	for _, y := range yayinlar {
+		for _, s := range yayinda.disinda(y) {
+			if s > taban {
+				continue
+			}
+			taban = ""
+			for _, d := range yayinda.surumler() {
+				if d < s {
+					taban = d
+				}
+			}
+		}
+	}
+	return taban
 }
 
 // ayni iki ağaçta da olan göç dosyalarının değişmediğini denetler.
@@ -129,7 +150,11 @@ func (o *okuma) gocler(ctx context.Context, g akis.Girdi, main, prod, kaynak haz
 	case !g.GeriAl && len(eksik) > 0:
 		return nil, nil, kapi.Acik("Production'daki göç "+eksik[0]+" kaynakta yok. Dosya silindiyse main'e geri konur. Eski bir kaynağa dönülecekse geri_al işaretlenir.", nil)
 	case len(yeni) > 0 && yeni[0] < yayinda.son():
-		return nil, nil, kapi.Acik("Göç "+yeni[0]+" production'daki son göçten eski numaralı, göç aracı onu atlar. Dosyaya yeni bir sürüm numarası verilir.", nil)
+		neden := ", göç aracı onu atlar"
+		if o.urun.SatirBasina() { // Araç uygular ama ortak göç denetimi sırayı bu üründe de ister.
+			neden = ". Göçler numara sırasıyla yayınlanır"
+		}
+		return nil, nil, kapi.Acik("Göç "+yeni[0]+" production'daki son göçten eski numaralı"+neden+". Dosyaya yeni bir sürüm numarası verilir.", nil)
 	}
 
 	var raporlar []*raporKaynagi
@@ -177,6 +202,9 @@ func (o *okuma) gocler(ctx context.Context, g akis.Girdi, main, prod, kaynak haz
 	// Son doğrulanmış yayından beri dala giren göçleri veritabanı almış da almamış da olabilir. Taban dalın son göçünü
 	// aşamaz: dal geri alınmışsa veritabanı daha yenidir ama kaynak kaldığı yeri dalın göçlerinde arar.
 	taban := min(yayinlar[dogrulanan].son(), p.ProductionSon)
+	if o.urun.SatirBasina() {
+		taban = kayittaBelirsiz(taban, yayinda, yayinlar)
+	}
 	arada := map[string]int{} // Göç → onu çıkaran yayının sırası.
 	for i, y := range yayinlar {
 		for _, s := range y.surumler() {
@@ -188,7 +216,7 @@ func (o *okuma) gocler(ctx context.Context, g akis.Girdi, main, prod, kaynak haz
 	for _, s := range slices.Sorted(maps.Keys(arada)) {
 		care := "Göçü çıkaran yayının kaynağındaki" + yenidenKosu + "."
 		if _, dalda := yayinda.ileri[s]; dalda {
-			care = "Göç production dalında olduğu için yeniden koşulan rapora girmez. Önce yarım kalan yayın tamamlanır (toplu/README.md, Yarıda kalan yayın)."
+			care = "Göç production dalında olduğu için yeniden koşulan rapora girmez. Bu yayın elle yapılır (toplu/README.md, Yarıda kalan yayın)."
 		}
 		x, err := ekle(s, yayinlar[arada[s]], yayinRaporlari[arada[s]], care)
 		if err != nil {
@@ -199,6 +227,10 @@ func (o *okuma) gocler(ctx context.Context, g akis.Girdi, main, prod, kaynak haz
 		}
 	}
 	slices.SortFunc(liste, func(a, b akis.Goc) int { return cmp.Compare(a.Surum, b.Surum) })
+	if o.urun.SatirBasina() {
+		// Bu araç kayıtta olmayan her göçü uygular. Ajan eski göçlerin hepsinin kayıtta olduğunu bu listeden bilir.
+		p.Onceki = slices.DeleteFunc(yayinda.surumler(), func(s string) bool { return s > p.EnGeri() })
+	}
 
 	// Yarım kalmış yayın varsa sunucuda dalın ucu değil, ondan önceki yayınlardan biri çalışıyor olabilir.
 	p.OncekiAcilir = true
@@ -253,7 +285,7 @@ func (o *okuma) goc(ctx context.Context, s string, a gocAgaci, care string, rapo
 // bulmuş olmalı ve okunan metin denetlenen metin olmalı.
 func (o *okuma) dogrulama(ctx context.Context, x agacKaydi, r raporGocu) (string, error) {
 	if x.SHA == "" || r.Dogrulama == nil {
-		return "", kapi.Acik("doğrulama dosyası (<sürüm>.verify.sql) yok. Dosya bir PR ile eklenir, sonra yeni kaynak seçilir.", nil)
+		return "", kapi.Acik("doğrulama dosyası ("+o.urun.Goc.Duzen.Dogrulama+") yok. Dosya bir PR ile eklenir, sonra yeni kaynak seçilir.", nil)
 	}
 	b, err := o.dosya(ctx, x.SHA)
 	if err != nil {
@@ -595,7 +627,7 @@ func (o *okuma) gocRaporu(ctx context.Context, sha string, kosu int64) (*gocRapo
 	}
 	var r gocRaporu
 	if json.Unmarshal(b, &r) != nil || r.Surum != 1 || r.Depo != o.urun.Depo() || r.Olay != "push" || r.Deneme != nil || r.BasSHA != sha ||
-		r.Motor != "golang-migrate" || r.Dizin+"/" != o.urun.Goc.Dizin {
+		r.Motor != o.urun.Goc.Duzen.Motor || r.Dizin+"/" != o.urun.Goc.Dizin {
 		return nil, kapi.Acik("Rapor o commit'in değil ya da biçimi tanınmıyor. Ürünün Migrations iş akışındaki sürüm ile bu deponun beklediği karşılaştırılır.", nil)
 	}
 	if r.Sonuc != "gecti" || r.Degismezlik.Sonuc != "gecti" || r.Sira.Sonuc != "gecti" {

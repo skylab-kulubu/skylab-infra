@@ -1,0 +1,56 @@
+{"surum":1,"tur":"toplu","ortam":"production","kosu":950,"deneme":1,"kaynak_commit":"ffffffffffffffffffffffffffffffffffffffff","ajan_surumu":"v0.6.0","olusturma":"2026-12-29T09:00:00Z","son_gecerlilik":"2026-12-30T09:00:00Z","urunler":[{"ad":"account-center","kaynak_sha":"3e0abdec76f4d0c2664824ec7f3f3388be4c7e81","agac":"d3ed22f8367f511ca13f5c7acf5b9f9a99b3346e","hedef_ozet":"sha256:31581e7409d7a928ab44509306f22acbd54f240cab5ab769170a1f6cbd41a364","onceki_ozet":"sha256:ab8e18ef4ebebeddc0b3152ce9c9006e14fc05242e3fc9ce32246ea6a9543074","onceki_production":"2d8ecd93380fe842d63e5c68cc127f1d18aa5afc","gocler":{"production_son":"0010","yeni":[{"surum":"0011","sha256":"55e5ddcba73ac0795e1bc41a64d9ac4d157e3c6731d6a488beafcb100d7cb448","kilit":["mail_queue"],"dogrulama":"SELECT CASE WHEN to_regclass('ornek_0011') IS NOT NULL THEN 1 ELSE 0 END;\n"},{"surum":"0012","sha256":"f48d3247629fdf2dbf8775894ff9a5e560eb1c9f20e09f9c9a87285acafeb530","kilit":["mail_queue"],"dogrulama":"SELECT CASE WHEN to_regclass('ornek_0012') IS NOT NULL THEN 1 ELSE 0 END;\n"}],"onceki_acilir":true,"onceki":["0010"]}}]}
+e82525bb86445952b293874d1fb742a5e4195974537b83d95c394e95e276e468
+7c08e384b999e747a3f927abe59fa0d2a92c0948995520d1c285a9a7b76a2ea9
+
+Plan SHA-256 `e82525bb86445952b293874d1fb742a5e4195974537b83d95c394e95e276e468`
+
+Kanıt SHA-256 `7c08e384b999e747a3f927abe59fa0d2a92c0948995520d1c285a9a7b76a2ea9`
+
+## Toplu yayın
+
+Koşu 950, deneme 1, ortam `production`, ajan `v0.6.0`. Plan 2026-12-30T09:00:00Z anına kadar geçerli.
+
+**Onay verilince bu plan canlıya çıkar.** Production dalı ilerler, test edilmiş imaj terfi eder, sunucu yeni imaja geçer.
+
+### account-center
+
+Kaynak `3e0abdec76f4d0c2664824ec7f3f3388be4c7e81`, ağaç `d3ed22f8367f511ca13f5c7acf5b9f9a99b3346e`.
+
+Production başı `2d8ecd93380fe842d63e5c68cc127f1d18aa5afc`.
+
+İmaj `sha256:ab8e18ef4ebebeddc0b3152ce9c9006e14fc05242e3fc9ce32246ea6a9543074` → `sha256:31581e7409d7a928ab44509306f22acbd54f240cab5ab769170a1f6cbd41a364`.
+
+**Kapsam**
+
+- [#11](https://github.com/skylab-kulubu/account-center/pull/11) · Yazar `ornekekip` · Birleştiren `ornekekip` · `b82add2d502f`
+- [#12](https://github.com/skylab-kulubu/account-center/pull/12) · Yazar `ornekekip` · Birleştiren `ornekekip` · `3e0abdec76f4`
+
+**Başkasının değişikliği** #11 (`ornekekip`, birleştiren `ornekekip`) #12 (`ornekekip`, birleştiren `ornekekip`). Yayından önce sahibine sorun.
+
+**Girmeyen PR'lar** yok
+
+**Göçler ve lint** · Production dalının son göçü `0010`.
+
+- `0011_ornek.sql` · yeni · dosya SHA-256 `55e5ddcba73ac0795e1bc41a64d9ac4d157e3c6731d6a488beafcb100d7cb448` · kilitlediği tablolar: `mail_queue` · lint geçti · doğrulama sorgusu var
+- `0012_ornek.sql` · yeni · dosya SHA-256 `f48d3247629fdf2dbf8775894ff9a5e560eb1c9f20e09f9c9a87285acafeb530` · kilitlediği tablolar: `mail_queue` · lint geçti · doğrulama sorgusu var
+
+**Kapı sonuçları** · Kaynak geçmişi, kapsam, etiketler, bağımlılıklar, CI ve imaj kanıtı geçti. Ürünün sandbox'ı yok, yayın önce orada denenmedi. Uyarı sayısı 0.
+
+**Sürüm** · Yayın doğrulanınca `v1.1.0` açılır. Notun tam metni:
+
+```text
+production <birleşince belli olur> (ağaç d3ed22f8367f511ca13f5c7acf5b9f9a99b3346e) = main 3e0abdec76f4d0c2664824ec7f3f3388be4c7e81
+production özeti: ghcr.io/skylab-kulubu/account-center@sha256:31581e7409d7a928ab44509306f22acbd54f240cab5ab769170a1f6cbd41a364
+
+### Yeni
+
+- örnek 1 (#10)
+- örnek 2 (#11)
+- örnek 3 (#12)
+
+Önceki sürüm: v1.0.0 · https://github.com/skylab-kulubu/account-center/compare/v1.0.0...v1.1.0
+```
+
+**Beklenen kesinti** · Göçler dağıtımdan önce ayrı bir işte uygulanır, o sırada eski kopya çalışır. Göç, dokunduğu tabloyu kilitlediği sürece o tabloyu kullanan istekler bekler. Yeni kopya sağlıklı olunca eskisi kapanır.
+
+**Geri alma planı** · Göç işi tutmazsa yeni imaj **hiç dağıtılmaz**, eski kopya çalışmayı sürdürür. Göç yarıda kaldıysa ajan durur, adımları dağıtım kaydına, komutların tamamını sunucuya yazar, bir kişi oradan sürdürür. Göçler bittikten sonra yeni imaj tutmazsa ajan önceki imaja kendiliğinden döner. Ağır göç taşıyan yayında ve düzeltme yayınında dönmez. Göçler geri alınmaz. Önceki imajın yeni şemayla **açıldığı** kendi kaynağından doğrulandı, sorgularının çalıştığı doğrulanmadı: sütun, tablo ya da işlev kaldıran bir göçten sonra önceki imaj açılsa da hata verebilir. Yayından önce veritabanının şifreli dökümü alınır. Sonradan geri almak için iş akışı `geri_al` ile çalıştırılır.

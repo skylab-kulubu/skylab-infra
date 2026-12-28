@@ -3,7 +3,8 @@ name: Go
 # Deponun Go paketleri (toplu yayın ve yayın ajanı): gofmt, go vet, go test. Go sürümü go.mod'dan (tam sürüm, sabit).
 # OpenTofu motoru ayrıca gerçek OpenTofu ve geçici bir OpenBao ile uçtan uca denenir (plan → onay → uygula → boş plan,
 # state ve planın şifreli olduğu); OpenBao imajı sürüm ve özetle sabit, yalnız bu koşunun içinde yaşar. Ajanın veritabanı
-# okuması ve yayın öncesi dökümü de production'daki sürümde gerçek bir Postgres kabıyla denenir.
+# okuması ve yayın öncesi dökümü de production'daki sürümde gerçek bir Postgres kabıyla, tek seferlik görevin yalıtımı
+# gerçek bir systemd biriminde denenir.
 # Yol süzgeci yok: zorunlu denetim olabilsin diye her PR'da ve main'de koşar (bir dakikadan kısa).
 on:
   pull_request:
@@ -70,6 +71,13 @@ jobs:
           set -euo pipefail
           docker swarm init --advertise-addr 127.0.0.1 >/dev/null
           GOC_DENEME=1 go test -tags tumlesik -count=1 -run TumlesikGoc -v ./agent/ajan/
+
+      - name: Tek seferlik görev, sunucudaki gibi yalıtımlı systemd biriminde
+        run: |
+          set -euo pipefail
+          go test -c -tags tumlesik -o "$RUNNER_TEMP/gorev.test" ./agent/gorev/
+          cd agent/gorev
+          sudo env GOREV_DENEME=1 "$RUNNER_TEMP/gorev.test" -test.run Tumlesik -test.v -test.count=1
 
       - name: OpenTofu motoru, gerçek OpenTofu ve OpenBao ile
         env:

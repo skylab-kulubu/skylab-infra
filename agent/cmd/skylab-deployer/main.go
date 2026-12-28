@@ -1,6 +1,6 @@
 // Komut skylab-deployer, production sunucusundaki yayın ajanıdır. Onaylayıcı GitHub'da bir yayını onaylayınca onaylı işi
 // GitHub'dan kendisi çeker; sunucuya gelen bir bağlantı açılmaz. Varsayılan gölge kiptir: doğrular, denetler ve
-// raporlar, hiçbir şeye yazmaz. Canlı kip -kip canli ile birlikte -canli-urunler ya da -canli-ayar ister. Kurulum
+// raporlar, hiçbir şeye yazmaz. Canlı kip -kip canli ile birlikte -canli-urunler, -canli-ayar ya da -canli-gorev ister. Kurulum
 // (systemd birimi, OpenBao AppRole kimliği, Dokploy anahtarı) kurulum sihirbazıyla yapılır; ayrıntı agent/README.md.
 //
 // Kullanım:
@@ -36,6 +36,7 @@ import (
 	"github.com/skylab-kulubu/skylab-infra/agent/ghcr"
 	"github.com/skylab-kulubu/skylab-infra/agent/github"
 	"github.com/skylab-kulubu/skylab-infra/agent/gocisi"
+	"github.com/skylab-kulubu/skylab-infra/agent/gorev"
 	"github.com/skylab-kulubu/skylab-infra/agent/gunluk"
 	"github.com/skylab-kulubu/skylab-infra/agent/icerik"
 	"github.com/skylab-kulubu/skylab-infra/agent/kayit"
@@ -59,7 +60,7 @@ import (
 var surum = "dev"
 
 type ayar struct {
-	canliAyar, geceFarki, geceFarkiIssue, geceFarkiAnsible                                                       bool
+	canliAyar, canliGorev, geceFarki, geceFarkiIssue, geceFarkiAnsible                                           bool
 	kip, canliUrunler, gunluk, tamGunluk, baoAdresi, baoMount, appYolu, dokployYolu, dokployAlani, dokployAdresi string
 	aralik                                                                                                       time.Duration
 	yenidenDenetle                                                                                               bool
@@ -109,6 +110,7 @@ func komutSatiri(calistir func(context.Context, string, ayar, io.Writer) error) 
 	fs.StringVar(&a.kip, "kip", "golge", "çalışma kipi: golge (yazmaz) ya da canli")
 	fs.StringVar(&a.canliUrunler, "canli-urunler", "", "canlı kipte ajanın production'a yazabileceği ürünler (virgüllü)")
 	fs.BoolVar(&a.canliAyar, "canli-ayar", false, "canlı kipte ajan ayar planını GitHub'a yazar ve onaylanan planı uygular")
+	fs.BoolVar(&a.canliGorev, "canli-gorev", false, "canlı kipte ajan onaylanan tek seferlik görevleri koşar")
 	fs.BoolVar(&a.geceFarki, "gece-farki", false, "her sabah canlı ayarların depodan farkını topla, yeni farkı postala (salt okur)")
 	fs.BoolVar(&a.geceFarkiIssue, "gece-farki-issue", false, "gece farkını platform deposunda issue olarak da tut (App'te issues: write ister)")
 	fs.BoolVar(&a.geceFarkiAnsible, "gece-farki-ansible", false, "gece farkında sunucu ayarlarına da bak: Ansible'ı denetim kipinde koş (salt okur)")
@@ -213,25 +215,25 @@ func calistir(ctx context.Context, komut string, a ayar, cikti io.Writer) error 
 		return err
 	}
 	motorlar := append(motor.Motorlar(), rmq...)
+	durumDizini := filepath.Dir(a.gunluk)
 	var ic ajan.Icerik
 	if a.tofu {
 		ic = &icerik.Kaynak{GitHub: gh, Kok: a.icerikDizini, Dizinler: []string{sabitler.AyarDizini, rabbitmq.Dizin, fark.GitHubDizini, ansible.Dizin}}
 		kurucu := &arac.Kurucu{Dizin: filepath.Join(a.tofuDizini, "araclar")}
 		var calistirici tofu.Calistirici = tofu.Dogrudan{}
-		gizle := filepath.Dir(a.gunluk)
 		if a.tofuYalitim {
 			// Yalıtımlı birimde ajanın durum dizini gizlenir; OpenTofu'nun dizinleri onun altında olmalı (yoksa başka
 			// köklerin state'i birimde görünürdü).
 			for _, d := range []string{a.tofuDizini, a.icerikDizini} {
-				if r, err := filepath.Rel(gizle, d); err != nil || r == "." || strings.HasPrefix(r, "..") {
-					return fmt.Errorf("%s ajanın durum dizininin (%s) altında olmalı", d, gizle)
+				if r, err := filepath.Rel(durumDizini, d); err != nil || r == "." || strings.HasPrefix(r, "..") {
+					return fmt.Errorf("%s ajanın durum dizininin (%s) altında olmalı", d, durumDizini)
 				}
 			}
 			kendi, err := os.Executable()
 			if err != nil {
 				return err
 			}
-			calistirici = tofu.Systemd{Kullanici: a.tofuKullanici, Sarmalayici: kendi, Gizle: gizle, Araclar: kurucu.Dizin}
+			calistirici = tofu.Systemd{Kullanici: a.tofuKullanici, Sarmalayici: kendi, Gizle: durumDizini, Araclar: kurucu.Dizin}
 		}
 		// Planla eski bir yedeği tazeleyebilir: uygulamayan ajanın motoruna yedekleyici verilmez.
 		var yedek tofu.Yedekleyici
@@ -323,6 +325,7 @@ func calistir(ctx context.Context, komut string, a ayar, cikti io.Writer) error 
 		GocKabi:        dk.YasayanKap,
 		Motorlar:       motorlar,
 		Icerik:         ic,
+		GorevIcerik:    &icerik.Kaynak{GitHub: gh, Kok: filepath.Join(durumDizini, "gorev"), Dizinler: []string{gorev.Dizin}},
 		Tam:            tam,
 		Cikti:          cikti,
 		YenidenDenetle: a.yenidenDenetle,
@@ -331,6 +334,10 @@ func calistir(ctx context.Context, komut string, a ayar, cikti io.Writer) error 
 		ag.Canli = &ajan.Canli{Urunler: canliUrunler, Ayar: a.canliAyar, GitHub: gh, Dokploy: dp, Sureler: uygula.UrunSureleri,
 			Uyari: rapor.RotatorUyarisi{}, Dokum: dokum, SahipDosyasi: kilit.SahipDosyasi, Bekleme: kilit.VarsayilanBekleme(),
 			GocIsi: gocIsi}
+		if a.canliGorev {
+			ag.Canli.Gorev = &ajan.Gorev{Teshis: vt.Teshis, Sir: gizli.gorevSirri, Betik: &gorev.Kosucu{Gizle: durumDizini,
+				SoketKoku: gorev.SoketKoku, SystemdRun: "/usr/bin/systemd-run", Systemctl: "/usr/bin/systemctl"}}
+		}
 	}
 	if a.geceFarki {
 		ag.Fark = toplayici
@@ -339,10 +346,11 @@ func calistir(ctx context.Context, komut string, a ayar, cikti io.Writer) error 
 		issue := &github.Uygulama{Kimlik: kimlik, Depolar: uyg.Depolar, Izinler: github.IssueIzinleri()}
 		toplayici.Defter = &github.Istemci{Jeton: issue, Sahip: politika.Sahip, Depo: politika.Depo}
 	}
-	basladi := baslangicMetni(canli, canliUrunler, a.canliAyar)
+	basladi := baslangicMetni(canli, canliUrunler, a.canliAyar, a.canliGorev)
 	fmt.Fprintf(cikti, "skylab-deployer %s %s\n", surum, basladi)
 	_ = tam.Yaz("sürüm %s %s", surum, basladi)
 	if komut == "bir-kez" {
+		ag.GorevDurdur(ctx)
 		ag.SahipDenetle(ctx)
 		ag.SurenleriSur(ctx, ag.Yokla(ctx))
 		ag.SonraKos(ctx)
@@ -353,7 +361,7 @@ func calistir(ctx context.Context, komut string, a ayar, cikti io.Writer) error 
 
 // baslangicMetni ajanın açılışta yazdığı kiptir. Kurulum, yükseltme ve canlıya alma sihirbazları ajanın beklenen kipte
 // açıldığını bu metni birebir arayarak anlar: var olan biçim değişmez, yeni bilgi sona eklenir.
-func baslangicMetni(canli bool, urunler []string, ayar bool) string {
+func baslangicMetni(canli bool, urunler []string, ayar, gorev bool) string {
 	if !canli {
 		return "gölge kipte başladı (yazım yok)"
 	}
@@ -364,6 +372,9 @@ func baslangicMetni(canli bool, urunler []string, ayar bool) string {
 	metin := "canlı kipte başladı (yazılabilen ürünler: " + l + ")"
 	if ayar {
 		metin += "; ayar planını uygular"
+	}
+	if gorev {
+		metin += "; onaylı görevleri koşar"
 	}
 	return metin
 }
@@ -384,14 +395,14 @@ func kipDenetle(komut string, a ayar) ([]string, error) {
 		}
 	}
 	switch {
-	case a.kip == "golge" && (len(l) > 0 || a.canliAyar):
-		return nil, errors.New("-canli-urunler ve -canli-ayar yalnız -kip canli ile verilir; gölge kipte ajan hiçbir şeye yazmaz")
+	case a.kip == "golge" && (len(l) > 0 || a.canliAyar || a.canliGorev):
+		return nil, errors.New("-canli-urunler, -canli-ayar ve -canli-gorev yalnız -kip canli ile verilir; gölge kipte ajan hiçbir şeye yazmaz")
 	case a.kip != "golge" && a.kip != "canli":
 		return nil, errors.New("-kip golge ya da canli olmalı")
 	case a.kip == "canli" && (komut == "dokploy-olc" || komut == "gece-farki"):
 		return nil, errors.New("ölçüm yalnız gölge kipte koşar")
-	case a.kip == "canli" && len(l) == 0 && !a.canliAyar:
-		return nil, errors.New("-kip canli için -canli-urunler ya da -canli-ayar gerekli; ikisi de yoksa gölge kip kullanılır")
+	case a.kip == "canli" && len(l) == 0 && !a.canliAyar && !a.canliGorev:
+		return nil, errors.New("-kip canli için -canli-urunler, -canli-ayar ya da -canli-gorev gerekli; hiçbiri yoksa gölge kip kullanılır")
 	case a.geceFarkiIssue && (a.kip != "canli" || !a.geceFarki):
 		return nil, errors.New("-gece-farki-issue yalnız -kip canli ve -gece-farki ile verilir; gölge kipte ajan hiçbir şeye yazmaz")
 	case a.geceFarkiAnsible && komut != "gece-farki" && !a.geceFarki:
@@ -452,6 +463,15 @@ func (s *sirlar) dokployAnahtari(ctx context.Context, taze bool) (string, error)
 	}
 	s.dk, s.dkZamani = &v, time.Now()
 	return v, nil
+}
+
+// gorevSirri görevlere ayrılmış yoldan bir sır okur: görev ajanın kendi sırlarını isteyemez.
+func (s *sirlar) gorevSirri(ctx context.Context, ad string) (string, error) {
+	t, err := s.giris(ctx)
+	if err != nil {
+		return "", err
+	}
+	return s.bao.KVAlan(ctx, t, s.mount, "gorev/"+ad, "value")
 }
 
 // dokployIstemcisi, doğrudan okumalar ve OpenTofu vekili için aynı adresi ve anahtar denetimini kullanır.

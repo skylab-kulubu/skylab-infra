@@ -68,7 +68,7 @@ jobs:
         run: |
           set -euo pipefail
           shellcheck --version | head -2
-          git ls-files -z -- 'ci/*.sh' | xargs -0 -r shellcheck
+          git ls-files -z -- 'ci/*.sh' 'gorevler/*.sh' | xargs -0 -r shellcheck
 
       - name: actionlint 1.7.12
         if: ${{ !cancelled() }}

@@ -54,9 +54,12 @@ func (o *okuma) kosular(ctx context.Context, sha, dal string) ([]imaj.Kosu, erro
 	if err != nil {
 		return nil, err
 	}
-	beklenen := []string{"GHCR"}
+	imajAkisi := o.urun.Hat.Imaj.Ad
+	beklenen := []string{imajAkisi}
 	if dal == politika.AnaDal {
-		beklenen = append(beklenen, "Checks")
+		if test := o.urun.Hat.Test.Ad; test != imajAkisi {
+			beklenen = append(beklenen, test)
+		}
 		if o.urun.Goc != nil && !o.geriAl { // Göç denetiminden önceki bir kaynağa da dönülebilir.
 			beklenen = append(beklenen, "Migrations")
 		}
@@ -83,10 +86,10 @@ func (o *okuma) kosular(ctx context.Context, sha, dal string) ([]imaj.Kosu, erro
 			return nil, errors.New("koşu ve kaynak eşleşmedi")
 		}
 		goruldu[k.ID] = true
-		if k.Sonuc == "success" && (len(k.GerekliIsler(o.urun)) > 0 || dal == politika.OrtamProduction && k.Ad == "GHCR") {
+		if k.Sonuc == "success" && (len(k.GerekliIsler(o.urun)) > 0 || dal == politika.OrtamProduction && k.Ad == imajAkisi) {
 			k.Isler, err = o.isler(ctx, k.Kosu)
 			if err != nil {
-				if k.Ad == "GHCR" {
+				if k.Ad == imajAkisi {
 					err = kapi.Imaj.Hata(err)
 				}
 				return nil, err
@@ -120,6 +123,9 @@ func (o *okuma) gizliKosular(ctx context.Context, sha, dal string, kayitlar []ko
 // Zorunlu iş listesi olmayan production koşusunda bütün işler alınır.
 func (o *okuma) isler(ctx context.Context, k imaj.Kosu) ([]imaj.Is, error) {
 	aranan := k.GerekliIsler(o.urun)
+	if ad := o.urun.Hat.KendiDagitimi; ad != "" && k.Dal == politika.AnaDal {
+		aranan = append(aranan, ad) // olmamalı; imaj.Denetle görürse durur
+	}
 	sonDeneme := map[string]int64{}
 	goruldu := map[int64]bool{}
 	var sonuc []imaj.Is

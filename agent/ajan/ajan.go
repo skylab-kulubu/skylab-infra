@@ -67,6 +67,8 @@ type Ajan struct {
 	Motorlar []motor.Motor
 	// Icerik ayar motorlarına onaylı commit'in içeriğini verir.
 	Icerik Icerik
+	// GorevIcerik onaylı commit'in görev tanımlarını verir.
+	GorevIcerik Icerik
 	// Fark gece farkı toplayıcısıdır; nil ise kapalıdır.
 	Fark *fark.Toplayici
 	Tam  *rapor.TamGunluk
@@ -141,7 +143,7 @@ func (a *Ajan) al(ctx context.Context, d github.Dagitim) bool {
 	v, err := a.Dogrulayici.Dogrula(ctx, d)
 	b := gunluk.Bilgi{ID: d.ID, Tur: v.Kural.Tur, Ortam: d.Ortam, Kosu: v.Yuk.Kosu, Deneme: v.Yuk.Deneme, SHA: d.SHA,
 		PlanSHA256: v.Yuk.PlanSHA256, Kip: gunluk.KipGolge}
-	if err == nil && (v.Kural.Tur == politika.Toplu && a.Canli.acik(v.Plan) || a.Canli.ayarAcik(v.Kural.Tur)) {
+	if err == nil && (v.Kural.Tur == politika.Toplu && a.Canli.acik(v.Plan) || a.Canli.turAcik(v.Kural.Tur)) {
 		b.Kip = gunluk.KipCanli
 	}
 	switch n, red := kayit.RetNedeni(err); {
@@ -257,10 +259,7 @@ func (a *Ajan) adimlar(k *gunluk.Kayit, b gunluk.Bilgi) ([]adim.Adim, error) {
 		return []adim.Adim{a.kapiAdimi(k.ID, b.Alindi.Add(time.Hour)), a.yenidenPlanAdimi(k.ID, b),
 			{Ad: "uygula", Yazar: true, Kos: golgeUygulanmaz, Kanit: func(context.Context) (bool, error) { return false, nil }}}, nil
 	case politika.Gorev:
-		return []adim.Adim{{Ad: "gorev", Kos: func(context.Context) (string, error) {
-			a.yaz(k.ID, rapor.Yeni("gorev", "", rapor.Bilgi, "tek seferlik görev türü bilet 25 ile gelir; kayıt doğrulandı"))
-			return "görev türü henüz yok", nil
-		}}}, nil
+		return []adim.Adim{a.golgeGorevAdimi(k, b)}, nil
 	}
 	return nil, fmt.Errorf("bilinmeyen tür")
 }
@@ -399,25 +398,31 @@ func (a *Ajan) planlanamadi(id int64, adimAdi string, err error) error {
 	return &durma{neden}
 }
 
-// girdi motorların girdisini hazırlar: onaylı commit'in içeriği sunucuya alınır. GitHub'a o an ulaşılamıyorsa kayıt
-// alındıktan sonraki bir saat boyunca beklenir; sonra adım düşer.
+// girdi motorların girdisini hazırlar.
 func (a *Ajan) girdi(ctx context.Context, id int64, b gunluk.Bilgi, adimAdi string) (motor.Girdi, error) {
 	g := motor.Girdi{Commit: b.SHA, Onayli: a.onaylananDurmalar(b)}
 	if a.Icerik == nil {
 		return g, nil
 	}
-	d, err := a.Icerik.Hazirla(ctx, b.SHA)
-	if err != nil {
-		a.tam("[%d] içerik: %v", id, err)
-		if !errors.Is(err, icerik.ErrArsiv) && a.simdi().Before(b.Alindi.Add(time.Hour)) {
-			return g, &adim.Bekle{Neden: "onaylı commit'in içeriği alınamadı; yeniden denenecek"}
-		}
-		const neden = "onaylı commit'in içeriği alınamadı ya da kurallara uymuyor"
-		a.yaz(id, rapor.Yeni(adimAdi, "", rapor.Kaldi, neden))
-		return g, &durma{neden}
+	var err error
+	g.Dizin, err = a.icerikAl(ctx, id, b, a.Icerik, adimAdi)
+	return g, err
+}
+
+// icerikAl onaylı commit'in içeriğini sunucuya alır ve dizinini verir. GitHub'a o an ulaşılamıyorsa kayıt alındıktan
+// sonraki bir saat boyunca beklenir; sonra adım düşer.
+func (a *Ajan) icerikAl(ctx context.Context, id int64, b gunluk.Bilgi, ic Icerik, adimAdi string) (string, error) {
+	d, err := ic.Hazirla(ctx, b.SHA)
+	if err == nil {
+		return d, nil
 	}
-	g.Dizin = d
-	return g, nil
+	a.tam("[%d] içerik: %v", id, err)
+	if !errors.Is(err, icerik.ErrArsiv) && a.simdi().Before(b.Alindi.Add(time.Hour)) {
+		return "", &adim.Bekle{Neden: "onaylı commit'in içeriği alınamadı; yeniden denenecek"}
+	}
+	const neden = "onaylı commit'in içeriği alınamadı ya da kurallara uymuyor"
+	a.yaz(id, rapor.Yeni(adimAdi, "", rapor.Kaldi, neden))
+	return "", &durma{neden}
 }
 
 func planSatirlari(planlar []motor.Plan, ozet string) []rapor.Satir {
@@ -549,6 +554,7 @@ func (a *Ajan) SonraKos(ctx context.Context) {
 // Calis ajanın servis döngüsüdür: her aralıkta açık kalmış sahip girişlerine bakar, yoklar, süren işleri sürer, sonra
 // denetimlerini koşar.
 func (a *Ajan) Calis(ctx context.Context, aralik time.Duration) error {
+	a.GorevDurdur(ctx)
 	for {
 		a.SahipDenetle(ctx)
 		islenen := a.Yokla(ctx)

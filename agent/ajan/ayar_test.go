@@ -116,7 +116,7 @@ func (w *ayarDunya) yenidenBaslat() {
 		Uyu: func(_ context.Context, d time.Duration) error { w.simdi = w.simdi.Add(d); return nil }}
 	w.a = &Ajan{GitHub: w, Dogrulayici: &kayit.Dogrulayici{GitHub: w, Gunluk: e.Gunluk, AjanSurumu: ajanSurumu, Saat: saat}, Gunluk: e.Gunluk,
 		Kapilar: e.Kapilar, OrtakKilit: e.OrtakKilit, ProcLocks: e.ProcLocks, Dokploy: e.Dokploy, Canli: e.Canli, Motorlar: e.Motorlar,
-		Tam: e.Tam, Cikti: w.cikti, Saat: saat}
+		Tam: e.Tam, Cikti: w.cikti, Saat: saat, urunler: func() []politika.Urun { return nil }}
 }
 
 func (w *ayarDunya) tur() {

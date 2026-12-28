@@ -232,8 +232,16 @@ func onayMetni(c Cikti, p plan.Plan, g Girdi, kanitlar []Kanit) string {
 		if g.GeriAl && u.Gocler != nil {
 			b.WriteString("Göçler geri alınmaz, veritabanı bugünkü şemasında kalır.\n\n")
 		}
+		hedef, _ := urun.Bul(u.Ad)
+		if len(hedef.YanImajlar) > 0 {
+			fmt.Fprintf(&b, "**Öteki imajlar** · Aynı kaynaktan çıkan %s de `production` etiketini alır. Bu yayın onları sunucuya koymaz.\n\n",
+				kod(strings.Join(hedef.YanImajlar, ", ")))
+		}
 		sandbox := ", imaj kanıtı ve sandbox geçti."
-		if hedef, _ := urun.Bul(u.Ad); hedef.SandboxSayfa == "" {
+		switch {
+		case hedef.SandboxSaglik == "":
+			sandbox = " ve imaj kanıtı geçti. Ürünün sandbox'ı yok, yayın önce orada denenmedi."
+		case hedef.SandboxSayfa == "":
 			sandbox = ", imaj kanıtı ve sandbox sağlığı geçti. Sandbox'ın hangi derlemeyi çalıştırdığı okunamıyor."
 		}
 		if k.SandboxSorunu != "" {

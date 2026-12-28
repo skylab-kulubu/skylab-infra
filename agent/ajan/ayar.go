@@ -53,18 +53,26 @@ func turMetni(t politika.Tur) (m struct{ adim, kontrol, posta string }) {
 		m.adim, m.kontrol, m.posta = "plan", "skylab-deployer-plan", "Ayar planı hesaplanamadı"
 	case politika.Ayar:
 		m.adim, m.kontrol, m.posta = "ayar", "skylab-deployer-ayar", "Ayar uygulaması durdu"
+	case politika.Gorev:
+		m.adim, m.kontrol, m.posta = "gorev", "skylab-deployer-gorev", "Tek seferlik görev durdu"
 	}
 	return m
 }
 
-// ayarAcik ayar anahtarının açık olduğunu ve kaydın onun kapsamında olduğunu söyler.
-func (c *Canli) ayarAcik(t politika.Tur) bool {
-	return c != nil && c.Ayar && (t == politika.Plan || t == politika.Ayar)
+// turAcik ürün yayını dışındaki bir kaydın türünün anahtarının açık olduğunu söyler.
+func (c *Canli) turAcik(t politika.Tur) bool {
+	switch {
+	case c == nil:
+		return false
+	case t == politika.Gorev:
+		return c.Gorev != nil
+	}
+	return c.Ayar && (t == politika.Plan || t == politika.Ayar)
 }
 
-// surAyar canlı kipte alınmış bir plan ya da ayar kaydını kaldığı yerden sürer.
+// surAyar canlı kipte alınmış bir plan, ayar ya da görev kaydını kaldığı yerden sürer.
 func (a *Ajan) surAyar(ctx context.Context, k *gunluk.Kayit, b gunluk.Bilgi) {
-	if !a.Canli.ayarAcik(b.Tur) {
+	if !a.Canli.turAcik(b.Tur) {
 		a.dokunma(k.ID)
 		return
 	}
@@ -75,8 +83,11 @@ func (a *Ajan) surAyar(ctx context.Context, k *gunluk.Kayit, b gunluk.Bilgi) {
 	}
 	if !bitti {
 		adimlar := []adim.Adim{a.planAdimi(k.ID, b), a.planBildirAdimi(k, b)}
-		if b.Tur == politika.Ayar {
+		switch b.Tur {
+		case politika.Ayar:
 			adimlar = a.ayarAdimlari(k, b)
+		case politika.Gorev:
+			adimlar = []adim.Adim{a.gorevAdimi(k, b)}
 		}
 		var bekle *adim.Bekle
 		var elle *adim.ElleKurtarildi
@@ -104,6 +115,8 @@ func (a *Ajan) surAyar(ctx context.Context, k *gunluk.Kayit, b gunluk.Bilgi) {
 			}
 		case b.Tur == politika.Plan:
 			sonuc, neden = gunluk.SonucGecti, "plan hazır"
+		case b.Tur == politika.Gorev:
+			sonuc, neden = gunluk.SonucGecti, "görev tamamlandı"
 		default:
 			sonuc, neden = a.motorlarinSonucu(k, b)
 		}

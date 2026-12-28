@@ -18,14 +18,17 @@ import (
 	"github.com/skylab-kulubu/skylab-infra/agent/uygula"
 )
 
-// Canli, canlı kipin yazan parçalarıdır. Ajan'da nil ise ajan gölge kiptedir ve hiçbir şey yazmaz. Üç anahtar vardır ve
-// hepsi varsayılan kapalıdır: genel anahtar (Canli'nin kurulması, -kip canli), ürün anahtarı (Urunler) ve ayar anahtarı.
+// Canli, canlı kipin yazan parçalarıdır. Ajan'da nil ise ajan gölge kiptedir ve hiçbir şey yazmaz. Dört anahtar vardır ve
+// hepsi varsayılan kapalıdır: genel anahtar (Canli'nin kurulması, -kip canli), ürün anahtarı (Urunler), ayar anahtarı ve
+// görev anahtarı.
 type Canli struct {
 	// Urunler production'a yazılmasına izin verilen ürünlerdir. Planında başka bir ürün olan yayın bütünüyle gölgede
 	// izlenir.
 	Urunler []string
 	// Ayar: ajan ayar planını GitHub'a yazar ve onaylanan planı uygular.
-	Ayar    bool
+	Ayar bool
+	// Gorev: ajan onaylı tek seferlik görevleri koşar.
+	Gorev   *Gorev
 	GitHub  Bildirim
 	Dokploy uygula.Dokploy
 	// Sureler ürünün yazım süreleridir (uygula.UrunSureleri).
@@ -441,34 +444,35 @@ func (a *Ajan) terfiBekle(ctx context.Context, k *gunluk.Kayit, p *plan.Plan) er
 	return &adim.Bekle{Neden: "terfi bekleniyor"}
 }
 
-// kayitIsareti yarım yayın işaretini silmeden önce ürünün sonucunu günlüğe yazar. Ajan ikisinin arasında ölürse sonuç
+// kayitIsareti yarım yayın işaretini kaldırmadan önce ürünün sonucunu günlüğe yazar. Ajan ikisinin arasında ölürse sonuç
 // günlüktedir: geri alınmış bir yayın yeniden denenmez.
 type kayitIsareti struct {
 	*gunluk.Kayit
 	urun string
 }
 
-func (i kayitIsareti) YarimSil() error {
+func (i kayitIsareti) Kapat(t uygula.Tur) error {
 	y, var_, err := i.YarimOku()
 	if err != nil {
 		return err
 	}
 	if var_ {
 		ad, sonuc, kanit := adimUrunSonuc, gunluk.SonucGecti, urunYayinda
-		switch y.Yon {
-		case gunluk.YonGeri:
+		switch t {
+		case uygula.Yayinda:
+		case uygula.GeriAlindi:
 			sonuc, kanit = gunluk.SonucKaldi, urunGeriAlindi
-		case gunluk.YonIptal: // ürünün sonucu değil; yalnız denemeler sayılır
+		default: // ürünün sonucu değil; yalnız denemeler sayılır
 			ad, sonuc, kanit = adimIptal, gunluk.SonucAtlandi, "Dokploy dağıtımı başlatmadı; koşan görevler değişmedi"
-			if y.Goc == gunluk.GocBasladi {
-				kanit = "göç işi tamamlanmadı; dağıtım istenmedi, koşan görevler değişmedi"
+			if y.Yon != gunluk.YonIptal {
+				kanit = "göç işinden sonra dağıtım istenmedi; koşan görevler değişmedi"
 			}
 		}
 		if err := i.AdimYaz(ad+i.urun, sonuc, kanit); err != nil {
 			return err
 		}
 	}
-	return i.Kayit.YarimSil()
+	return i.YarimSil()
 }
 
 // urunuUygula ürünü ortak kilit altında uygular. Kilit doğrulama ya da geri dönüş bitene dek tutulur. Geri alınan ürün
@@ -476,7 +480,7 @@ func (i kayitIsareti) YarimSil() error {
 func (a *Ajan) urunuUygula(ctx context.Context, k *gunluk.Kayit, b gunluk.Bilgi, p *plan.Plan, u politika.Urun, pu plan.Urun) (string, error) {
 	isaret := kayitIsareti{k, u.Ad}
 	if s := urunSonucu(k, u.Ad); s != "" {
-		return s, isaret.Kayit.YarimSil()
+		return s, k.YarimSil()
 	}
 	var err error
 	if pu.OncekiOzet, err = kosanOzet(k, pu); err != nil {
@@ -488,7 +492,7 @@ func (a *Ajan) urunuUygula(ctx context.Context, k *gunluk.Kayit, b gunluk.Bilgi,
 	err = a.evre(ctx, k, b, u.Ad, func(ctx context.Context) error {
 		// Kilit beklenirken sonuç yazılmış olabilir.
 		if onceden = urunSonucu(k, u.Ad); onceden != "" {
-			return isaret.Kayit.YarimSil()
+			return k.YarimSil()
 		}
 		// Döküm ve süre yalnız ilk yazım için sorulur; başlamış bir yazım süresi dolsa da sonuna götürülür.
 		if _, basladi, err := k.YarimOku(); err == nil && !basladi {
@@ -684,7 +688,7 @@ func gunlukOzeti(k *gunluk.Kayit) []rapor.Satir {
 	sira := []string{}
 	son := map[string]gunluk.AdimKaydi{}
 	for _, s := range l {
-		if s.Adim == adimSonuc || strings.HasPrefix(s.Adim, adimUrunSonuc) || strings.HasPrefix(s.Adim, adimKosan) || strings.HasPrefix(s.Adim, "bildirim-") {
+		if s.Adim == adimSonuc || slices.ContainsFunc([]string{adimUrunSonuc, adimKosan, adimYazim, "bildirim-"}, func(o string) bool { return strings.HasPrefix(s.Adim, o) }) {
 			continue
 		}
 		if _, var_ := son[s.Adim]; !var_ {
@@ -702,6 +706,10 @@ func gunlukOzeti(k *gunluk.Kayit) []rapor.Satir {
 		kanit := son[ad].Kanit
 		if urun, geri := strings.CutPrefix(ad, adimGeriAlma); geri {
 			satirlar = append(satirlar, geriAlmaSatirlari(urun, kanit)...)
+			continue
+		}
+		if cikti, var_ := strings.CutPrefix(ad, adimCikti); var_ {
+			satirlar = append(satirlar, rapor.Yeni("cikti", cikti, rapor.Bilgi, kanit))
 			continue
 		}
 		if strings.HasPrefix(ad, adimDokum) { // dökümün yeri yalnız sunucuda kalır

@@ -28,6 +28,8 @@ const (
 	sahipIkinci = 90 * time.Second
 	// sahipSabri: açık giriş (ya da okunamayan durum) bu kadar sürerse bildirilir. Parolanın ömründen uzundur.
 	sahipSabri = 25 * time.Minute
+	// sahipKapaliSuresi: ajanın yazmadığı ürünün girişine bakmanın en uzun süresi; öteki ürünlerin işi onu beklemez.
+	sahipKapaliSuresi = 15 * time.Second
 	// sahipYineleme aynı ürün ve aynı neden için iki uyarı arasıdır.
 	sahipYineleme = 6 * time.Hour
 )
@@ -35,6 +37,8 @@ const (
 // sahipIzi bir ürünün sahip girişinden bellekte kalandır.
 type sahipIzi struct {
 	bakildi   bool                 // ilk bakış yapıldı
+	rolVar    bool                 // sahip rolü bu süreçte en az bir kez görüldü
+	ayrilmadi bool                 // rolleri ayrılmamış kapalı ürün için satır yazıldı
 	bakilacak time.Time            // bundan önce bakılmaz
 	bekleyen  time.Time            // açık girişin ya da okunamayan durumun ilk görüldüğü an
 	uyarildi  map[string]time.Time // neden → son uyarı
@@ -77,9 +81,32 @@ func (a *Ajan) sahipDenetle(ctx context.Context, urun string) {
 	if a.simdi().Before(z.bakilacak) {
 		return
 	}
-	d, err := a.Sahip.SahipDurumu(ctx, urun)
+	kapali := !a.Canli.yazabilir(urun)
+	bakis := ctx
+	if kapali {
+		var iptal context.CancelFunc
+		bakis, iptal = context.WithTimeout(ctx, sahipKapaliSuresi)
+		defer iptal()
+	}
+	d, err := a.Sahip.SahipDurumu(bakis, urun)
+	z.rolVar = z.rolVar || err == nil && !d.RolYok
 	switch {
 	case ctx.Err() != nil:
+		return
+	case kapali && !z.rolVar:
+		// Kataloğa kapalı giren ürün: rolleri ayrılana dek sahip rolü yoktur, veritabanı da olmayabilir. Açılacak bir giriş
+		// olmadığından okunamaması uyarı değildir; bir kez yazılır.
+		z.bakilacak = a.simdi().Add(sahipAraligi)
+		if z.ayrilmadi {
+			return
+		}
+		z.ayrilmadi = true
+		neden := "sahip rolü yok"
+		if err != nil {
+			neden = "sahip rolü okunamıyor"
+			a.tam("sahip girişi %s: %v", urun, err)
+		}
+		a.yaz(0, rapor.Yeni("sahip-girisi", urun, rapor.Bilgi, neden+"; ürün yayına kapalı, durum değişene dek yeniden yazılmaz"))
 		return
 	case err != nil:
 		a.tam("sahip girişi %s: %v", urun, err)
@@ -93,9 +120,9 @@ func (a *Ajan) sahipDenetle(ctx context.Context, urun string) {
 		if !z.bakildi {
 			sonraki = sahipIkinci
 		}
-		*z = sahipIzi{bakildi: true, bakilacak: a.simdi().Add(sonraki), posta: z.posta, postaSonu: z.postaSonu}
+		*z = sahipIzi{bakildi: true, rolVar: z.rolVar, bakilacak: a.simdi().Add(sonraki), posta: z.posta, postaSonu: z.postaSonu}
 		return
-	case !a.Canli.yazabilir(urun):
+	case kapali:
 		// Yazamayan ajan kilidi bir anlığına da almaz, yalnız durumuna bakar. Giriş, başka bir ajan sürecinin o an koşan göç
 		// işinindir belki: o zaman kimseye "elle kapat" denmez.
 		neden := a.gocKosuyor(ctx, urun)
@@ -134,7 +161,7 @@ func (a *Ajan) sahipDenetle(ctx context.Context, urun string) {
 		a.sahipUyar(ctx, urun, z, "açık kalmış sahip girişi kapatılamadı; yeniden denenecek")
 		return
 	}
-	*z = sahipIzi{bakildi: true, bakilacak: a.simdi().Add(sahipAraligi)}
+	*z = sahipIzi{bakildi: true, rolVar: true, bakilacak: a.simdi().Add(sahipAraligi)}
 	a.sahipBildir(ctx, urun, z, rapor.Yeni("sahip-girisi", urun, rapor.Bilgi, "göç işi koşmazken açık kalmış sahip girişi kapatıldı, oturumları sonlandırıldı"))
 }
 

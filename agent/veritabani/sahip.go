@@ -333,6 +333,8 @@ type SahipDurumu struct {
 	// Giris: rol giriş yapabiliyor. Parolasının süresi dolmuş olsa da açık sayılır.
 	Giris  bool
 	Oturum int
+	// RolYok: veritabanının rolleri ayrılmamış, sahip rolü daha kurulmamış.
+	RolYok bool
 	// Uygunsuz: rol süper kullanıcı ya da rol yönetebiliyor; ajan ona yazmaz.
 	Uygunsuz bool
 }
@@ -340,7 +342,7 @@ type SahipDurumu struct {
 // Acik kapatılacak bir şey olduğunu söyler. Rol yoksa kapatılacak bir şey de yoktur.
 func (d SahipDurumu) Acik() bool { return d.Giris || d.Oturum > 0 }
 
-var reSahipDurumu = regexp.MustCompile(`^(0|1)\|(0|1)\|([0-9]{1,6})$`)
+var reSahipDurumu = regexp.MustCompile(`^(0|1)\|(0|1)\|(0|1)\|([0-9]{1,6})$`)
 
 // SahipDurumu ürünün sahip girişine bakar; yalnız okur.
 func (i *Istemci) SahipDurumu(ctx context.Context, urun string) (SahipDurumu, error) {
@@ -350,7 +352,7 @@ func (i *Istemci) SahipDurumu(ctx context.Context, urun string) (SahipDurumu, er
 	}
 	s, err := tek(i.oku(ctx, v.Ad, `SET LOCAL search_path = pg_catalog;
 SET LOCAL ajan.sahip = `+dize(v.SahipRolu)+`;
-SELECT count(*) FILTER (WHERE rolcanlogin) || '|' || count(*) FILTER (WHERE rolsuper OR rolcreaterole) || '|' ||
+SELECT count(*) || '|' || count(*) FILTER (WHERE rolcanlogin) || '|' || count(*) FILTER (WHERE rolsuper OR rolcreaterole) || '|' ||
   (SELECT count(*) FROM pg_stat_activity WHERE usename = current_setting('ajan.sahip'))
 FROM pg_roles WHERE rolname = current_setting('ajan.sahip')`))
 	if err != nil {
@@ -359,11 +361,11 @@ FROM pg_roles WHERE rolname = current_setting('ajan.sahip')`))
 	if !reSahipDurumu.MatchString(s) {
 		return SahipDurumu{}, errors.New("Postgres: sahip girişinin durumu beklenen biçimde değil")
 	}
-	n, err := sayilar(s, 3)
+	n, err := sayilar(s, 4)
 	if err != nil {
 		return SahipDurumu{}, err
 	}
-	return SahipDurumu{Giris: n[0] == 1, Uygunsuz: n[1] == 1, Oturum: int(n[2])}, nil
+	return SahipDurumu{RolYok: n[0] == 0, Giris: n[1] == 1, Uygunsuz: n[2] == 1, Oturum: int(n[3])}, nil
 }
 
 // SahipGirisiniKapat açık kalmış girişi kapatır. Çağıran ortak yayın kilidini tutar ve o ürünün göç işinin koşmadığını bilir.

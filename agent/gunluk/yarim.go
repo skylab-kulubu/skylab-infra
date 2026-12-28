@@ -45,7 +45,7 @@ type Yarim struct {
 	// Goc göçü ayrı işte uygulanan ürünün göç işinin yeridir: boş (iş yok ya da daha başlamadı), basladi, bitti. Göçünü
 	// açılışta uygulayan üründe yazılmaz.
 	Goc string `json:"goc,omitempty"`
-	// GocOncesi göç işi başlarken kaydın durduğu sürümdür: ajan iş sürerken ölürse işin göç uygulayıp uygulamadığı buna bakarak
+	// GocOncesi göç kaydının iş başlarkenki izidir (veritabani.GocKaydi.Iz): ajan iş sürerken ölürse işin göç uygulayıp uygulamadığı buna bakarak
 	// anlaşılır.
 	GocOncesi string `json:"goc_oncesi,omitempty"`
 }

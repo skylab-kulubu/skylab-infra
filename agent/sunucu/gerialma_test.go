@@ -221,3 +221,42 @@ func TestGeriAlmaKomutlariGocIsi(t *testing.T) {
 		}
 	}
 }
+
+// İmaj alanını başkası değiştirmişse o değerin üstüne yazdıran bir adım yoktur: önce o yayını yapan bitirir.
+func TestGeriAlmaKomutlariBaskaAlan(t *testing.T) {
+	yeni, eski := "sha256:"+strings.Repeat("d", 64), "sha256:"+strings.Repeat("e", 64)
+	u := ayriIs()
+	for ad, tc := range map[string]struct {
+		gocler *plan.Gocler
+		var_   string
+		yok    string
+	}{
+		"önceki imaj açılıyor":   {&plan.Gocler{ProductionSon: goc1, Yeni: gocPlani().Gocler.Yeni, OncekiAcilir: true}, "Göçler geri alınmaz", "doğrulanmadı"},
+		"önceki imaj bilinmiyor": {&plan.Gocler{ProductionSon: goc1, Yeni: gocPlani().Gocler.Yeni}, "doğrulanmadı", "ÖNCEKİ İMAJ"},
+	} {
+		t.Run(ad, func(t *testing.T) {
+			p := plan.Urun{Ad: u.Ad, HedefOzet: yeni, OncekiOzet: eski, Gocler: tc.gocler}
+			m := (&Denetci{Goc: iyiGoc().kaynaklar()}).GeriAlmaKomutlari(t.Context(), u, p, "neden", DonusBaskaAlan, nil, "/x")
+			for _, x := range []string{tc.var_, "ARAYA BAŞKA BİR YAYIN GİRMİŞ", "     " + u.Imaj + "@" + eski + "\n", "     " + u.Imaj + "@" + yeni + "\n",
+				"O yayını yapan bitirir", "her satırda o yayının özeti ve Running", "echo geri-donuldu > '/x'"} {
+				if !strings.Contains(m, x) {
+					t.Errorf("%q yok", x)
+				}
+			}
+			if strings.Contains(m, tc.yok) || strings.Contains(m, "echo tamamlandi") {
+				t.Errorf("%q ya da tamamlandi var", tc.yok)
+			}
+			if t.Failed() {
+				t.Log(m)
+			}
+			kabukAyristirir(t, m)
+		})
+	}
+	// Göçü olmayan ürünün raporu göçten söz etmez.
+	gocsuz, _ := politika.UrunBul("skymail-frontend")
+	for _, u := range []politika.Urun{u, gocsuz} {
+		if s := rapor.Ozet(ArayaGirdi(u, DonusBaskaAlan)); !strings.Contains(s, DonusBaskaAlan.String()) || strings.Contains(s, "göçler geri alınmaz") != u.Goc {
+			t.Error(s)
+		}
+	}
+}
