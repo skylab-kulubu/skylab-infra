@@ -45,8 +45,10 @@ type canliKullanici struct {
 }
 
 type canliVhost struct {
-	Ad    string `json:"name"`
-	Bilgi struct {
+	Ad string `json:"name"`
+	// Varsayılan kuyruk türü vhost'un açılışına göre iki yerden birinde yazar.
+	KuyrukTuru string `json:"default_queue_type"`
+	Bilgi      struct {
 		KuyrukTuru string `json:"default_queue_type"`
 	} `json:"metadata"`
 }

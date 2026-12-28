@@ -1,6 +1,7 @@
 package rabbitmq
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -157,7 +158,7 @@ func (f *fark) vhostlar(t tanim, c canli) {
 		switch {
 		case v.Ad == t.Vhost:
 			bulundu = true
-			if v.Bilgi.KuyrukTuru != kuyrukTuru {
+			if cmp.Or(v.Bilgi.KuyrukTuru, v.KuyrukTuru) != kuyrukTuru {
 				f.dur("vhost'un varsayılan kuyruk türü quorum değil", "")
 			}
 		case v.Ad != "/":
