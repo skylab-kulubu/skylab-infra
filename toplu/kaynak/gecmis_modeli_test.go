@@ -4,24 +4,35 @@ import (
 	"fmt"
 	"math/rand"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/skylab-kulubu/skylab-infra/toplu/urun"
 )
 
 // TestRastgeleGecmis rastgele yayın, yarım yayın ve geri alma geçmişlerinde planı göç aracının yapacağı işle karşılaştırır.
 // Main göçleri sırayla ekler, veritabanı geri gitmez. Raporların hepsi yerinde olduğundan hiçbir plan durmamalı ve her plan
 // veritabanında kalan göçleri tam bilmeli.
 func TestRastgeleGecmis(t *testing.T) {
+	for _, o := range []gocluOrnek{skynotifyOrnegi, coreOrnegi, hesapMerkeziOrnegi} {
+		t.Run(o.ad, func(t *testing.T) { rastgeleGecmis(t, o) })
+	}
+}
+
+func rastgeleGecmis(t *testing.T, o gocluOrnek) {
+	u, _ := urun.Bul(o.ad)
+	ilk, _ := strconv.Atoi(o.surumler[1])
 	for tohum := range int64(400) {
 		r := rand.New(rand.NewSource(tohum))
-		g := yeniGoclu(t)
+		g := yeniOrnek(t, o)
 		g.main, g.production = g.main[:1], nil
-		gocler, adet := []string{eskiGoc}, []int{1} // adet[i]: m<i>'nin taşıdığı göç sayısı.
+		gocler, adet := []string{o.surumler[0]}, []int{1} // adet[i]: m<i>'nin taşıdığı göç sayısı.
 		for i := 1; i < 8; i++ {
 			d := yeniDosyalar(g.main[i-1].dosyalar, "main.go", fmt.Sprint(i))
 			for range r.Intn(3) {
-				s := fmt.Sprintf("202612281%05d", len(gocler))
-				d[gocYolu(s)], d[dogrulamaYolu(s)] = "SELECT "+s+";", dogrulamaMetni(s)
+				s := fmt.Sprintf("%0*d", u.SurumHanesi(), ilk+len(gocler))
+				d[o.goc(s)], d[o.dogrulamaDosyasi(s)] = "SELECT "+s+";", dogrulamaMetni(s)
 				gocler = append(gocler, s)
 			}
 			g.main = append(g.main, gocluCommit{ad: fmt.Sprintf("m%d", i), konu: fmt.Sprintf("feat: örnek %d (#%d)", i, 9+i), dosyalar: d, ebeveyn: g.main[i-1].ad})
@@ -52,7 +63,11 @@ func TestRastgeleGecmis(t *testing.T) {
 				t.Fatalf("tohum %d:%s: %v", tohum, iz, err)
 			}
 			beklenen := gocler[min(db, adet[hedef]):adet[hedef]]
-			kalan, err := p.Kalan(gocler[db-1])
+			var uygulanan []string
+			if u.SatirBasina() {
+				uygulanan = gocler[:db]
+			}
+			kalan, err := p.Kalan(gocler[db-1], uygulanan)
 			if err != nil || surumler(kalan) != strings.Join(beklenen, " ") {
 				t.Fatalf("tohum %d:%s: kalan %q, beklenen %q, %v", tohum, iz, surumler(kalan), beklenen, err)
 			}

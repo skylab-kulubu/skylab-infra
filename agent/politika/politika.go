@@ -215,7 +215,7 @@ const PostgresKabi = "sky-lab-production-postgres-"
 type GocDuzeni string
 
 const (
-	// GocAcilista: yeni imaj bekleyen göçleri açılırken kendisi uygular (golang-migrate, DATABASE_MIGRATIONS_MODE apply).
+	// GocAcilista: yeni imaj bekleyen göçleri açılırken kendisi uygular (DATABASE_MIGRATIONS_MODE apply).
 	GocAcilista GocDuzeni = "acilista"
 	// GocAyriIs: ajan göçleri dağıtımdan önce, yeni imajın tek seferlik bir kabında, veritabanının sahibi rolüyle uygular
 	// (gocisi paketi); uygulama yalnız okur ve yazar bir rolle, göç kipi kapalı açılır. Bu düzende yayından önce ve sonra
@@ -224,24 +224,61 @@ const (
 	GocAyriIs GocDuzeni = "ayri-is"
 )
 
+// KayitBicimi göç aracının uyguladığı göçleri nasıl kaydettiğidir. Okunan sütunlar, sürümün hane sayısı ve kayıtta olmayan bir
+// göçün anlamı bundan çıkar.
+type KayitBicimi string
+
+const (
+	// KayitGolangMigrate: tek satır, son sürüm (14 hane) ve "dirty" işareti. Araç o sürümden eski numaralı göçe bakmaz.
+	KayitGolangMigrate KayitBicimi = "golang-migrate"
+	// KayitSurumSatiri: uygulanan her göç bir satır, version sütununda 14 haneli sürüm. KayitDosyaAdi: uygulanan her göç bir satır,
+	// name sütununda dosya adı; sürüm adın ilk 4 hanesidir. İkisinde de araç kayıtta olmayan her göçü, numarası ne olursa olsun
+	// uygular ve göçü ancak bitince yazar: düşen göçün kayıtta izi yoktur, araç onu bir sonraki koşusunda baştan dener.
+	KayitSurumSatiri KayitBicimi = "surum-satiri"
+	KayitDosyaAdi    KayitBicimi = "dosya-adi"
+)
+
+// SurumHanesi göç sürümünün hane sayısıdır, tanınmayan biçimde 0.
+func (k KayitBicimi) SurumHanesi() int {
+	switch k {
+	case KayitGolangMigrate, KayitSurumSatiri:
+		return 14
+	case KayitDosyaAdi:
+		return 4
+	}
+	return 0
+}
+
+// SatirBasina aracın her göçü ayrı bir satırda tuttuğunu söyler.
+func (k KayitBicimi) SatirBasina() bool { return k == KayitSurumSatiri || k == KayitDosyaAdi }
+
 // Veritabani bir ürünün veritabanıdır. Ajan onu okur ve yayından önce dökümünü alır. Yazdığı tek şey sahip rolünün girişidir:
 // göç işinden önce açar, sonra kapatır (yalnız GocAyriIs). Göçü ürünün kendi imajı uygular.
 type Veritabani struct {
 	// Ad production Postgres'indeki adıdır.
 	Ad    string
 	Duzen GocDuzeni
-	// AracKilidi göç aracının iş boyunca tuttuğu oturum kilidinin adı. Kilit tutuluyorsa göç koşuyordur; kayıt "dirty" iken
-	// kilit boşsa göç yarıda kalmıştır.
-	AracKilidi string
+	Kayit KayitBicimi
+	// AracKilidi göç aracının koşarken tuttuğu danışma kilidinin adıdır; adını sayıya çevirmeyip sabit bir sayı kullanan araçta
+	// AracKilidiSayisi yazılır (yalnız biri dolu). Kilit tutuluyorsa göç koşuyordur; kayıt "dirty" iken kilit boşsa göç yarıda
+	// kalmıştır. Kilidi dosya dosya alan araçta (KayitDosyaAdi) boş kilit tek başına göçlerin bittiğini söylemez.
+	AracKilidi       string
+	AracKilidiSayisi int64
 	// DokumTablolari: yayın öncesi dökümün içindekiler listesinde verisi bulunması gereken tablolar.
 	DokumTablolari []string
 	// UygulamaRolu, uygulamanın iki girişinin (<rol>_a, <rol>_b) üye olduğu grup rolüdür; yalnız okur ve yazar. SahipRolu
-	// (<rol>_owner) veritabanının ve bütün nesnelerinin sahibidir, girişi kapalıdır. GocTablosu göç kayıt tablosudur;
-	// uygulama onu yalnız okur. Üçü GocAyriIs düzeninde zorunludur (RolHatasi), GocAcilista'da kullanılmaz: ürün o düzene
-	// yalnız Duzen değişerek geçsin diye önceden yazılabilir.
-	UygulamaRolu, SahipRolu, GocTablosu string
+	// (<rol>_owner) veritabanının ve bütün nesnelerinin sahibidir, girişi kapalıdır. İkisi GocAyriIs düzeninde zorunludur
+	// (RolHatasi), GocAcilista'da kullanılmaz: ürün o düzene yalnız Duzen değişerek geçsin diye önceden yazılabilir.
+	UygulamaRolu, SahipRolu string
+	// GocTablosu göç kayıt tablosudur.
+	GocTablosu string
 	// GocKomutu ürün imajının yalnız göçleri uygulayıp çıkan komutudur (GocAyriIs). İmajın çalışma dizininde, kabuksuz koşar.
 	GocKomutu []string
+	// KipYokken göç kipi ayarı (DATABASE_MIGRATIONS_MODE) yazılı olmadığında uygulamanın kullandığı değerdir. Boşsa ayar açıkça
+	// yazılı olmalıdır.
+	KipYokken string
+	// KipAyariYok: uygulama açılışta hiç göç koşmaz, böyle bir ayarı da yoktur. Yalnız GocAyriIs düzeninde olabilir.
+	KipAyariYok bool
 }
 
 const (
@@ -261,20 +298,34 @@ func (v Veritabani) RolHatasi() error {
 		return errors.New("uygulama rolünün adı kurala uymuyor")
 	case v.SahipRolu != v.UygulamaRolu+sahipSoneki:
 		return errors.New("sahip rolü uygulama rolünün _owner adlısı değil")
-	case !rolAdi(v.GocTablosu):
-		return errors.New("göç kayıt tablosunun adı kurala uymuyor")
 	case len(v.GocKomutu) == 0 || slices.Contains(v.GocKomutu, ""):
 		return errors.New("göç komutu yok")
+	}
+	return v.KayitHatasi()
+}
+
+// KayitHatasi göç kaydının ve araç kilidinin tarifini denetler. Tablo adı sorguya ve onarım komutlarına buradan geçerek girer.
+func (v Veritabani) KayitHatasi() error {
+	switch {
+	case v.Kayit.SurumHanesi() == 0:
+		return errors.New("göç kaydının biçimi tanınmıyor")
+	case !rolAdi(v.GocTablosu):
+		return errors.New("göç kayıt tablosunun adı kurala uymuyor")
+	case (v.AracKilidi == "") == (v.AracKilidiSayisi == 0):
+		return errors.New("göç aracının kilidi ya adıyla ya sayısıyla yazılır")
 	}
 	return nil
 }
 
 // DuzenHatasi ajanın bu düzendeki göçleri koşturup koşturamayacağıdır.
 func (v Veritabani) DuzenHatasi() error {
-	if v.Duzen == GocAcilista {
-		return nil
+	switch {
+	case v.Duzen != GocAcilista:
+		return v.RolHatasi()
+	case v.KipAyariYok:
+		return errors.New("uygulama açılışta göç koşmuyor")
 	}
-	return v.RolHatasi()
+	return v.KayitHatasi()
 }
 
 // rolAdi rol/db-rol.sh'taki kuralın aynısıdır: küçük ASCII harf, rakam, alt çizgi; ayrımın kendi eklerinden biriyle bitmez.
@@ -291,13 +342,28 @@ func rolAdi(ad string) bool {
 }
 
 var skynotify = Veritabani{
-	Ad: "skynotify", Duzen: GocAcilista, AracKilidi: "skynotify-backend migrations",
+	Ad: "skynotify", Duzen: GocAcilista, Kayit: KayitGolangMigrate, AracKilidi: "skynotify-backend migrations",
 	DokumTablolari: []string{"schema_migrations", "mail_queue", "mail_task_links"},
 	UygulamaRolu:   "skynotify", SahipRolu: "skynotify_owner", GocTablosu: "schema_migrations",
 	GocKomutu: []string{"./skynotify-backend", "migrate"},
 }
 
-// katalog: canlı kipte uygulanabilen tek ürün skymail-frontend. skynotify-backend ilk göçlü üründür ve kapalıdır.
+var core = Veritabani{
+	Ad: "core", Duzen: GocAcilista, Kayit: KayitSurumSatiri, AracKilidi: "core-backend migrations", KipYokken: "apply",
+	DokumTablolari: []string{"schema_migrations", "users", "account_deletion_requests"},
+	UygulamaRolu:   "core", SahipRolu: "core_owner", GocTablosu: "schema_migrations",
+	GocKomutu: []string{"./core-backend", "migrate"},
+}
+
+var hesapMerkezi = Veritabani{
+	Ad: "account_center", Duzen: GocAyriIs, Kayit: KayitDosyaAdi, AracKilidiSayisi: 781904214, KipAyariYok: true,
+	DokumTablolari: []string{"account_center_schema_migrations", "account_sessions"},
+	UygulamaRolu:   "account_center", SahipRolu: "account_center_owner", GocTablosu: "account_center_schema_migrations",
+	GocKomutu: []string{"node", "scripts/migrate.mjs"},
+}
+
+// katalog: canlı kipte uygulanabilen tek ürün skymail-frontend. Göçlü ürünler kapalıdır; account-center ancak veritabanının
+// rolleri ayrılınca yayınlanabilir, çünkü uygulaması açılışta göç koşmaz.
 //
 // Yayın kurtarma aracı bu tabloyu kaynaktan, satır satır okur: ürünlerin içine iç içe değişmez yazılmaz, araç yeni ürünü
 // tanımadan ürün eklenmez.
@@ -312,6 +378,21 @@ var katalog = []Urun{
 		Ad: "skynotify-backend", Ortam: OrtamProduction, Imaj: "ghcr.io/skylab-kulubu/skynotify-backend",
 		Uygulama: "sky-lab-production-skynotify-backend-bxopw7", Goc: true, Veritabani: skynotify,
 		Saglik: "https://api.yildizskylab.com/api/skynotify/ready", SaglikKod: 204,
+	},
+	{
+		Ad: "core-backend", Ortam: OrtamProduction, Imaj: "ghcr.io/skylab-kulubu/core-backend",
+		Uygulama: "sky-lab-production-core-8qn0in", Goc: true, Veritabani: core,
+		Saglik: "https://api.yildizskylab.com/v1/ready", SaglikKod: 204,
+	},
+	{
+		Ad: "account-center", Ortam: OrtamProduction, Imaj: "ghcr.io/skylab-kulubu/account-center",
+		Uygulama: "sky-lab-production-accountcenter-kxerqj", Goc: true, Veritabani: hesapMerkezi,
+		Saglik: "https://my.yildizskylab.com/api/health", SaglikKod: 200,
+	},
+	{
+		Ad: "skynotify-frontend", Ortam: OrtamProduction, Imaj: "ghcr.io/skylab-kulubu/skynotify-frontend",
+		Uygulama: "sky-lab-production-skynotify-frontend-z32ui5", Goc: false,
+		Saglik: "https://notify.yildizskylab.com/api/health", SaglikKod: 200, Isaretli: "https://notify.yildizskylab.com/login",
 	},
 }
 

@@ -109,6 +109,7 @@ yazılır: ağ hatası metni sunucunun yerel adresini taşıyabilir.
   ```json
   "gocler": {
     "production_son": "<production dalındaki son göç, 14 hane>",
+    "onceki": ["<14 hane>"],
     "yeni": [{"surum": "<14 hane>", "sha256": "<göç dosyası, 64>", "kilit": ["mail_queue"], "agir": true,
               "dogrulama": "SELECT CASE WHEN … THEN 1 ELSE 0 END;"}],
     "onceki_acilir": true,
@@ -118,6 +119,10 @@ yazılır: ağ hatası metni sunucunun yerel adresini taşıyabilir.
   }
   ```
 
+  Sürümün hane sayısı ürünün göç kaydından gelir: `core-backend` ve `skynotify-backend`te 14, `account-center`da 4. `onceki`
+  yalnız göç aracı uyguladığı her göçü ayrı satırda tutan üründe yazılır ve orada zorunludur (aşağıda "Göç kaydının üç
+  biçimi"): kaynaktaki eski göçlerin hepsi, sırayla; sonuncusu `taban`dır, yoksa `production_son`.
+
   `yeni`, kaynakta olup production dalında olmayan göçlerdir. `onceki_acilir`: production'daki imajın kendisinden yeni
   şemayla açıldığı kaynağından doğrulandı; yazılmamışsa geri alma metni bunu güvence olarak yazmaz.
 
@@ -126,15 +131,16 @@ yazılır: ağ hatası metni sunucunun yerel adresini taşıyabilir.
   sırada production dalının gerisinde ya da ilerisindedir. `arada`, son doğrulanmış yayından bu yana araya giren ve `yeni`de
   olmayan göçleri, `taban` onlardan önceki son göçü taşır. Göç kaydı `taban`da (yoksa `production_son`da) ya da `arada` ve
   `yeni`deki göçlerden birinde olmalıdır; yayın, kayıttan sonraki ve kaynakta olan göçleri uygular. Kayıt `kaynakta_yok`
-  işaretli bir göçteyken ondan yeni bir göç yayınlanamaz: göç aracı kaldığı yeri kaynakta bulamaz.
+  işaretli bir göçteyken ondan yeni bir göç yayınlanamaz: göç aracı kaldığı yeri kaynakta bulamaz. (Her göçü ayrı satırda
+  tutan araç kaldığı yeri aramaz, o üründe bu sınır yoktur.)
 
   Öbür alanlar her listede aynıdır. `kilit` dosyanın kilit başlığındaki tablolardır; yoksa ajan veritabanının tamamına
   bakar. `agir` göç, kilit kurallarından gerekçeyle muaf tutulmuş ya da o denetimden geçmemiştir. `yasak` bu yayında
   gitmemesi gereken göçlerdir. `dogrulama` göçün `<sürüm>.verify.sql` dosyasının metnidir ve zorunludur; blok yorum,
   ters bölü ve satır sonu ile sekme dışında denetim karakteri taşıyamaz.
 - Ürünün Dokploy uygulaması, imajı, sağlık adresi ve veritabanı plandan değil, ajanın gömülü kataloğundan gelir.
-  Katalogda canlı kipe açılabilen tek ürün `skymail-frontend`; ilk göçlü ürün `skynotify-backend` kapalıdır. Öbürleri
-  hatta girdikçe eklenir.
+  Katalogda canlı kipe açılabilen tek ürün `skymail-frontend`; göçsüz `skynotify-frontend` ile göçlü üç ürün
+  (`skynotify-backend`, `core-backend`, `account-center`) kapalıdır. Öbürleri hatta girdikçe eklenir.
 - Görev planı (`"tur": "gorev"`) yalnız bir `gorev` nesnesi taşır: `{"ad": "<görev>", "ozet": "<64 onaltılık>"}`. `ad`,
   `kaynak_commit`'teki `gorevler/<ad>/` dizini; `ozet`, oradaki iki dosyanın sha256'larının (`gorev.json`, sonra koşacak
   dosya; ham 32 bayt) art arda sha256'sıdır. Ne koşacağı planda yazmaz: ajan dosyaları kendisi alır, özet tutmazsa koşmaz.
@@ -147,9 +153,9 @@ uygulandığına bakar. Kapılar hazırlıkta ve ilk yazımdan hemen önce koşa
 | Kapı | Tutmazsa |
 |---|---|
 | Göç kaydı temiz ve planın bildiği sürümlerden birinde (`production_son`, `yeni`, varsa `taban` ve `arada`) | durur |
-| O sürüme kadar olan göçlerin doğrulama sorgusu 1, sonrakilerin 0; yasak göçlerin 0 | durur |
+| Kayda göre uygulanmış göçlerin doğrulama sorgusu 1, ötekilerin 0; yasak göçlerin 0 | durur |
 | Önceki imajın yeni şemayla açıldığı kaynağından doğrulanmış (`onceki_acilir`) | durur |
-| Göç kipi (`DATABASE_MIGRATIONS_MODE`) hem koşan serviste hem Dokploy kaydında `apply` | durur |
+| Göç kipi (`DATABASE_MIGRATIONS_MODE`) hem koşan serviste hem Dokploy kaydında `apply`; `core-backend`te yazılı olmaması da olur, uygulama onu `apply` sayar | durur |
 | Docker'ın diskinde ve dökümlerin diskinde en az 15 GB boş | durur |
 | Döküm alınabilir: `age` kurulu, alıcı dosyasında tek bir açık anahtar var | durur |
 | Beş dakikadan uzun açık işlem, göçün tablolarında ve göç kaydında beş saniyeden eski kilit, o an kurulan indeks yok | bekler |
@@ -164,18 +170,39 @@ yalnız ilk iki kapı koşar. Bozuk bir doğrulama sorgusu beklemekle düzelmez,
 Gölge kipte ortak kilit ajanda değildir ve bir okuma sihirbazın koşan göçünü bekletebilir: ajan her sorgudan önce kilidin
 boş olduğuna bakar, doluysa sorguyu göndermez.
 
-Göçü ayrı işte uygulanan üründe (bugün yok, aşağıda) dört kapı başkadır: göç kipi `off` olmalı ve bekleyen göç olmasa da
-bakılır; tahmini sürenin iki katı sağlık denetiminin payına değil göç işinin 15 dakikasına sığmalı; veritabanı rolleri
-ayrılmış düzende olmalı; koşan uygulamanın veritabanı adresi ve sertifikası göç işinin kullanabileceği biçimde olmalı.
+Göçü ayrı işte uygulanan üründe (bugün yalnız kapalı `account-center`, aşağıda) dört kapı başkadır: göç kipi `off` olmalı
+ve bekleyen göç olmasa da bakılır (`account-center`da böyle bir ayar yoktur, aranmaz); tahmini sürenin iki katı sağlık
+denetiminin payına değil göç işinin 15 dakikasına sığmalı; veritabanı rolleri ayrılmış düzende olmalı; koşan uygulamanın
+veritabanı adresi ve sertifikası göç işinin kullanabileceği biçimde olmalı.
 
 Dağıtımdan sonra kayıt planın son göçünde ve temiz olmalı, her göçün doğrulama sorgusu 1 vermeli, tamamlanmamış indeks
 kalmamalı. Göç yarıda kalırsa (kayıt "dirty", aracın kilidi boş) ajan sürenin dolmasını beklemeden durur.
 
+### Göç kaydının üç biçimi
+
+Kaydın biçimi, tablosu ve araç kilidi katalogdadır; ajan yalnız okur, kaydı hiçbir üründe değiştirmez.
+
+| Biçim | Ürün | Kayıt | Eksik eski göç | Düşen göç |
+|---|---|---|---|---|
+| `golang-migrate` | `skynotify-backend` | tek satır: son sürüm ve `dirty` | araç atlar | kayıt `dirty` kalır, onarılmadan imaj açılmaz |
+| `surum-satiri` | `core-backend` | göç başına satır, 14 haneli sürüm | araç uygular | kayda yazılmaz, sonraki açılışta baştan denenir |
+| `dosya-adi` | `account-center` | göç başına satır, dosya adı; sürüm ilk 4 hane | araç uygular | aynı |
+
+Göç başına satır tutan üründe kayıt küme olarak okunur: planın `onceki` göçlerinden biri kayıtta yoksa ya da planda olmayan
+bir göç kayıttaysa yayın durur; yeni göçler arasındaki boşluk durdurmaz, araç onu da uygular ve ajan bunu yazar. Tanınmayan
+tek bir satır bütün kaydı okunamaz yapar.
+
+Bu iki biçimde düşen göç kayda bakarak anlaşılmaz. Göçler başlamış (kilit tutulmuş, kayıt ilerlemiş ya da geçersiz indeks
+kalmış), kilit boş, göç eksik ve kayıt art arda üç okumada aynıysa ajan durur; hiçbir iz yoksa süre son emniyettir. Kayıt
+onarımı yoktur. Yarım kalan indeks, yeni imaj göçü yeniden denerken düşürülmez: bir deneme onu tamamlamış olabilir ve
+kayıtlı göç onu bir daha kurmaz. `core-backend` onu sonraki denemede kendisi temizler; önceki imaja dönüldüyse, hâlâ geçersiz
+olduğu görülünce elle düşürülür.
+
 ## Veritabanı rolleri
 
 Göçü ayrı işte uygulanan üründe (katalogda `ayri-is`) uygulama şemayı değiştiremez: `<uygulama>` grubu ve iki girişi yalnız
-okur ve yazar, her şeyin sahibi girişi kapalı `<uygulama>_owner` rolüdür. Bugün bu düzende ürün yok; öbür ürünlerde bu
-bölümün hiçbir şeyi koşmaz.
+okur ve yazar, her şeyin sahibi girişi kapalı `<uygulama>_owner` rolüdür. Bugün bu düzende yalnız `account-center` var ve
+kapalı: rolleri ayrılmadan yayınlanamaz. Öbür ürünlerde bu bölümün hiçbir şeyi koşmaz.
 
 - Katalogda üç ad daha zorunludur: uygulama rolü, sahip rolü, göç kayıt tablosu. Sahip rolü uygulama rolünün `_owner`
   adlısı değilse ajan veritabanına gitmez.
@@ -197,11 +224,13 @@ göç işi (en çok 15 dakika), kapat, rol denetimi. Açmanın bu sıradan başk
   Göç işi koşmazken açık kalmış girişi kapatır ve postayla bildirir. Göç kabı yaşıyorsa, ortak kilit başkasındaysa ya da
   durum okunamıyorsa bekler; 25 dakikayı geçen bekleme ve kapatılamayan giriş postayla bildirilir, aynı neden altı saatte bir
   yinelenir. Gölge kipte ve ürünün anahtarı kapalıyken ajan girişe dokunmaz: göç işi koşmuyorsa elle kapatılması gerektiğini
-  yazar.
+  yazar. O durumda sahip rolü daha hiç görülmediyse (roller ayrılmamış, veritabanı yok ya da ulaşılamıyor) bu bir hata
+  sayılmaz: bir kez yazılır, on dakikada bir en çok 15 saniye yeniden bakılır.
 
 **Göç işi.** Yayın kapıları geçince, dağıtımdan önce koşar. Bekleyen göç yoksa hiçbiri olmaz: imaj çekilmez, giriş açılmaz.
 
-1. Yeni imaj çekilir ve uygulamanın veritabanı adresine bakılır (giriş daha kapalıdır). Sonra öbür göç kapıları okunur.
+1. Yeni imaj çekilir ve uygulamanın veritabanı adresine bakılır (giriş daha kapalıdır). Çekme dakikalar sürebilir;
+   yayının bütün kapıları ondan sonra okunur.
 2. Dokploy imaj alanı eski özete sabitlenir. İş yarıda kalırsa araya giren bir dağıtım yeni imajı açmasın.
 3. Sahip girişi açılır, ürünün göç komutu (katalogda) yeni imajın `skylab-goc-<ürün>` adlı kabında koşar: koşan uygulama
    görevinin ağ alanında, salt okur dosya sistemiyle, yetkisiz. Adres kaba 0600 bir ortam dosyasıyla geçer, dosya kap açılınca
@@ -213,11 +242,11 @@ göç işi (en çok 15 dakika), kapat, rol denetimi. Açmanın bu sıradan başk
 
 | Olan | Sonuç |
 |---|---|
-| Komut hata verdi ya da 15 dakikada bitmedi, kayıt işten önceki sürümde ve temiz | hiçbir göç uygulanmadı: yayın baştan denenir, üç denemede durur |
+| Komut hata verdi ya da 15 dakikada bitmedi, kayıt işten önceki sürümde ve temiz | hiçbir göç uygulanmadı: yayın baştan denenir, üç denemede durur. Önceki imajın görevi o sırada yeniden başlıyorsa sağlıklı olması 2 dakika beklenir |
 | Kayıt yarıda (dirty), başka bir sürümde ya da okunamıyor; komut göç uygulayıp hata verdi; roller bozuk | durur, dağıtım istenmez, onarım adımları yazılır |
 | Ajan iş sürerken durdu ya da öldü | kap koşmayı sürdürür; açılan ajan aynı kabın bitmesini bekler, girişi kapatır. Sonuç yukarıdaki iki satırdaki gibidir; iş tutmuşsa ya da nasıl bittiği bilinmiyorsa yayın baştan denenir, uygulanmış göç yeniden koşmaz |
 | İş sürerken GHCR özeti ya da production dalı değişti | dağıtım istenmez; yayın baştan denenir ve ilk kapıda durur |
-| İş sürerken imaj alanını başkası değiştirdi, planda olmayan bir imaj koşmaya başladı ya da ürün okunamıyor | durur; alana yazmaz, dağıtım istemez, sıradaki işi silmez |
+| İş sürerken imaj alanını başkası değiştirdi, planda olmayan bir imaj koşmaya başladı; önceki imaj 2 dakikada sağlıklı olmadı ya da ürün okunamıyor | durur; başkasının yazdığı alana dokunmaz, dağıtım istemez, sıradaki işi silmez. Ajan bu denetim sırasında ölürse yeniden başlayınca aynısını yapar |
 | İş tuttu, dağıtım tutmadı | önceki imaj yeni şemayla açılabildiği için ajan kendiliğinden döner; ağır göç taşıyan yayında ve düzeltme yayınında dönmez |
 
 Kap ajanın birimine bağlı değildir (`docker run -d`, bitişi Docker API'sinden okunur). Bu yüzden birimin `KillMode` ya da
@@ -376,7 +405,11 @@ Toplu yayın kaydı için adımlar:
    yeniden denenir. Site kötü yanıt veriyorsa da öyle, ama en çok 5 dakika: imaj terfi etmiştir, tek bir yanlış yanıt
    yüzünden sunucuya yazılmadan kalmasın. Beş dakika aralıksız kötüyse ajan yazmadan durur.
 5. **Geri dönüş**: denetim tutmazsa ürün hazırlıkta koşan özete döner ve o da doğrulanır; yayın düşmüş sayılır. Araya
-   başka bir yayın girdiyse geri dönülmez. Yayının özeti önceden de koşuyorsa dönülecek yer yoktur; ajan durur. Göç
+   başka bir yayın girdiyse geri dönülmez: imaj alanında ajanın yazmadığı bir değer varsa üstüne yazılmaz, sıradaki
+   dağıtım da silinmez. Ajan kapalıyken ya da beklerken elle yapılmış yayın da böyle korunur: alan her yazımdan, dağıtım
+   isteğinden ve kuyruktan silmeden hemen önce yeniden okunur. Tek istisna `:production` etiketidir. Alan ilk yayından önce
+   de onu taşıdığı için ajanın kendi değeri sayılır: elle `:production` ile yapılan yayın bu yayın sanılır ve bazı
+   durumlarda eski özete döndürülür. Etiket zaten bu yayının imajını gösterir. Yayının özeti önceden de koşuyorsa dönülecek yer yoktur; ajan durur. Göç
    taşıyan yayında da durur (aşağıda). Veritabanı olan üründe planda göç olmaması yetmez: göç kaydı dönüşten hemen önce
    okunur, yayından önceki sürümde ve temiz değilse ajan dönmez. Görevler zaten eski özette ve sağlıklıysa, servis tanımı
    da o özete sabitse yalnız imaj alanı döner. Tanım hâlâ `:production` diyorsa (Swarm kendisi geri dönmüş ya da dağıtım düşmüş olabilir) eski özet
@@ -404,6 +437,9 @@ uygulama girerse sırada geçen süre yukarıdaki sürelerden sayılmaz. Sıra 5
 kaybederse ajan isteği kuyruktan siler, imaj alanını eski özete döndürür ve yayını sonra yeniden dener; koşan görevlere
 dokunulmamıştır, düşüş sayılmaz. Üç denemede başlamazsa durur. Geri dönüşte istek silinmez: sırası gelince eski imajı
 dağıtır ve sonuç metni bunu söyler.
+
+Dokploy sıradaki işin kimin olduğunu söylemez. Kuyruk 5 dakikadan uzun tıkalıyken aynı uygulama için imaj alanı
+değiştirilmeden istenen bir dağıtım, ajanın isteğiyle birlikte silinebilir. Ajan bir ürünü yayınlarken o ürün Dokploy'dan elle dağıtılmaz.
 
 **Önceki yayın geri alındıysa** GHCR `:production` düşen imajda, sunucu eski özette kalır. Sonraki yayın (düzeltme ya da
 geri alma) yine de çıkabilir; tutmazsa düşen imaja değil koşan özete dönülür.
@@ -670,7 +706,6 @@ yazar. GitHub'ın verdiği token'ın izinleri ya da depoları istenenden farklı
 - Göçü ayrı işte uygulanan üründe ajanın kendiliğinden dönmesi göçlerin yalnız genişlettiği varsayımına dayanır. Kilit
   kuralları tablo ve sütun düşürmeyi yakalar; işlev, görünüm, tetikleyici ya da kısıt düşürmeyi ve veri silmeyi yakalamaz.
   Önceki imajı çalışır bırakmak göçün yazarının ve incelemesinin işidir.
-- Göç kaydını bugün yalnız golang-migrate'in tek satırlık `schema_migrations` tablosundan okur.
 - Yoklama ile çalışır (webhook yok): sunucuya gelen bağlantı açılmaz.
 - Görev betiğinin adları çözebilmesi için sunucuda systemd-resolved'ın yerel çözücüsü (127.0.0.53) kullanılmalı; başka bir
   yerel çözücüye bağlanamaz, betik düşer.

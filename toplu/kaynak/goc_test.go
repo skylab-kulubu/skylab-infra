@@ -45,6 +45,31 @@ func dogrulamaMetni(s string) string {
 	return "SELECT CASE WHEN to_regclass('ornek_" + s + "') IS NOT NULL THEN 1 ELSE 0 END;\n"
 }
 
+// gocluOrnek bir göçlü ürünün deposunda dosyaların ve işlerin adlarıdır. goclu her ürün için aynı geçmişi bunlarla kurar.
+type gocluOrnek struct {
+	ad, dizin, ek, dogrulama, motor string // ek: ileri göç adının sürümden sonrası. dogrulama: <sürüm> yerinde.
+	belge, belgeMetni               string
+	surumler                        [3]string // Production'daki, birinci ve ikinci yeni göç.
+	akislar                         []ornekAkis
+}
+
+type ornekAkis struct {
+	ad, dosya string
+	isler     []string // "-" ile başlayan iş atlanmıştır.
+}
+
+var skynotifyOrnegi = gocluOrnek{ad: "skynotify-backend", dizin: gocDizin, ek: "_ornek.up.sql", dogrulama: "<sürüm>.verify.sql", motor: "golang-migrate",
+	belge:      "docs/database-migrations.md",
+	belgeMetni: "Veritabanı imajdan büyük ve kirli\n  değilse imaj hiçbir migration uygulamadan açılır.\n", // Cümle satır ortasında bölünmüş.
+	surumler:   [3]string{eskiGoc, birGoc, ikiGoc},
+	akislar: []ornekAkis{{"Checks", "checks.yml", []string{"gate"}}, {"GHCR", "ghcr.yml", []string{"imaj / kanit", "imaj / sandbox"}},
+		{"Migrations", "goc.yml", []string{"goc / denetim", "-sira"}}}}
+
+func (o gocluOrnek) goc(s string) string { return o.dizin + s + o.ek }
+func (o gocluOrnek) dogrulamaDosyasi(s string) string {
+	return o.dizin + strings.Replace(o.dogrulama, "<sürüm>", s, 1)
+}
+
 // gocluCommit bir dalın commit'idir. Production commit'i main'dekinin ağacını taşır.
 type gocluCommit struct {
 	ad, konu, govde, ebeveyn string
@@ -63,13 +88,15 @@ func (c gocluCommit) agac() string {
 // birinci, m3 ikinci göçü ekler. production: hattın dışında yapılmış tek yayın (m1).
 type goclu struct {
 	t                *testing.T
+	o                gocluOrnek
 	main, production []gocluCommit // Eskiden yeniye.
 	raporlar         map[string]map[string]any
-	kayitlar         map[int64]string // Koşu → ajanın yazdığı son durum.
-	ikinciDeneme     map[int64]string // Koşu → yeniden denemesinin kaydındaki durum.
-	baskaKayit       int              // Bu ürünün kayıtlarından yeni, başka yayınların kayıtları.
-	migrations       string           // Migrations koşusunun sonucu.
-	yapitlar         []map[string]any // Boşsa her commit'in tek raporu.
+	kayitlar         map[int64]string  // Koşu → ajanın yazdığı son durum.
+	ikinciDeneme     map[int64]string  // Koşu → yeniden denemesinin kaydındaki durum.
+	ekIs             map[string]string // Commit → main koşusunun ilk akışında fazladan duran iş.
+	baskaKayit       int               // Bu ürünün kayıtlarından yeni, başka yayınların kayıtları.
+	migrations       string            // Migrations koşusunun sonucu.
+	yapitlar         []map[string]any  // Boşsa her commit'in tek raporu.
 	kosan, etiketli  string
 	istekler         int
 	bozDosya         string
@@ -84,14 +111,18 @@ func yeniDosyalar(o map[string]string, ek ...string) map[string]string {
 	return d
 }
 
-func yeniGoclu(t *testing.T) *goclu {
-	belge := "Veritabanı imajdan büyük ve kirli\n  değilse imaj hiçbir migration uygulamadan açılır.\n" // Cümle satır ortasında bölünmüş.
-	m0 := map[string]string{"main.go": "0", "docs/database-migrations.md": belge, gocDizin + "embed.go": "package migrations",
-		gocYolu(eskiGoc): "SELECT 0;", gocDizin + eskiGoc + "_ornek.down.sql": "SELECT 1;"}
+func yeniGoclu(t *testing.T) *goclu { return yeniOrnek(t, skynotifyOrnegi) }
+
+func yeniOrnek(t *testing.T, o gocluOrnek) *goclu {
+	eski, bir, iki := o.surumler[0], o.surumler[1], o.surumler[2]
+	m0 := map[string]string{"main.go": "0", o.belge: o.belgeMetni, o.goc(eski): "SELECT 0;"}
+	if o.motor == "golang-migrate" {
+		m0[o.dizin+"embed.go"], m0[o.dizin+eski+"_ornek.down.sql"] = "package migrations", "SELECT 1;"
+	}
 	m1 := yeniDosyalar(m0, "main.go", "1")
-	m2 := yeniDosyalar(m1, gocYolu(birGoc), "ALTER TABLE mail_queue ADD COLUMN a int;", dogrulamaYolu(birGoc), dogrulamaMetni(birGoc))
-	m3 := yeniDosyalar(m2, gocYolu(ikiGoc), "CREATE INDEX CONCURRENTLY b ON mail_queue (a);", dogrulamaYolu(ikiGoc), dogrulamaMetni(ikiGoc))
-	g := &goclu{t: t, migrations: "success", etiketli: "goc-incelendi", raporlar: map[string]map[string]any{}, kayitlar: map[int64]string{}}
+	m2 := yeniDosyalar(m1, o.goc(bir), "ALTER TABLE mail_queue ADD COLUMN a int;", o.dogrulamaDosyasi(bir), dogrulamaMetni(bir))
+	m3 := yeniDosyalar(m2, o.goc(iki), "CREATE INDEX CONCURRENTLY b ON mail_queue (a);", o.dogrulamaDosyasi(iki), dogrulamaMetni(iki))
+	g := &goclu{t: t, o: o, migrations: "success", etiketli: "goc-incelendi", raporlar: map[string]map[string]any{}, kayitlar: map[int64]string{}}
 	for i, d := range []map[string]string{m0, m1, m2, m3} {
 		c := gocluCommit{ad: fmt.Sprintf("m%d", i), konu: fmt.Sprintf("feat: örnek %d (#%d)", i, 9+i), dosyalar: d}
 		if i > 0 {
@@ -117,7 +148,7 @@ func (g *goclu) commit(ad string) gocluCommit {
 func (g *goclu) yayinla(ne, kaynak, iz string) {
 	g.raporla()
 	c := gocluCommit{ad: fmt.Sprintf("p%d", len(g.production)+1), dosyalar: g.commit(kaynak).dosyalar,
-		konu:  fmt.Sprintf("%s: main (0000000) production'a — skynotify-backend #1 (toplu %s) (#%d)", ne, iz, 100+len(g.production)),
+		konu:  fmt.Sprintf("%s: main (0000000) production'a — %s #1 (toplu %s) (#%d)", ne, g.o.ad, iz, 100+len(g.production)),
 		govde: "Kaynak " + adSHA(kaynak) + ", ağaç " + g.commit(kaynak).agac() + "."}
 	if n := len(g.production); n > 0 {
 		c.ebeveyn = g.production[n-1].ad
@@ -137,19 +168,19 @@ func (g *goclu) raporla() {
 		}
 		liste := []any{}
 		for _, y := range slices.Sorted(maps.Keys(c.dosyalar)) {
-			s, ileri := strings.CutSuffix(strings.TrimPrefix(y, gocDizin), "_ornek.up.sql")
+			s, ileri := strings.CutSuffix(strings.TrimPrefix(y, g.o.dizin), g.o.ek)
 			if _, var_ := uretim[y]; var_ || !ileri {
 				continue
 			}
 			x := map[string]any{"surum": s, "dosya": y, "sha256": sha256Metin(c.dosyalar[y]), "kilit": []string{"mail_queue"}, "kilit_hatasi": nil,
 				"lint": map[string]any{"sonuc": "gecti", "ihlaller": []any{}, "istisnalar": []any{}, "istisna_hatalari": []any{}}, "dogrulama": nil, "pr_degisti": false}
-			if m, var_ := c.dosyalar[dogrulamaYolu(s)]; var_ {
-				x["dogrulama"] = map[string]any{"dosya": dogrulamaYolu(s), "sha256": sha256Metin(m), "sonuc": "gecti", "hata": nil}
+			if m, var_ := c.dosyalar[g.o.dogrulamaDosyasi(s)]; var_ {
+				x["dogrulama"] = map[string]any{"dosya": g.o.dogrulamaDosyasi(s), "sha256": sha256Metin(m), "sonuc": "gecti", "hata": nil}
 			}
 			liste = append(liste, x)
 		}
-		g.raporlar[c.ad] = map[string]any{"surum": 1, "depo": "skylab-kulubu/skynotify-backend", "olay": "push", "deneme": nil, "bas_sha": adSHA(c.ad),
-			"motor": "golang-migrate", "dizin": "db/migrations", "goc_listesi": liste, "sonuc": "gecti",
+		g.raporlar[c.ad] = map[string]any{"surum": 1, "depo": "skylab-kulubu/" + g.o.ad, "olay": "push", "deneme": nil, "bas_sha": adSHA(c.ad),
+			"motor": g.o.motor, "dizin": strings.TrimSuffix(g.o.dizin, "/"), "goc_listesi": liste, "sonuc": "gecti",
 			"degismezlik": map[string]any{"sonuc": "gecti", "hatalar": []any{}}, "sira": map[string]any{"sonuc": "gecti", "hatalar": []any{}}}
 	}
 }
@@ -192,7 +223,7 @@ func (g *goclu) RoundTrip(r *http.Request) (*http.Response, error) {
 		sayfa, _ := strconv.Atoi(r.URL.Query().Get("page"))
 		return g.platform(yol, sayfa)
 	}
-	yol, _ := strings.CutPrefix(r.URL.Path, "/repos/skylab-kulubu/skynotify-backend")
+	yol, _ := strings.CutPrefix(r.URL.Path, "/repos/skylab-kulubu/"+g.o.ad)
 	q := r.URL.Query()
 	parca := strings.Split(strings.TrimPrefix(yol, "/"), "/")
 	switch {
@@ -213,7 +244,7 @@ func (g *goclu) RoundTrip(r *http.Request) (*http.Response, error) {
 	case parca[0] == "git" && parca[1] == "trees":
 		for _, c := range slices.Concat(g.main, g.production) {
 			if c.agac() == parca[2] {
-				l := []any{map[string]any{"path": "db/migrations", "type": "tree", "sha": adSHA("dizin")}}
+				l := []any{map[string]any{"path": strings.TrimSuffix(g.o.dizin, "/"), "type": "tree", "sha": adSHA("dizin")}}
 				for _, y := range slices.Sorted(maps.Keys(c.dosyalar)) {
 					l = append(l, map[string]any{"path": y, "type": "blob", "sha": gitAdi("blob", c.dosyalar[y])})
 				}
@@ -304,7 +335,7 @@ func (g *goclu) pr(parca []string) (*http.Response, error) {
 		return yanit([]any{map[string]any{"sha": adSHA("pr"), "commit": map[string]any{"committer": map[string]any{"date": "2026-12-28T10:00:00Z"}}}})
 	}
 	return yanit(map[string]any{"number": i, "merge_commit_sha": adSHA(c.ad), "merged": true, "merged_by": map[string]any{"login": "ornekekip"},
-		"user": map[string]any{"login": "ornekekip"}, "base": map[string]any{"ref": "main", "repo": map[string]any{"full_name": "skylab-kulubu/skynotify-backend"}},
+		"user": map[string]any{"login": "ornekekip"}, "base": map[string]any{"ref": "main", "repo": map[string]any{"full_name": "skylab-kulubu/" + g.o.ad}},
 		"head": map[string]any{"sha": adSHA("pr")}, "labels": etiketler, "body": "", "changed_files": len(dosyalar)})
 }
 
@@ -318,29 +349,32 @@ func (g *goclu) kosular(sha string) (*http.Response, error) {
 			continue
 		}
 		i := int(c.ad[1] - '0')
-		for j, ad := range []string{"Checks", "GHCR", "Migrations"} {
+		for j, a := range g.o.akislar {
 			sonuc := "success"
-			if ad == "Migrations" {
+			if a.ad == "Migrations" {
 				if sonuc = g.migrations; sonuc == "" {
 					continue
 				}
 			}
-			l = append(l, map[string]any{"id": (i+1)*10 + j + 1, "run_number": i + 1, "run_attempt": 1, "name": ad,
-				"path":     ".github/workflows/" + map[string]string{"Checks": "checks", "GHCR": "ghcr", "Migrations": "goc"}[ad] + ".yml",
+			l = append(l, map[string]any{"id": (i+1)*10 + j + 1, "run_number": i + 1, "run_attempt": 1, "name": a.ad,
+				"path":     ".github/workflows/" + a.dosya,
 				"head_sha": sha, "head_branch": "main", "event": "push", "status": "completed", "conclusion": sonuc,
-				"repository": map[string]any{"full_name": "skylab-kulubu/skynotify-backend"}, "head_repository": map[string]any{"full_name": "skylab-kulubu/skynotify-backend"}})
+				"repository": map[string]any{"full_name": "skylab-kulubu/" + g.o.ad}, "head_repository": map[string]any{"full_name": "skylab-kulubu/" + g.o.ad}})
 		}
 	}
 	return yanit(map[string]any{"total_count": len(l), "workflow_runs": l})
 }
 
 func (g *goclu) isler(id string) (*http.Response, error) {
-	adlar := map[string][]string{"1": {"gate"}, "2": {"imaj / kanit", "imaj / sandbox"}, "3": {"goc / denetim", "sira"}}[id[len(id)-1:]]
 	l := []any{}
-	for i, ad := range adlar {
+	isler := slices.Clone(g.o.akislar[id[len(id)-1]-'1'].isler)
+	if ek := g.ekIs[g.kosununu(id)]; ek != "" && id[len(id)-1] == '1' {
+		isler = append(isler, ek)
+	}
+	for i, ad := range isler {
 		sonuc := "success"
-		if ad == "sira" {
-			sonuc = "skipped"
+		if kalan, atlandi := strings.CutPrefix(ad, "-"); atlandi {
+			ad, sonuc = kalan, "skipped"
 		}
 		l = append(l, map[string]any{"id": json.Number(fmt.Sprintf("%s%d", id, i)), "run_id": json.Number(id), "run_attempt": 1, "head_sha": adSHA(g.kosununu(id)),
 			"name": ad, "status": "completed", "conclusion": sonuc})
@@ -386,7 +420,12 @@ func (g *goclu) Ozet(_ context.Context, _, etiket string) (string, error) {
 	return "sha256:" + sha256Metin(etiket), nil
 }
 func (g *goclu) Dogrula(context.Context, string, string) error { return nil }
-func (g *goclu) Saglik(context.Context, string) (int, error)   { return http.StatusNoContent, nil }
+func (g *goclu) Saglik(_ context.Context, adres string) (int, error) {
+	if adres == "" {
+		g.t.Error("sandbox'ı olmayan ürünün sağlığı okundu")
+	}
+	return http.StatusNoContent, nil
+}
 func (g *goclu) Derleme(context.Context, string) (string, error) {
 	g.t.Error("derleme işareti olmayan ürünün sayfası okundu")
 	return "", errors.New("yok")
@@ -399,7 +438,8 @@ func gocluIstek(kaynak string) akis.Girdi {
 
 func (g *goclu) hazirla(i akis.Girdi) (akis.Cikti, *plan.Gocler, error) {
 	g.raporla()
-	u, _ := urun.Bul("skynotify-backend")
+	i.Urunler[0].Ad = g.o.ad
+	u, _ := urun.Bul(g.o.ad)
 	o := Yeni("deneme", u)
 	o.tasiyici, o.dis = g, g
 	c, err := akis.Hazirla(g.t.Context(), i, o)
@@ -655,7 +695,7 @@ func TestGocNedeniDogruIsiSoyler(t *testing.T) {
 			listesiz(g, "m2")
 			g.raporlar["m3"]["goc_listesi"] = g.raporlar["m3"]["goc_listesi"].([]any)[1:]
 		}, neden: "Göç " + birGoc + ": göç denetiminin raporunda yok. Göç production dalında olduğu için yeniden koşulan rapora girmez. " +
-			"Önce yarım kalan yayın tamamlanır (toplu/README.md, Yarıda kalan yayın)."},
+			"Bu yayın elle yapılır (toplu/README.md, Yarıda kalan yayın)."},
 		"geri alınmış yayının göçü raporlarda yok": {kaynak: "m2", boz: func(g *goclu) {
 			g.yayinla("Yayın", "m3", "900")
 			g.yayinla("Geri alma", "m1", "901")

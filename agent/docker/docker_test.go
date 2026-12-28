@@ -146,11 +146,15 @@ func TestOrtamdaMi(t *testing.T) {
 		`["XGOC=apply","GOC_2=apply"]`: false,
 	} {
 		i := sunucu(t, map[string]string{"/services/s": `{"Spec":{"TaskTemplate":{"ContainerSpec":{"Env":` + ortam + `}}}}`})
-		if v, err := i.OrtamdaMi(t.Context(), "s", "GOC", "apply"); err != nil || v != bek {
+		if v, err := i.OrtamdaMi(t.Context(), "s", "GOC", "apply", false); err != nil || v != bek {
 			t.Errorf("%s: %v %v", ortam, v, err)
 		}
+		// Yazılı değilken geçerli değeri istenen olan üründe yalnız başka bir değer yazılıysa tutmaz.
+		if v, err := i.OrtamdaMi(t.Context(), "s", "GOC", "apply", true); err != nil || v == strings.Contains(ortam, `"GOC=off"`) {
+			t.Errorf("%s, yokken: %v %v", ortam, v, err)
+		}
 	}
-	if _, err := sunucu(t, map[string]string{"/services/s": `{}`}).OrtamdaMi(t.Context(), "s", "GOC", "apply"); err == nil {
+	if _, err := sunucu(t, map[string]string{"/services/s": `{}`}).OrtamdaMi(t.Context(), "s", "GOC", "apply", true); err == nil {
 		t.Error("okunamayan servis tanımı")
 	}
 }

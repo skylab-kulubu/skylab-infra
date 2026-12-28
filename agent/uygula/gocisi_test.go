@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/skylab-kulubu/skylab-infra/agent/docker"
+	"github.com/skylab-kulubu/skylab-infra/agent/dokploy"
 	"github.com/skylab-kulubu/skylab-infra/agent/gocisi"
 	"github.com/skylab-kulubu/skylab-infra/agent/gunluk"
 	"github.com/skylab-kulubu/skylab-infra/agent/plan"
@@ -40,7 +42,7 @@ func (x *sahteIs) Hazirla(_ context.Context, _ politika.Urun, ozet string) error
 }
 
 func (x *sahteIs) bak(ne string) {
-	y, _, _ := x.d.k.YarimOku()
+	y, _, _ := x.d.yarimOku()
 	if x.d.yazdi(ne); y.Goc != gunluk.GocBasladi || y.Yon != gunluk.YonIleri {
 		x.d.t.Errorf("%s sırasında işaret %+v", ne, y)
 	}
@@ -363,7 +365,9 @@ func TestGocIsiAraya(t *testing.T) {
 		"imaj alanı değişmiş":             {alanDegis, nil, Yarim, alanYabanc, onceki, "imaj alanını başkası değiştirmiş"},
 		"imaj alanı etikete dönmüş":       {func(d *dunya) { d.alan = alanEtiket }, nil, Yarim, alanEtiket, onceki, "imaj alanını başkası değiştirmiş"},
 		"imaj alanına yeni özet yazılmış": {func(d *dunya) { d.alan = alanHedef }, nil, Yarim, alanHedef, onceki, "imaj alanını başkası değiştirmiş"},
-		"planda olmayan imaj koşuyor":     {func(d *dunya) { d.kosan, d.tanim = yabanc, alanYabanc }, nil, Yarim, alanOnceki, yabanc, "koşan görevler"},
+		"planda olmayan imaj koşuyor":     {func(d *dunya) { d.kosan, d.tanim = yabanc, alanYabanc }, nil, Yarim, alanOnceki, yabanc, "yayın öncesi özette değil"},
+		"servis yeni özete geçiyor":       {func(d *dunya) { d.tanim, d.swarm = alanHedef, "updating" }, hata("göç komutu 1 koduyla bitti"), Yarim, alanOnceki, onceki, "yayın öncesi özette değil"},
+		"önceki imaj sağlığını yitirmiş":  {func(d *dunya) { d.kotu, d.kotuluk = onceki, "sagliksiz" }, hata("göç komutu 1 koduyla bitti"), Yarim, alanOnceki, onceki, "görevleri sağlıklı değil"},
 		"kayıt defteri girişi eklenmiş":   {func(d *dunya) { d.kimlik = true }, nil, Baslamadi, alanOnceki, onceki, "kimliği dolu"},
 		"Dokploy okunamıyor":              {func(d *dunya) { d.hata["uygulama"] = errors.New("HTTP 502") }, nil, Yarim, alanOnceki, onceki, "en uzun süresi doldu"},
 		"iş tutmamış, alan değişmiş":      {alanDegis, hata("göç komutu 1 koduyla bitti"), Yarim, alanYabanc, onceki, "1 koduyla bitti; imaj alanını"},
@@ -394,7 +398,7 @@ func TestGocIsiAraya(t *testing.T) {
 				return
 			}
 			d.yazildi(t, sabitle+", göç işi")
-			if s.Donus != sunucu.DonusAraya || !strings.Contains(rapor.Ozet(d.satirlar), "ajan imaj alanının üstüne yazmadı") {
+			if s.Donus != sunucu.DonusAraya || !strings.Contains(rapor.Ozet(d.satirlar), "ajan başkasının yazdığı imaj alanının üstüne yazmadı") {
 				t.Errorf("dönüş %q\n%s", s.Donus, rapor.Ozet(d.satirlar))
 			}
 		})
@@ -410,6 +414,152 @@ func TestGocIsiAraya(t *testing.T) {
 		s, _ := d.kosPlan(u, p)
 		d.bek(s, Yarim, true, alanYabanc, onceki)
 		d.yazildi(t, sabitle+", göç işi, göç işini topla")
+	})
+}
+
+// Ajan iş sürerken ağı kesilen ya da yeniden başlayan önceki görevi araya giren yayın sanmaz: sağlıklı olmasını bekler.
+func TestGocIsiGorevYenidenBasliyor(t *testing.T) {
+	for ad, gorev := range map[string]docker.Gorev{
+		"başlıyor":      {Ozet: onceki, Saglik: "starting"},
+		"kabı açılmış":  {Saglik: "starting"},
+		"güncelleniyor": {Ozet: onceki, Saglik: "healthy"},
+	} {
+		t.Run(ad, func(t *testing.T) {
+			d := yeni(t)
+			u, p, x := ayriIs(d, yeniGoc)
+			var hazir time.Time
+			x.kos = func() error {
+				hazir = d.simdi.Add(90 * time.Second)
+				if ad == "güncelleniyor" { // gece sır yenilemesi: aynı özet yeniden dağıtılıyor
+					d.swarm = "updating"
+				}
+				return hata("göç komutu 1 koduyla bitti")
+			}
+			d.gorevler = func(ozet string) []docker.Gorev {
+				if d.simdi.Before(hazir) {
+					return []docker.Gorev{gorev}
+				}
+				d.swarm = "completed"
+				return []docker.Gorev{{Ozet: ozet, Saglik: "healthy"}}
+			}
+			s, _ := d.kosPlan(u, p)
+			d.bek(s, Baslamadi, false, alanOnceki, onceki)
+			d.yazildi(t, sabitle+", göç işi")
+			if d.simdi.Before(hazir) {
+				t.Error("beklenmedi")
+			}
+		})
+	}
+}
+
+// Ajan dağıtım istemeden bıraktığı yayını kapatırken ölür. Yeniden açılınca o arada yapılmış yayının üstüne yazmaz.
+func TestGocIsiVazgecerkenOlum(t *testing.T) {
+	alanYabanc := urun.Imaj + "@" + yabanc
+	// İş tutmamış, ajan önceki görevin sağlıklı olmasını beklerken ölmüş.
+	isTutmamis := func(d *dunya, x *sahteIs) {
+		saglik := "starting"
+		d.gorevler = func(ozet string) []docker.Gorev { return []docker.Gorev{{Ozet: ozet, Saglik: saglik}} }
+		x.kos = func() error {
+			d.olum = func() bool { saglik = "healthy"; return true }
+			return hata("göç komutu 1 koduyla bitti")
+		}
+	}
+	// Ajan yeni özeti alana yazmış, dağıtımı isteyemeden ölmüş.
+	alanYazilmis := func(d *dunya, _ *sahteIs) {
+		d.imajYaz = func() error {
+			if d.goc.kayit.Surum == yeniGoc {
+				d.alan = alanHedef
+				panic(oldu{})
+			}
+			return nil
+		}
+	}
+	for ad, tc := range map[string]struct {
+		olum        func(*dunya, *sahteIs)
+		arada       func(*dunya)
+		tur         Tur
+		alan, kosan string
+	}{
+		"iş tutmamış, araya giren yok":     {isTutmamis, nil, Baslamadi, alanOnceki, onceki},
+		"iş tutmamış, alan değişmiş":       {isTutmamis, func(d *dunya) { d.alan = alanYabanc }, Yarim, alanYabanc, onceki},
+		"iş tutmamış, başka yayın koşuyor": {isTutmamis, func(d *dunya) { d.alan, d.kosan, d.tanim = alanYabanc, yabanc, alanYabanc }, Yarim, alanYabanc, yabanc},
+		"alan yazılmış, araya giren yok":   {alanYazilmis, nil, Baslamadi, alanOnceki, onceki},
+		"alan yazılmış, alan değişmiş":     {alanYazilmis, func(d *dunya) { d.alan = alanYabanc }, Yarim, alanYabanc, onceki},
+		"alan yazılmış, başka yayın sürüyor": {alanYazilmis, func(d *dunya) {
+			d.alan, d.suren, d.bitis = alanYabanc, yabanc, d.simdi.Add(time.Hour)
+			d.kayitli = append(d.kayitli, dokploy.Dagitim{Durum: "running", Olusturma: damga(d.simdi)})
+		}, Yarim, alanYabanc, onceki},
+		"alan yazılmış, biri yeni özeti dağıtmış": {alanYazilmis, func(d *dunya) { d.kosan, d.tanim = hedef, alanHedef }, Yarim, alanHedef, hedef},
+	} {
+		t.Run(ad, func(t *testing.T) {
+			d := yeni(t)
+			u, p, x := ayriIs(d, yeniGoc)
+			tc.olum(d, x)
+			if _, oldu_ := d.kosPlan(u, p); !oldu_ {
+				t.Fatal("süreç ölmedi")
+			}
+			d.olum, d.imajYaz, x.kos, x.topla = nil, nil, nil, func() error { return belirsiz("göç kabı yok") }
+			if tc.arada != nil {
+				tc.arada(d)
+			}
+			d.bekleyen = append(d.bekleyen, d.simdi.Add(24*time.Hour)) // başkasının sıradaki işi
+			s, _ := d.kosPlan(u, p)
+			d.bek(s, tc.tur, tc.tur == Yarim, tc.alan, tc.kosan)
+			if len(d.bekleyen) != 1 || d.dagitimSayisi() != 0 {
+				t.Errorf("yazımlar %v", d.yazimlar)
+			}
+			if tc.tur == Yarim {
+				if s.Donus != sunucu.DonusAraya {
+					t.Errorf("dönüş %q", s.Donus)
+				}
+				return
+			}
+			d.bekleyen = nil
+			s, _ = d.kosPlan(u, p)
+			d.bek(s, Yayinda, false, alanHedef, hedef)
+		})
+	}
+}
+
+// İstenen dağıtımı Dokploy başlatmazsa yol göçsüz üründeki gibidir: sıradaki iş ajanındır, silinir.
+func TestGocIsiDagitimBaslamadi(t *testing.T) {
+	kayip := func(d *dunya) func() (bool, error) {
+		return func() (bool, error) { return false, errors.New("zaman aşımı") }
+	}
+	t.Run("istek hiç ulaşmamış", func(t *testing.T) {
+		d := yeni(t)
+		u, p, _ := ayriIs(d, yeniGoc)
+		d.dagit = kayip(d)
+		s, _ := d.kosPlan(u, p)
+		d.bek(s, Baslamadi, false, alanOnceki, onceki)
+		d.yazildi(t, gocVeYayin+", "+sabitle)
+		if !strings.Contains(s.Neden, "istek geri alındı") {
+			t.Errorf("neden %q", s.Neden)
+		}
+		d.dagit = nil
+		s, _ = d.kosPlan(u, p)
+		d.bek(s, Yayinda, false, alanHedef, hedef)
+	})
+	t.Run("istek ajan iptal ederken ölünce sıraya girmiş", func(t *testing.T) {
+		d := yeni(t)
+		u, p, _ := ayriIs(d, yeniGoc)
+		d.dagit = kayip(d)
+		d.imajYaz = func() error {
+			if d.dagitimSayisi() == 1 {
+				panic(oldu{})
+			}
+			return nil
+		}
+		if _, oldu_ := d.kosPlan(u, p); !oldu_ {
+			t.Fatal("süreç ölmedi")
+		}
+		if y, _, _ := d.k.YarimOku(); y.Yon != gunluk.YonIptal || y.Goc != gunluk.GocBitti {
+			t.Fatalf("işaret %+v", y)
+		}
+		d.imajYaz, d.yazimlar, d.bekleyen = nil, nil, []time.Time{d.simdi.Add(time.Hour)}
+		s, _ := d.kosPlan(u, p)
+		d.bek(s, Baslamadi, false, alanOnceki, onceki)
+		d.yazildi(t, "kuyruktan sil, "+sabitle)
 	})
 }
 

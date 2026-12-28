@@ -181,7 +181,7 @@ func Ayristir(ham []byte) (*Plan, error) {
 		if k.Goc && k.Veritabani.DuzenHatasi() != nil {
 			return nil, &Hata{Urun: true, Ileti: "ajan ürünün göç düzenini koşturamıyor"}
 		}
-		if err := u.Gocler.denetle(); err != nil {
+		if err := u.Gocler.denetle(k.Veritabani.Kayit); err != nil {
 			return nil, hata("%v", err)
 		}
 	}

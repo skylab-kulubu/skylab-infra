@@ -13,6 +13,9 @@ on:
         options:
           - skymail-frontend
           - skynotify-backend
+          - core-backend
+          - account-center
+          - skynotify-frontend
         required: true
       kaynak_sha:
         description: "Tam kaynak SHA (boşsa uygun son main commit'i)"
