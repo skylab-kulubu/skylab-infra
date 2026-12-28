@@ -311,7 +311,7 @@ Günlük `/var/lib/skylab-deployer/gunluk` altındadır (dizinler 0700, dosyalar
 <dağıtım>/geri-alma.txt    veritabanı olan üründe yarım kalan yayının elle izlenecek komutları
 <dağıtım>/elle-kurtarildi  kurtarma sihirbazının işareti: "tamamlandi" ya da "geri-donuldu"
 sahip/<tür>-<koşu>-<deneme>  bu onayın hangi kayda verildiği (içinde kayıt kimliği)
-ayar-plan/<koşu>-<deneme>.json  ajanın o ayar koşusu için hesapladığı planın özeti ve anı
+ayar-plan/<koşu>-<deneme>.json  ajanın o ayar koşusu için hesapladığı plan: özeti, anı, motor motor özetler, public satırlar
 ```
 
 - Kayıt önce geçici bir dizinde kurulur, onay O_EXCL bir dosyayla sahiplenilir, sonra dizin yerine taşınır: aynı onay
@@ -343,15 +343,17 @@ Hata postası yalnız platform sorumlusuna, bugünkü uyarı yolundan (`openbao-
 
 ## Canlı kip
 
-İki anahtar birlikte açılmadıkça ajan hiçbir şey yazmaz ve ikisi de varsayılan kapalıdır:
+Genel anahtar ve öbür ikisinden en az biri açılmadıkça ajan hiçbir şey yazmaz; üçü de varsayılan kapalıdır:
 
 - **Genel anahtar:** `-kip canli` (varsayılan `golge`).
 - **Ürün anahtarı:** `-canli-urunler <ad,ad>` (varsayılan boş). Yalnız katalogda `CanliOlabilir` olan ürün kabul edilir;
   bugün bir tane var: `skymail-frontend`.
+- **Ayar anahtarı:** `-canli-ayar` (varsayılan kapalı). Ajan ayar planını GitHub'a yazar ve onaylanan planı uygular
+  (aşağıda "Ayar değişikliği"). OpenTofu state'inin yedek hedefi (`-tofu-yedek-hedefi`) olmadan açılmaz.
 
 Eksik ya da çelişen ayarda ajan gölgeye düşmez, başlamaz. Planında anahtarı kapalı tek bir ürün bile olan yayın bütünüyle
 gölgede izlenir. Bir kaydın kipi alındığı anda günlüğe yazılır ve değişmez. Anahtar yayın sürerken kapatılırsa ajan o
-kayda dokunmaz; kayıt "sürüyor" kalır. Ayar, plan ve görev kayıtları canlı kipte de yalnız hesaplanır.
+kayda dokunmaz; kayıt "sürüyor" kalır. Görev kayıtları canlı kipte de yalnız doğrulanır.
 
 Toplu yayın kaydı için adımlar:
 
@@ -431,6 +433,28 @@ ajanın kendi kararı da buysa yazar. Düzeltme yayınında, aynı özetin yenid
 siteye yalnız dışarıdan bağlanılamadığında imaj alanına dokunulmaz. Önceki imajın yeni şemayla açıldığını yalnız plan bunu
 doğrulanmış olarak taşıyorsa söyler.
 
+### Ayar değişikliği
+
+Plan kaydında ajan bütün motorların planını hesaplar ve günlüğe yazar. Önce değişecek kaynakların satırlarını
+`skylab-deployer-plan` check run'ına, sonra tam özeti dağıtım durumuna yazar: onay ekranı özet gelince açılır, onaylayıcının
+bakacağı satırlar o anda yerindedir. Bir motor planlayamazsa, satırlar GitHub'a sığmazsa ya da bir saat boyunca yazılamazsa
+kayıt `failure` olur, onay istenmez.
+
+Onaydan sonra açılan ayar kaydında, her adım ortak kilit altında:
+
+1. **Karşılaştırma:** bütün motorlar yeniden planlar; biri onaylanandan farklıysa hiçbir şey yazılmaz. Yarım kalmış bir ürün
+   yayını varsa en çok bir saat beklenir.
+2. **Uygulama:** motorlar tek tek, sabit sırayla: RabbitMQ sandbox, RabbitMQ production, OpenTofu. Her biri uygulanmadan hemen
+   önce yeniden planlar ve özeti onaylananla karşılaştırılır. Planı boş olan motor da çağrılır: RabbitMQ sandbox'ı başarısını
+   orada kaydeder (production bu kaydı arar), OpenTofu state'ini orada yazar. Biri düşerse sonrakiler başlamaz.
+3. **Sonuç:** motor motor sonuç `skylab-deployer-ayar` check run'ındadır. İş durduysa posta gider.
+
+- **Duran motor.** Motor kendisinin gidermeyeceği bir fark görürse durur ve hiçbir şey yazmaz. Yalnız o motor atlanır, öbürleri
+  uygulanır; iş yine de KALDI ile biter. Onaya durmuş olarak sunulan motor, nedeni sonradan kalksa da uygulanmaz.
+- **Yarıda kalan uygulama sürdürülmez.** Motor hata verirse ya da ajan o sırada ölürse kayıt KALDI ile kapanır: kalan iş artık
+  onaylanan plan değildir. İş akışı yeniden koşturulur, yeni plan yeniden onaylanır. İki motorun arasında ya da kilit
+  beklerken ölen ajan ise kaldığı yerden sürer.
+
 ## Gölge kipte ne yapar
 
 Yayını sihirbaz yapar, ajan aynı yayını yanında izler ve sonucu sunucuda basar; çıktı sihirbazınkiyle karşılaştırılır.
@@ -503,21 +527,21 @@ Ayar planı ve ayar kayıtlarında ajan şunları yapar (`motor/tofu`, `icerik`)
    damgası, değişken değerleri, dış değişiklik raporu ve değişmeyen kaynakların değerleri atılır. Özet bunun
    sha256'sıdır. Public satırlar kaynak türü, adı, eylemi ve değişen özniteliklerin adlarıdır (değer ve count/for_each
    anahtarı yok); OpenTofu dışında değişmiş bir kaynağın satırı bunu söyler (plan o değişikliği geri alıyor olabilir).
-9. **Uygulama** (canlı kipte; bugün çağrılmaz): motor onaydan sonra planı kendisi yeniden hesaplar; özet onaylananla
+9. **Uygulama** (yalnız ayar anahtarı açıkken): motor onaydan sonra planı kendisi yeniden hesaplar; özet onaylananla
    aynı değilse hiçbir şey uygulamaz. Aynıysa o taze şifreli planı `tofu apply` ile uygular (OpenTofu, plandan sonra
    state değiştiyse reddeder). Uygulamadan önce planın kopyası (yenilenmiş canlı değerleri şifreli taşır) saklanır;
    uygulama düşerse OpenTofu'nun bütün hata çıktısı (kurtarma için basılan şifreli state dahil) ajan dizinine yazılır.
    Uygulamadan sonra plan boş olmalı. Yedekleyici verilen motor, şifreli state'i uygulama sonrasında
    kopyalar. Son yedek yoksa veya en az yedi günlükse başarılı bir planda da kopyayı yenileyebilir.
 
-**Gölge kipte uzak yedekleme kapalıdır.** Ajan motora yedekleyici vermez ve `-tofu-yedek-ayari` dosyasını
+**Ayar anahtarı kapalıyken uzak yedekleme de kapalıdır.** Ajan motora yedekleyici vermez ve `-tofu-yedek-ayari` dosyasını
 okumaz. `-tofu-yedek-hedefi` varsayılan olarak boştur. Dolu bir hedef, istemciler kurulmadan reddedilir.
 Bu kontrol `calis`, `bir-kez` ve `dokploy-olc` için `-tofu=false` verilse de geçerlidir.
 
 Plan özetinin iş akışına dönüşü (canlı kip): ajan plan kaydına `success` durumu yazar, açıklaması
 `plan <64 onaltılık özet>`; değişen kaynakların satırları check run'a gider. `ayar-uygula.yml` bu açıklamayı yalnız
-ajanın App'inin yazdığı durumdan okur ve onaydan sonra ayar kaydının `plan_sha256` alanına koyar. Gölge kipte özet
-yazılmaz; uygula işi koşmaz, onay istenmez.
+ajanın App'inin yazdığı durumdan okur ve onaydan sonra ayar kaydının `plan_sha256` alanına koyar. Ayar anahtarı kapalıyken
+özet yazılmaz; uygula işi koşmaz, onay istenmez.
 
 ### Dokploy sağlayıcısının salt okur ölçümü (`skylab-deployer dokploy-olc`)
 

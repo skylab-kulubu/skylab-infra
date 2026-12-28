@@ -18,12 +18,14 @@ import (
 	"github.com/skylab-kulubu/skylab-infra/agent/uygula"
 )
 
-// Canli, canlı kipin yazan parçalarıdır. Ajan'da nil ise ajan gölge kiptedir ve hiçbir şey yazmaz. İki anahtar vardır ve
-// ikisi de varsayılan kapalıdır: genel anahtar (Canli'nin kurulması, -kip canli) ve ürün anahtarı (Urunler).
+// Canli, canlı kipin yazan parçalarıdır. Ajan'da nil ise ajan gölge kiptedir ve hiçbir şey yazmaz. Üç anahtar vardır ve
+// hepsi varsayılan kapalıdır: genel anahtar (Canli'nin kurulması, -kip canli), ürün anahtarı (Urunler) ve ayar anahtarı.
 type Canli struct {
 	// Urunler production'a yazılmasına izin verilen ürünlerdir. Planında başka bir ürün olan yayın bütünüyle gölgede
 	// izlenir.
 	Urunler []string
+	// Ayar: ajan ayar planını GitHub'a yazar ve onaylanan planı uygular.
+	Ayar    bool
 	GitHub  Bildirim
 	Dokploy uygula.Dokploy
 	// Sureler ürünün yazım süreleridir (uygula.UrunSureleri).
@@ -45,6 +47,7 @@ type Bildirim interface {
 	DagitimDurumlari(ctx context.Context, id int64) ([]github.DagitimDurumu, error)
 	HazirlikTamamYaz(ctx context.Context, id int64) error
 	DurumYaz(ctx context.Context, id int64, durum string, s rapor.Satir) error
+	PlanOzetiYaz(ctx context.Context, id int64, ozet string) error
 	KontrolYaz(ctx context.Context, sha, ad string, basarili bool, baslik rapor.Satir, satirlar []rapor.Satir) error
 }
 
@@ -99,13 +102,7 @@ func (a *Ajan) surCanli(ctx context.Context, k *gunluk.Kayit, b gunluk.Bilgi) {
 	if a.Canli == nil || err == nil && !a.Canli.acik(p) {
 		// Anahtar yayın sürerken kapatıldı: ajan bu kayda dokunmaz. Kayıt "sürüyor" kalır; kurtarma sihirbazı onu görür,
 		// anahtar yeniden açılırsa ajan aynı yerden sürer.
-		if !a.susturulan[k.ID] {
-			if a.susturulan == nil {
-				a.susturulan = map[int64]bool{}
-			}
-			a.susturulan[k.ID] = true
-			a.yaz(k.ID, rapor.Yeni("sur", "", rapor.Bekle, "canlı kayıt; canlı kip kapalı olduğu için dokunulmadı"))
-		}
+		a.dokunma(k.ID)
 		return
 	}
 	_, bitti, serr := k.SonAdim(adimSonuc)
@@ -149,6 +146,18 @@ func (a *Ajan) surCanli(ctx context.Context, k *gunluk.Kayit, b gunluk.Bilgi) {
 		}
 	}
 	a.kapat(ctx, k, b)
+}
+
+// dokunma anahtarı kapatılmış canlı kaydı bir kez raporlar.
+func (a *Ajan) dokunma(id int64) {
+	if a.susturulan[id] {
+		return
+	}
+	if a.susturulan == nil {
+		a.susturulan = map[int64]bool{}
+	}
+	a.susturulan[id] = true
+	a.yaz(id, rapor.Yeni("sur", "", rapor.Bekle, "canlı kayıt; canlı kip kapalı olduğu için dokunulmadı"))
 }
 
 func elleMetni(sonuc string) string { return "elle kurtarıldı (" + sonuc + ")" }
@@ -592,7 +601,8 @@ func (a *Ajan) kapat(ctx context.Context, k *gunluk.Kayit, b gunluk.Bilgi) {
 		// Kurtarma sihirbazı işi bitirdi: tek bir durum yazılır, başka bildirim yok.
 		durum, basarili, neden = gunluk.DurumElleKurtarildi, elle == gunluk.KurtarmaTamamlandi, elleMetni(elle)
 	}
-	satir := rapor.Yeni("yayin", "", rapor.Kaldi, neden)
+	metin := turMetni(b.Tur)
+	satir := rapor.Yeni(metin.adim, "", rapor.Kaldi, neden)
 	ghDurum := "failure"
 	if basarili {
 		satir.Sonuc, ghDurum = rapor.Gecti, "success"
@@ -602,18 +612,24 @@ func (a *Ajan) kapat(ctx context.Context, k *gunluk.Kayit, b gunluk.Bilgi) {
 		if err != nil || github.TeslimOku(l).Kapandi {
 			return err
 		}
+		if b.Tur == politika.Plan && basarili && !elleMi {
+			return a.planOzetiYaz(ctx, k.ID, b)
+		}
 		return a.Canli.GitHub.DurumYaz(ctx, k.ID, ghDurum, satir)
 	})
 	if tamam && !elleMi {
 		ozet := gunlukOzeti(k)
-		tamam = a.birKez(ctx, k, "bildirim-kontrol", s.Zaman.Add(bildirimDenemes), func() error {
-			return a.Canli.GitHub.KontrolYaz(ctx, b.SHA, "skylab-deployer", basarili, satir, ozet)
+		if b.Tur == politika.Ayar {
+			ozet = a.motorOzeti(k, b)
+		}
+		tamam = a.birKez(ctx, k, adimKontrol, s.Zaman.Add(bildirimDenemes), func() error {
+			return a.Canli.GitHub.KontrolYaz(ctx, b.SHA, metin.kontrol, basarili, satir, ozet)
 		})
 		if !basarili && a.Canli.Uyari != nil {
 			posta := a.birKez(ctx, k, "bildirim-posta", s.Zaman.Add(bildirimDenemes), func() error {
 				c, iptal := context.WithTimeout(ctx, 2*time.Minute)
 				defer iptal()
-				return a.Canli.Uyari.Gonder(c, fmt.Sprintf("Production yayını durdu, kayıt %d", k.ID), append([]rapor.Satir{satir}, ozet...))
+				return a.Canli.Uyari.Gonder(c, fmt.Sprintf("%s, kayıt %d", metin.posta, k.ID), append([]rapor.Satir{satir}, ozet...))
 			})
 			tamam = tamam && posta
 		}

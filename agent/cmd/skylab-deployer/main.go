@@ -1,7 +1,7 @@
 // Komut skylab-deployer, production sunucusundaki yayın ajanıdır. Onaylayıcı GitHub'da bir yayını onaylayınca onaylı işi
 // GitHub'dan kendisi çeker; sunucuya gelen bir bağlantı açılmaz. Varsayılan gölge kiptir: doğrular, denetler ve
-// raporlar, hiçbir şeye yazmaz. Canlı kip iki anahtar ister: -kip canli ve -canli-urunler. Kurulum (systemd birimi,
-// OpenBao AppRole kimliği, Dokploy anahtarı) kurulum sihirbazıyla yapılır; ayrıntı agent/README.md.
+// raporlar, hiçbir şeye yazmaz. Canlı kip -kip canli ile birlikte -canli-urunler ya da -canli-ayar ister. Kurulum
+// (systemd birimi, OpenBao AppRole kimliği, Dokploy anahtarı) kurulum sihirbazıyla yapılır; ayrıntı agent/README.md.
 //
 // Kullanım:
 //
@@ -56,6 +56,7 @@ import (
 var surum = "dev"
 
 type ayar struct {
+	canliAyar                                                                                                    bool
 	kip, canliUrunler, gunluk, tamGunluk, baoAdresi, baoMount, appYolu, dokployYolu, dokployAlani, dokployAdresi string
 	aralik                                                                                                       time.Duration
 	yenidenDenetle                                                                                               bool
@@ -104,6 +105,7 @@ func komutSatiri(calistir func(context.Context, string, ayar, io.Writer) error) 
 	fs := flag.NewFlagSet(komut, flag.ExitOnError)
 	fs.StringVar(&a.kip, "kip", "golge", "çalışma kipi: golge (yazmaz) ya da canli")
 	fs.StringVar(&a.canliUrunler, "canli-urunler", "", "canlı kipte ajanın production'a yazabileceği ürünler (virgüllü)")
+	fs.BoolVar(&a.canliAyar, "canli-ayar", false, "canlı kipte ajan ayar planını GitHub'a yazar ve onaylanan planı uygular")
 	fs.StringVar(&a.gunluk, "gunluk", gunluk.VarsayilanKok, "günlük kökü")
 	fs.StringVar(&a.tamGunluk, "tam-gunluk", rapor.VarsayilanTamGunluk, "0600 tam günlük dizini")
 	fs.StringVar(&a.baoAdresi, "bao-adresi", "", "OpenBao adresi (iç ağ)")
@@ -117,8 +119,8 @@ func komutSatiri(calistir func(context.Context, string, ayar, io.Writer) error) 
 	fs.BoolVar(&a.tofu, "tofu", true, "OpenTofu ayar motorları (ayar planı kayıtlarında plan hesaplar)")
 	fs.StringVar(&a.tofuDizini, "tofu-dizini", "/var/lib/skylab-deployer/tofu", "OpenTofu araçları, state'ler ve çalışma dizinleri")
 	fs.StringVar(&a.icerikDizini, "icerik-dizini", "/var/lib/skylab-deployer/icerik", "onaylı commit içerikleri (salt okur açılır)")
-	fs.StringVar(&a.tofuYedekHedefi, "tofu-yedek-hedefi", "", "gölge kipte boş olmalı, uzak yedekleme kapalı")
-	fs.StringVar(&a.tofuYedekAyari, "tofu-yedek-ayari", "/etc/skylab-db-backup/rclone.conf", "rclone ayar dosyası (gölge kipte okunmaz)")
+	fs.StringVar(&a.tofuYedekHedefi, "tofu-yedek-hedefi", "", "state'in şifreli kopyasının rclone hedefi; yalnız -canli-ayar ile verilir")
+	fs.StringVar(&a.tofuYedekAyari, "tofu-yedek-ayari", "/etc/skylab-db-backup/rclone.conf", "rclone ayar dosyası (yalnız -canli-ayar ile okunur)")
 	fs.BoolVar(&a.tofuYalitim, "tofu-yalitim", true, "OpenTofu'yu root olmayan, ağı yalnız 127.0.0.1'e açık geçici systemd biriminde koş")
 	fs.StringVar(&a.tofuKullanici, "tofu-kullanici", "skylab-tofu", "OpenTofu'nun koştuğu sistem kullanıcısı (yalıtımda)")
 	fs.StringVar(&a.olcumRaporu, "olcum-raporu", "/var/lib/skylab-deployer/olcum/dokploy-olc.json", "ölçüm raporu (0600 JSON; dokploy-olc)")
@@ -164,13 +166,11 @@ func urunler(fazla []string, cikti, hata io.Writer) int {
 }
 
 func calistir(ctx context.Context, komut string, a ayar, cikti io.Writer) error {
-	canliUrunler, err := kipDenetle(komut, a.kip, a.canliUrunler)
+	canliUrunler, err := kipDenetle(komut, a)
 	if err != nil {
 		return err
 	}
-	if a.tofuYedekHedefi != "" {
-		return errors.New("gölge kipte -tofu-yedek-hedefi boş olmalı")
-	}
+	canli := a.kip == "canli"
 	if a.baoAdresi == "" {
 		return errors.New("-bao-adresi gerekli")
 	}
@@ -200,12 +200,13 @@ func calistir(ctx context.Context, komut string, a ayar, cikti io.Writer) error 
 	}
 	clear(appKaydi)
 	uyg := &github.Uygulama{Kimlik: kimlik, Depolar: []string{politika.Depo}, Izinler: github.GolgeIzinleri()}
-	if canliUrunler != nil {
+	if canli {
 		uyg.Izinler = github.CanliIzinleri()
 	}
 	gh := &github.Istemci{Jeton: uyg, Sahip: politika.Sahip, Depo: politika.Depo}
 
-	rmq, err := rabbitmqMotorlari(a, func(f string, x ...any) { _ = tam.Yaz(f, x...) })
+	kapilar := kilit.Kapilar{Birimler: kilit.Systemd{}}
+	rmq, err := rabbitmqMotorlari(a, kapilar, func(f string, x ...any) { _ = tam.Yaz(f, x...) })
 	if err != nil {
 		return err
 	}
@@ -230,7 +231,11 @@ func calistir(ctx context.Context, komut string, a ayar, cikti io.Writer) error 
 			}
 			calistirici = tofu.Systemd{Kullanici: a.tofuKullanici, Sarmalayici: kendi, Gizle: gizle, Araclar: kurucu.Dizin}
 		}
-		// Planla eski bir yedeği tazeleyebilir. Gölge motora yedekleyici verilmez.
+		// Planla eski bir yedeği tazeleyebilir: uygulamayan ajanın motoruna yedekleyici verilmez.
+		var yedek tofu.Yedekleyici
+		if a.canliAyar {
+			yedek = tofu.Rclone{Ayar: a.tofuYedekAyari, Hedef: a.tofuYedekHedefi}
+		}
 		for _, k := range sabitler.Kokler {
 			motorlar = append(motorlar, &tofu.Motor{
 				Kok:              k,
@@ -242,6 +247,7 @@ func calistir(ctx context.Context, komut string, a ayar, cikti io.Writer) error 
 				DokployAdresi:    dp.Taban,
 				Dokploy:          dp.Anahtar,
 				YerelDegiskenler: a.tofuYerelDegiskenler,
+				Yedek:            yedek,
 				Calistirici:      calistirici,
 				Gunluk:           func(f string, x ...any) { _ = tam.Yaz(f, x...) },
 			})
@@ -255,7 +261,7 @@ func calistir(ctx context.Context, komut string, a ayar, cikti io.Writer) error 
 		GitHub:      gh,
 		Dogrulayici: &kayit.Dogrulayici{GitHub: gh, Gunluk: g, AjanSurumu: surum},
 		Gunluk:      g,
-		Kapilar:     kilit.Kapilar{Birimler: kilit.Systemd{}},
+		Kapilar:     kapilar,
 		OrtakKilit:  kilit.OrtakKilit,
 		ProcLocks:   kilit.ProcLocks,
 		Dokploy:     dp,
@@ -276,11 +282,14 @@ func calistir(ctx context.Context, komut string, a ayar, cikti io.Writer) error 
 		YenidenDenetle: a.yenidenDenetle,
 	}
 	basladi := "gölge kipte başladı (yazım yok)"
-	if canliUrunler != nil {
-		ag.Canli = &ajan.Canli{Urunler: canliUrunler, GitHub: gh, Dokploy: dp, Sureler: uygula.UrunSureleri,
+	if canli {
+		ag.Canli = &ajan.Canli{Urunler: canliUrunler, Ayar: a.canliAyar, GitHub: gh, Dokploy: dp, Sureler: uygula.UrunSureleri,
 			Uyari: rapor.RotatorUyarisi{}, Dokum: dokum, SahipDosyasi: kilit.SahipDosyasi, Bekleme: kilit.VarsayilanBekleme(),
 			GocIsi: gocIsi}
-		basladi = "canlı kipte başladı (yazılabilen ürünler: " + strings.Join(canliUrunler, ", ") + ")"
+		if a.canliAyar {
+			canliUrunler = append(canliUrunler, "ayarlar")
+		}
+		basladi = "canlı kipte başladı (yazılabilenler: " + strings.Join(canliUrunler, ", ") + ")"
 	}
 	fmt.Fprintf(cikti, "skylab-deployer %s %s\n", surum, basladi)
 	_ = tam.Yaz("sürüm %s %s", surum, basladi)
@@ -293,11 +302,11 @@ func calistir(ctx context.Context, komut string, a ayar, cikti io.Writer) error 
 	return ag.Calis(ctx, a.aralik)
 }
 
-// kipDenetle iki anahtarı birlikte okur. Gölgede nil, canlıda ajanın yazabileceği ürünler döner. Belirsiz ya da eksik bir
-// ayar gölgeye düşmez, ajan başlamaz: hangi kipte koştuğu her zaman açık olsun.
-func kipDenetle(komut, kip, urunler string) ([]string, error) {
+// kipDenetle anahtarları birlikte okur; ajanın yazabileceği ürünler döner. Belirsiz ya da eksik bir ayar gölgeye düşmez,
+// ajan başlamaz: hangi kipte koştuğu her zaman açık olsun.
+func kipDenetle(komut string, a ayar) ([]string, error) {
 	var l []string
-	for _, ad := range strings.Split(urunler, ",") {
+	for _, ad := range strings.Split(a.canliUrunler, ",") {
 		if ad = strings.TrimSpace(ad); ad == "" {
 			continue
 		}
@@ -309,16 +318,20 @@ func kipDenetle(komut, kip, urunler string) ([]string, error) {
 		}
 	}
 	switch {
-	case kip == "golge" && len(l) == 0:
-		return nil, nil
-	case kip == "golge":
-		return nil, errors.New("-canli-urunler yalnız -kip canli ile verilir; gölge kipte ajan hiçbir ürüne yazmaz")
-	case kip != "canli":
+	case a.kip == "golge" && (len(l) > 0 || a.canliAyar):
+		return nil, errors.New("-canli-urunler ve -canli-ayar yalnız -kip canli ile verilir; gölge kipte ajan hiçbir şeye yazmaz")
+	case a.kip != "golge" && a.kip != "canli":
 		return nil, errors.New("-kip golge ya da canli olmalı")
-	case komut == "dokploy-olc":
+	case a.kip == "canli" && komut == "dokploy-olc":
 		return nil, errors.New("ölçüm yalnız gölge kipte koşar")
-	case len(l) == 0:
-		return nil, errors.New("-kip canli için -canli-urunler gerekli; ürün yoksa gölge kip kullanılır")
+	case a.kip == "canli" && len(l) == 0 && !a.canliAyar:
+		return nil, errors.New("-kip canli için -canli-urunler ya da -canli-ayar gerekli; ikisi de yoksa gölge kip kullanılır")
+	case a.canliAyar && !a.tofu:
+		return nil, errors.New("-canli-ayar, -tofu kapalıyken çalışmaz")
+	case a.canliAyar && !tofu.HedefGecerli(a.tofuYedekHedefi):
+		return nil, errors.New("-canli-ayar için geçerli bir -tofu-yedek-hedefi gerekli")
+	case !a.canliAyar && a.tofuYedekHedefi != "":
+		return nil, errors.New("-tofu-yedek-hedefi yalnız -canli-ayar ile verilir")
 	}
 	return l, nil
 }

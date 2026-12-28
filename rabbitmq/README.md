@@ -5,7 +5,7 @@ yazıp nereden okuyacağı. Hedeflenen akış OpenTofu ayarlarınınkiyle aynıd
 onaydan sonra önce sandbox'a, sonra production'a uygular.
 
 **Bugün hiçbir broker'a uygulanmıyor.** Tanımlar canlıdakiyle aynıdır ama canlıyı hâlâ sihirbaz değiştirir. Motor
-(`agent/motor/rabbitmq`) yazılı ve kapalıdır: ajan onu yalnız `-rabbitmq` seçeneğiyle ve yalnız plan için kullanır.
+(`agent/motor/rabbitmq`) yazılı ve kapalıdır: ajan onu yalnız `-rabbitmq` seçeneğiyle kullanır.
 
 | Dosya | İçeriği |
 |---|---|
@@ -84,9 +84,9 @@ Broker'ın yönetim kullanıcıları (servis olmayan girişler) depoya yazılmaz
 Sırayla:
 
 1. İki ortamda da `rabbitmq-plan` farksız bitmeli.
-2. Ajan `-rabbitmq sandbox,production` ile başlatılır; ayar planı RabbitMQ'yu da kapsar.
-3. `ayar-uygula.yml` `rabbitmq/**` değişikliğinde de koşar.
-4. Ajan onaydan sonra motorların `Uygula`'sını çağırır (bugün ayar uygulaması yok): sırayla, önce sandbox; planı boş olan
-   motorda da, çünkü production sandbox'ın kaydını arar; biri düşerse sonrakine geçmeden. Yazmadan duran motor
-   (`Durdu`, `ErrDurdu`) atlanır ve sonucu KALDI yazılır. Motorun `Yaz` ve `Kapi` alanları o zaman verilir.
-5. Sandbox'ta bir deneme kuyruğu eklenip silinerek bütün akış bir kez denenir.
+2. Ajan `-rabbitmq sandbox,production` ile başlatılır; ayar planı RabbitMQ'yu da kapsar. Uygulama ajanın ayar anahtarını bekler
+   ([agent/README.md](../agent/README.md), "Ayar değişikliği").
+3. Sandbox'ta bir deneme kuyruğu eklenip silinerek bütün akış bir kez denenir.
+
+Broker okunamazsa plan bir bütün olarak çıkmaz; OpenTofu'nunki de beklemiş olur. Beklemeyecek bir ayar değişikliği varsa ajan
+`-rabbitmq` olmadan yeniden başlatılır ve iş akışı yeniden koşturulur; broker düzelince seçenek geri konur.

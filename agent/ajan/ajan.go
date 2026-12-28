@@ -5,7 +5,8 @@
 // Varsayılan gölge kiptir: ajan sunucuya, Dokploy'a ya da GitHub'a hiçbir şey yazmaz. Sihirbaz yayını yaparken ajan aynı
 // yayını izler; hazırlık ve doğrulama denetimlerini koşar ve sonucunu sunucuda basar, böylece sihirbazın çıktısıyla
 // karşılaştırılabilir. Yazan adımlar ("uygula") günlüğe "gölge kip: yazılmadı" diye geçer. Canlı kip (canli.go) iki
-// anahtarla açılır ve yalnız toplu yayını uygular; ayar, plan ve görev kayıtları her durumda gölgededir.
+// anahtarla açılır ve toplu yayını uygular; ayar değişikliğinin planı ve uygulanması ayrı bir anahtar ister (ayar.go).
+// Görev kayıtları her durumda gölgededir.
 package ajan
 
 import (
@@ -14,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/skylab-kulubu/skylab-infra/agent/adim"
@@ -136,7 +138,7 @@ func (a *Ajan) al(ctx context.Context, d github.Dagitim) bool {
 	v, err := a.Dogrulayici.Dogrula(ctx, d)
 	b := gunluk.Bilgi{ID: d.ID, Tur: v.Kural.Tur, Ortam: d.Ortam, Kosu: v.Yuk.Kosu, Deneme: v.Yuk.Deneme, SHA: d.SHA,
 		PlanSHA256: v.Yuk.PlanSHA256, Kip: gunluk.KipGolge}
-	if err == nil && v.Kural.Tur == politika.Toplu && a.Canli.acik(v.Plan) {
+	if err == nil && (v.Kural.Tur == politika.Toplu && a.Canli.acik(v.Plan) || a.Canli.ayarAcik(v.Kural.Tur)) {
 		b.Kip = gunluk.KipCanli
 	}
 	switch n, red := kayit.RetNedeni(err); {
@@ -161,7 +163,7 @@ func (a *Ajan) al(ctx context.Context, d github.Dagitim) bool {
 	}
 	a.yaz(d.ID, rapor.Yeni("dogrula", "", rapor.Gecti, fmt.Sprintf("%s kaydı onaylı (koşu %d, deneme %d)", v.Kural.Tur, v.Yuk.Kosu, v.Yuk.Deneme)))
 	if b.Kip == gunluk.KipCanli {
-		a.yaz(d.ID, rapor.Yeni("dogrula", "", rapor.Bilgi, "canlı kip: bu yayını ajan uygular"))
+		a.yaz(d.ID, rapor.Yeni("dogrula", "", rapor.Bilgi, "canlı kip: bu kaydı ajan uygular"))
 	}
 	_ = k.AdimYaz("dogrula", gunluk.SonucGecti, "kayıt onaylı")
 	a.Sur(ctx, k)
@@ -196,7 +198,11 @@ func (a *Ajan) Sur(ctx context.Context, k *gunluk.Kayit) {
 		return
 	}
 	if b.Kip == gunluk.KipCanli {
-		a.surCanli(ctx, k, b)
+		if b.Tur == politika.Toplu {
+			a.surCanli(ctx, k, b)
+		} else {
+			a.surAyar(ctx, k, b)
+		}
 		return
 	}
 	adimlar, err := a.adimlar(k, b)
@@ -245,7 +251,8 @@ func (a *Ajan) adimlar(k *gunluk.Kayit, b gunluk.Bilgi) ([]adim.Adim, error) {
 	case politika.Plan:
 		return []adim.Adim{a.planAdimi(k.ID, b)}, nil
 	case politika.Ayar:
-		return []adim.Adim{a.kapiAdimi(k.ID, b.Alindi.Add(time.Hour)), a.yenidenPlanAdimi(k.ID, b), a.ayarUygulaAdimi(b)}, nil
+		return []adim.Adim{a.kapiAdimi(k.ID, b.Alindi.Add(time.Hour)), a.yenidenPlanAdimi(k.ID, b),
+			{Ad: "uygula", Yazar: true, Kos: golgeUygulanmaz, Kanit: func(context.Context) (bool, error) { return false, nil }}}, nil
 	case politika.Gorev:
 		return []adim.Adim{{Ad: "gorev", Kos: func(context.Context) (string, error) {
 			a.yaz(k.ID, rapor.Yeni("gorev", "", rapor.Bilgi, "tek seferlik görev türü bilet 25 ile gelir; kayıt doğrulandı"))
@@ -253,6 +260,10 @@ func (a *Ajan) adimlar(k *gunluk.Kayit, b gunluk.Bilgi) ([]adim.Adim, error) {
 		}}}, nil
 	}
 	return nil, fmt.Errorf("bilinmeyen tür")
+}
+
+func golgeUygulanmaz(context.Context) (string, error) {
+	return "", errors.New("gölge kayıt uygulanmaz")
 }
 
 // kapiAdimi: ortak kilit, çakışma kapıları ve Dokploy'a ulaşım. Gölge kipte ajan beklemez ve kilidi almaz; canlı kipte
@@ -303,9 +314,7 @@ func (a *Ajan) topluAdimlari(k *gunluk.Kayit, p *plan.Plan) []adim.Adim {
 				return "hazırlık geçti", nil
 			}},
 			adim.Adim{Ad: "uygula-" + u.Ad, Yazar: true,
-				Kos: func(context.Context) (string, error) {
-					return "", errors.New("gölge kayıt uygulanmaz")
-				},
+				Kos:   golgeUygulanmaz,
 				Kanit: func(ctx context.Context) (bool, error) { return a.Denetci.HedefteMi(ctx, u, pu) }},
 			adim.Adim{Ad: "dogrulama-" + u.Ad, Kos: func(ctx context.Context) (string, error) {
 				// Gölge kipte dağıtımı sihirbaz yapar: koşan görevler hedef özete geçene dek beklenir.
@@ -348,13 +357,13 @@ func (a *Ajan) topluAdimlari(k *gunluk.Kayit, p *plan.Plan) []adim.Adim {
 	return adimlar
 }
 
-// planAdimi ayar değişikliğinin planını bütün motorlarla hesaplar ve özetini günlüğe yazar (onay ekranındaki özet bu
-// olur; canlı kipte dağıtım durumuna da yazılır).
+// planAdimi ayar değişikliğinin planını bütün motorlarla hesaplar; özetini, motor motor özetleri ve satırlarını günlüğe
+// yazar. Canlı kipte onaylayıcının gördüğü günlükteki bu plandır.
 func (a *Ajan) planAdimi(id int64, b gunluk.Bilgi) adim.Adim {
 	return adim.Adim{Ad: "plan", Kos: func(ctx context.Context) (string, error) {
 		if len(a.Motorlar) == 0 {
 			a.yaz(id, rapor.Yeni("plan", "", rapor.Kaldi, "kayıtlı ayar motoru yok; motorlar sonraki biletlerle gelir"))
-			return "motor yok", errors.New("motor yok")
+			return "motor yok", &durma{"kayıtlı ayar motoru yok"}
 		}
 		g, err := a.girdi(ctx, id, b, "plan")
 		if err != nil {
@@ -362,17 +371,29 @@ func (a *Ajan) planAdimi(id int64, b gunluk.Bilgi) adim.Adim {
 		}
 		planlar, err := motor.HepsiniPlanla(ctx, a.Motorlar, g)
 		if err != nil {
-			a.tam("[%d] plan: %v", id, err)
-			a.yaz(id, rapor.Yeni("plan", "", rapor.Kaldi, "bir motor planlayamadı"))
+			return "", a.planlanamadi(id, "plan", err)
+		}
+		kayit := gunluk.AyarPlanKaydi{Ozet: motor.BirlesikOzet(planlar)}
+		kayit.Satirlar = planSatirlari(planlar, kayit.Ozet)
+		if b.Kip == gunluk.KipCanli && len(rapor.Ozet(kayit.Satirlar)) > enBuyukOzet {
+			return "", &durma{"plan GitHub'da gösterilemeyecek kadar uzun; değişiklik bölünmeli"}
+		}
+		for _, p := range planlar {
+			kayit.Motorlar = append(kayit.Motorlar, gunluk.MotorPlani{Motor: p.Motor, Ozet: p.Ozet(), Durdu: p.Durdu})
+		}
+		if err := a.Gunluk.AyarPlaniYaz(b.Kosu, b.Deneme, kayit); err != nil && !errors.Is(err, gunluk.ErrIslenmis) {
 			return "", err
 		}
-		ozet := motor.BirlesikOzet(planlar)
-		if err := a.Gunluk.AyarPlaniYaz(b.Kosu, b.Deneme, ozet); err != nil && !errors.Is(err, gunluk.ErrIslenmis) {
-			return "", err
-		}
-		a.yaz(id, planSatirlari(planlar, ozet)...)
-		return "plan " + rapor.KisaOzet(ozet), nil
+		a.yaz(id, kayit.Satirlar...)
+		return "plan " + rapor.KisaOzet(kayit.Ozet), nil
 	}}
+}
+
+func (a *Ajan) planlanamadi(id int64, adimAdi string, err error) error {
+	const neden = "bir motor planlayamadı"
+	a.tam("[%d] %s: %v", id, adimAdi, err)
+	a.yaz(id, rapor.Yeni(adimAdi, "", rapor.Kaldi, neden))
+	return &durma{neden}
 }
 
 // girdi motorların girdisini hazırlar: onaylı commit'in içeriği sunucuya alınır. GitHub'a o an ulaşılamıyorsa kayıt
@@ -388,27 +409,31 @@ func (a *Ajan) girdi(ctx context.Context, id int64, b gunluk.Bilgi, adimAdi stri
 		if !errors.Is(err, icerik.ErrArsiv) && a.simdi().Before(b.Alindi.Add(time.Hour)) {
 			return g, &adim.Bekle{Neden: "onaylı commit'in içeriği alınamadı; yeniden denenecek"}
 		}
-		a.yaz(id, rapor.Yeni(adimAdi, "", rapor.Kaldi, "onaylı commit'in içeriği alınamadı ya da kurallara uymuyor"))
-		return g, errors.New("içerik")
+		const neden = "onaylı commit'in içeriği alınamadı ya da kurallara uymuyor"
+		a.yaz(id, rapor.Yeni(adimAdi, "", rapor.Kaldi, neden))
+		return g, &durma{neden}
 	}
 	g.Dizin = d
 	return g, nil
 }
 
 func planSatirlari(planlar []motor.Plan, ozet string) []rapor.Satir {
-	degisen := 0
+	degisen, durdu := 0, ""
 	var satirlar []rapor.Satir
 	for _, p := range planlar {
-		if !p.Bos {
+		if p.Durdu {
+			durdu += p.Motor + " durdu, uygulanmaz; "
+		} else if !p.Bos {
 			degisen++
 		}
 		satirlar = append(satirlar, p.Satirlar...)
 	}
 	return append(satirlar, rapor.Yeni("plan", "", rapor.Gecti,
-		fmt.Sprintf("%d motor, %d motorda değişiklik; plan özeti %s", len(planlar), degisen, rapor.KisaOzet(ozet))))
+		fmt.Sprintf("%d motor, %d motorda değişiklik; %splan özeti %s", len(planlar), degisen, durdu, rapor.KisaOzet(ozet))))
 }
 
-// yenidenPlanAdimi onaydan sonra planı yeniden hesaplar: onaylananla aynı değilse uygulanmaz (canlı arada değişti).
+// yenidenPlanAdimi onaydan sonra planı yeniden hesaplar: onaylananla aynı değilse uygulanmaz (canlı arada değişti). Durmuş
+// motor zaten uygulanmaz; durma nedeninin değişmesi öbür motorların onayını düşürmez.
 func (a *Ajan) yenidenPlanAdimi(id int64, b gunluk.Bilgi) adim.Adim {
 	return adim.Adim{Ad: "yeniden-plan", Kos: func(ctx context.Context) (string, error) {
 		g, err := a.girdi(ctx, id, b, "yeniden-plan")
@@ -417,40 +442,34 @@ func (a *Ajan) yenidenPlanAdimi(id int64, b gunluk.Bilgi) adim.Adim {
 		}
 		planlar, err := motor.HepsiniPlanla(ctx, a.Motorlar, g)
 		if err != nil {
-			a.tam("[%d] yeniden plan: %v", id, err)
-			a.yaz(id, rapor.Yeni("yeniden-plan", "", rapor.Kaldi, "bir motor planlayamadı"))
+			return "", a.planlanamadi(id, "yeniden-plan", err)
+		}
+		onayli, err := a.onaylananPlan(id, b)
+		if err != nil {
 			return "", err
 		}
-		if motor.BirlesikOzet(planlar) != b.PlanSHA256 {
-			a.yaz(id, rapor.Yeni("yeniden-plan", "", rapor.Kaldi, "plan onaylanandan farklı; canlı arada değişti, yeni onay gerekir"))
-			return "plan farklı", errors.New("plan farklı")
+		ayni, duran := onayli.Ozet == b.PlanSHA256 && len(onayli.Motorlar) == len(planlar), []string{}
+		for _, p := range planlar {
+			onayi, durdu := motorOnayi(onayli, p)
+			ayni = ayni && onayi
+			if durdu {
+				duran = append(duran, p.Motor)
+			}
 		}
-		a.yaz(id, rapor.Yeni("yeniden-plan", "", rapor.Gecti, "plan onaylananla aynı; canlı kipte uygulanırdı"))
+		if !ayni {
+			a.yaz(id, rapor.Yeni("yeniden-plan", "", rapor.Kaldi, planFarkli))
+			return "plan farklı", &durma{planFarkli}
+		}
+		metin := "plan onaylananla aynı"
+		if b.Kip != gunluk.KipCanli {
+			metin += "; canlı kipte uygulanırdı"
+		}
+		if len(duran) > 0 {
+			metin += "; durduğu için uygulanmaz: " + strings.Join(duran, ", ")
+		}
+		a.yaz(id, rapor.Yeni("yeniden-plan", "", rapor.Gecti, metin))
 		return "plan aynı", nil
 	}}
-}
-
-func (a *Ajan) ayarUygulaAdimi(b gunluk.Bilgi) adim.Adim {
-	return adim.Adim{Ad: "uygula", Yazar: true,
-		Kos: func(context.Context) (string, error) {
-			return "", errors.New("ayar uygulaması bu sürümde yok")
-		},
-		Kanit: func(ctx context.Context) (bool, error) {
-			g, err := a.girdi(ctx, b.ID, b, "uygula")
-			if err != nil {
-				return false, err
-			}
-			planlar, err := motor.HepsiniPlanla(ctx, a.Motorlar, g)
-			if err != nil {
-				return false, err
-			}
-			for _, p := range planlar {
-				if !p.Bos {
-					return false, nil
-				}
-			}
-			return true, nil
-		}}
 }
 
 // SonraKos zamanı gelmiş sonra denetimlerini koşar. Denetim okuyamazsa (koşul henüz yok ya da ulaşılamadı) bir gün

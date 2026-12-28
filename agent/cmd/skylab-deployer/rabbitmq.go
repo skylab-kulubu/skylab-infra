@@ -12,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/skylab-kulubu/skylab-infra/agent/kilit"
 	"github.com/skylab-kulubu/skylab-infra/agent/motor"
 	"github.com/skylab-kulubu/skylab-infra/agent/motor/rabbitmq"
 )
@@ -19,9 +20,8 @@ import (
 // rabbitmqYonetim broker'ın yönetim kullanıcılarının adlarıdır; depo herkese açık olduğu için yalnız sunucuda durur.
 const rabbitmqYonetim = "/etc/skylab-infra/rabbitmq-yerel.json"
 
-// rabbitmqMotorlari -rabbitmq ile verilen ortamların motorlarıdır; sandbox hep önce gelir. Hepsi yalnız planlar: yazmayı açan
-// bir seçenek yoktur.
-func rabbitmqMotorlari(a ayar, gunluk func(string, ...any)) ([]motor.Motor, error) {
+// rabbitmqMotorlari -rabbitmq ile verilen ortamların motorlarıdır; sandbox hep önce gelir. -canli-ayar yokken yalnız planlarlar.
+func rabbitmqMotorlari(a ayar, kapilar kilit.Kapilar, gunluk func(string, ...any)) ([]motor.Motor, error) {
 	if a.rabbitmq == "" {
 		return nil, nil
 	}
@@ -35,6 +35,14 @@ func rabbitmqMotorlari(a ayar, gunluk func(string, ...any)) ([]motor.Motor, erro
 			istenen = slices.Delete(istenen, i, i+1)
 			m := rabbitmq.Yeni(o)
 			m.Durum, m.YonetimDosyasi, m.Gunluk = filepath.Join(filepath.Dir(a.gunluk), "rabbitmq"), rabbitmqYonetim, gunluk
+			if a.canliAyar {
+				m.Yaz, m.Kapi = true, func(ctx context.Context) error {
+					if k := kapilar.Denetle(ctx); k.Bekle {
+						return errors.New(strings.Join(k.Nedenler, "; "))
+					}
+					return nil
+				}
+			}
 			l = append(l, m)
 		}
 	}
