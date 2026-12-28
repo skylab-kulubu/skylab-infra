@@ -107,9 +107,11 @@ func (m *Motor) Drift(ctx context.Context, g motor.Girdi) (motor.Plan, error) {
 	return p, nil
 }
 
-// komut ansible/README.md'deki sözleşmenin komutudur; Ansible geçici dosyalarını ev'de açar.
+// komut ansible/README.md'deki sözleşmenin komutudur. Modüllerin geçici dizini ayrıca verilir: Ansible onu HOME'dan değil,
+// parola dosyasındaki ev dizininden türetir, o da ajanın biriminde kapalıdır.
 func (m *Motor) komut(ev string) []string {
 	return []string{"env", "-i", "PATH=/usr/bin:/bin", "LC_ALL=C.UTF-8", "HOME=" + ev, "ANSIBLE_HOME=" + ev,
+		"ANSIBLE_REMOTE_TMP=" + filepath.Join(ev, "tmp"),
 		"ANSIBLE_COLLECTIONS_PATH=" + filepath.Join(m.Kurulum, "koleksiyonlar"),
 		filepath.Join(m.Kurulum, "venv/bin/ansible-playbook"), "--check", "--diff", "sunucu.yml"}
 }

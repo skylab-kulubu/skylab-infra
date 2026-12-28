@@ -110,6 +110,7 @@ func TestDrift(t *testing.T) {
 		t.Errorf("geçici dizin %q kaldı: %v", ev, err)
 	}
 	bek := []string{"env", "-i", "PATH=/usr/bin:/bin", "LC_ALL=C.UTF-8", "HOME=" + ev, "ANSIBLE_HOME=" + ev,
+		"ANSIBLE_REMOTE_TMP=" + ev + "/tmp",
 		"ANSIBLE_COLLECTIONS_PATH=" + m.Kurulum + "/koleksiyonlar", m.Kurulum + "/venv/bin/ansible-playbook", "--check", "--diff", "sunucu.yml"}
 	if k.dizin != filepath.Join(depo, "ansible") || !slices.Equal(k.komut, bek) {
 		t.Errorf("%s: %q", k.dizin, k.komut)
@@ -210,14 +211,28 @@ func TestCalistir(t *testing.T) {
 		t.Errorf("%q %q %v", c, h, err)
 	}
 	// Ansible'ın işçisi gibi: çocuk kendi oturumundadır, sinyali ona ana süreç iletir.
-	ctx, iptal := context.WithTimeout(t.Context(), 500*time.Millisecond)
+	ctx, iptal := context.WithCancel(t.Context())
 	defer iptal()
-	const ana = `perl -MPOSIX -e 'setsid() > 0 or die; $|=1; print "$$\n"; exec "sleep", "60"' & trap "kill $!" TERM; wait; wait`
-	bas := time.Now()
-	c, _, err = calistir(ctx, d, []string{"env", "-i", "PATH=/usr/bin:/bin", "sh", "-c", ana})
-	isci, cozum := strconv.Atoi(strings.TrimSpace(string(c)))
-	if err == nil || cozum != nil || time.Since(bas) > 8*time.Second {
-		t.Fatalf("%q %v %s", c, err, time.Since(bas))
+	const ana = `perl -MPOSIX -e 'setsid() > 0 or die; open F, ">", "no.yeni"; print F $$; close F; rename "no.yeni", "no"; exec "sleep", "60"' &
+		trap "kill $!" TERM; wait; wait`
+	bitti := make(chan error, 1)
+	go func() {
+		_, _, err := calistir(ctx, d, []string{"env", "-i", "PATH=/usr/bin:/bin", "sh", "-c", ana})
+		bitti <- err
+	}()
+	var no []byte
+	for son := time.Now().Add(30 * time.Second); no == nil; time.Sleep(10 * time.Millisecond) {
+		if no, _ = os.ReadFile(filepath.Join(d, "no")); time.Now().After(son) {
+			t.Fatal("işçi açılmadı")
+		}
+	}
+	isci, err := strconv.Atoi(string(no))
+	if err != nil {
+		t.Fatal(err)
+	}
+	iptal()
+	if <-bitti == nil {
+		t.Error("yarıda kesilen koşu hatasız döndü")
 	}
 	for son := time.Now().Add(5 * time.Second); syscall.Kill(isci, 0) == nil; time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(son) {

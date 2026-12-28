@@ -76,13 +76,13 @@ ileride yazılacak uygulama şunlara uyar:
 
   ```sh
   ev=$(mktemp -d)
-  env -i PATH=/usr/bin:/bin LC_ALL=C.UTF-8 HOME="$ev" ANSIBLE_HOME="$ev" \
+  env -i PATH=/usr/bin:/bin LC_ALL=C.UTF-8 HOME="$ev" ANSIBLE_HOME="$ev" ANSIBLE_REMOTE_TMP="$ev/tmp" \
     ANSIBLE_COLLECTIONS_PATH=/var/lib/skylab-deployer/ansible/koleksiyonlar \
     /var/lib/skylab-deployer/ansible/venv/bin/ansible-playbook --check --diff sunucu.yml
   ```
 
-  `HOME` gerekir: Ansible geçici dosyalarını orada açar ve ajanın biriminde root'un ev dizini kapalıdır. Dizin her koşuda
-  ayrıdır ve sonunda silinir; yarıda kesilen koşunun dosyalarında depo dışı değer kalabilir. Uygularken `--check` kalkar.
+  Geçici dosyaların hepsi `$ev` altındadır, çünkü ajanın biriminde root'un ev dizini kapalıdır. `ANSIBLE_REMOTE_TMP` ayrıca
+  verilir: modüllerin geçici dizini `HOME`'u izlemez. Dizin her koşuda ayrıdır ve sonunda silinir; yarıda kesilen koşunun dosyalarında depo dışı değer kalabilir. Uygularken `--check` kalkar.
   Başka bağımsız değişken ya da ortam değişkeni verilmez.
 - **Süre dolunca** ana sürece SIGTERM gönderilir, SIGKILL değil: Ansible'ın işçileri kendi oturumlarında koşar ve sinyali
   onlara ana süreç iletir.

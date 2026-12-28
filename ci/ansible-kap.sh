@@ -39,7 +39,7 @@ kap() { docker exec "$SUNUCU" "$@"; }
 oyna() {
   local cikti=$d/$1.json; shift
   docker exec -w "$OYUN" "$SUNUCU" env -i PATH=/usr/bin:/bin LC_ALL=C.UTF-8 HOME="$KURULUM/ev" \
-    ANSIBLE_HOME="$KURULUM/ev" ANSIBLE_COLLECTIONS_PATH="$KURULUM/koleksiyonlar" \
+    ANSIBLE_HOME="$KURULUM/ev" ANSIBLE_REMOTE_TMP="$KURULUM/ev/tmp" ANSIBLE_COLLECTIONS_PATH="$KURULUM/koleksiyonlar" \
     "$KURULUM/venv/bin/ansible-playbook" "$@" --diff sunucu.yml >"$cikti" 2>"$cikti.hata"
 }
 ileti() { jq -r '.plays[].tasks[].hosts.sunucu | select(.failed) | (., (.results // [])[]) | .msg // empty' "$d/$1.json"; }
