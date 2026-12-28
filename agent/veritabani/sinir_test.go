@@ -39,7 +39,7 @@ func kaynak(t *testing.T) map[string]string {
 var surecBaslatan = []string{
 	"gocisi/gocisi.go",
 	"kilit/cakisma.go",
-	"motor/tofu/calistir.go", "motor/tofu/systemd.go", "motor/tofu/yedek.go",
+	"motor/rabbitmq/broker.go", "motor/tofu/calistir.go", "motor/tofu/systemd.go", "motor/tofu/yedek.go",
 	"rapor/tam.go",
 	"veritabani/dokum.go", "veritabani/veritabani.go",
 }
