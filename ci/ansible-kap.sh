@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# ansible/ rollerini boş bir Ubuntu kabında dener (yalnız CI; gerçek sunucuya dokunmaz):
-#   1. Depo dışı değer dosyası yokken oyun durur.
+# ansible/ rollerini systemd'li boş bir Ubuntu kabında dener (yalnız CI; gerçek sunucuya dokunmaz):
+#   1. Depo dışı değer dosyası yokken ya da betik envanterdeki sürüm değilken oyun durur.
 #   2. Denetim kipi fark gösterir ama hiçbir şey yazmaz; iki koşunun planı aynıdır.
 #   3. Uygulama, ardından denetim kipi: 0 değişiklik.
+#      Zamanlayıcılar açıktır, servisler koşar, elle değiştirilen zamanlayıcı geri düzelir.
 #   4. Depo dışı değerler hiçbir çıktıda görünmez.
 #   5. Çıkan dosyaları gerçek Traefik yükler; ön-istek cevapları ortamına uyar.
-#   6. Dizinde boş bölümlü bir dosya varken oyun durur (Traefik o durumda bütün dinamik dosyaları bırakır).
+#   6. Bütün birim şablonları systemd-analyze verify'dan geçer.
+#   7. Dizinde boş bölümlü bir dosya varken oyun durur (Traefik o durumda bütün dinamik dosyaları bırakır).
 # Kullanım: ci/ansible-kap.sh
 set -euo pipefail
 export LC_ALL=C.UTF-8
@@ -15,6 +17,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 UBUNTU=ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
 TRAEFIK=traefik:v3.8.2@sha256:941d9c397e4e3a22376d0c7d188c441375f42ff6314330a67ab9ea5a21c32968
 DINAMIK=/etc/dokploy/traefik/dynamic
+ZAMANLAYICILAR=(erisim-kaydi erisim-kaydi-bekci imaj-tarama traefik-bekci)
 SUNUCU=ansible-deneme-$$
 VEKIL=traefik-deneme-$$
 d=$(mktemp -d)
@@ -29,7 +32,7 @@ kap() { docker exec "$SUNUCU" "$@"; }
 # oyna ÇIKTI [bağımsız değişken…]: oyunu kapta koşar.
 oyna() {
   local cikti=$d/$1.json; shift
-  docker exec -w /depo/ansible -e LC_ALL=C.UTF-8 -e ANSIBLE_COLLECTIONS_PATH=/opt/ansible/koleksiyonlar "$SUNUCU" \
+  docker exec -w "$OYUN" -e LC_ALL=C.UTF-8 -e ANSIBLE_COLLECTIONS_PATH=/opt/ansible/koleksiyonlar "$SUNUCU" \
     /opt/ansible/venv/bin/ansible-playbook --diff "$@" sunucu.yml >"$cikti" 2>"$cikti.hata"
 }
 basarili() { local ad=$1; oyna "$@" || { jq -r '.. | .msg? // empty' "$d/$ad.json" >&2 || true; cat "$d/$ad.json.hata" >&2; dur "$ad: oyun başarısız"; }; }
@@ -40,22 +43,45 @@ sade() {
     | {gorev: .task.name, sonuc: (.hosts.sunucu | walk(if type == "object" then del(.after_header, .before_header) else . end))}]' "$d/$1.json"
 }
 
-docker run -d --name "$SUNUCU" -v "$PWD:/depo:ro" "$UBUNTU" sleep infinity >/dev/null
-kap sh -c 'export DEBIAN_FRONTEND=noninteractive; apt-get -qq update && apt-get -qq install -y --no-install-recommends python3 python3-venv git ca-certificates' >/dev/null 2>&1 \
-  || dur 'kaba paket kurulamadı'
+# systemd PID 1 olmalı; paketler kurulduktan sonra init'e geçilir.
+docker run -d --name "$SUNUCU" --privileged --cgroupns=private --tmpfs /run --tmpfs /run/lock -v "$PWD:/depo:ro" "$UBUNTU" sh -c '
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get -qq update && apt-get -qq install -y --no-install-recommends systemd systemd-sysv tzdata python3 python3-venv git ca-certificates \
+    && exec /sbin/init' >/dev/null
+hazir=''
+for _ in {1..90}; do
+  hazir=$(kap systemctl is-system-running 2>/dev/null || true)
+  [[ $hazir != running && $hazir != degraded ]] || break
+  sleep 2
+done
+[[ $hazir == running || $hazir == degraded ]] || { docker logs "$SUNUCU" 2>&1 | tail -20 >&2; dur "kapta systemd açılmadı: $hazir"; }
 kap /depo/ci/ansible.sh kur /opt/ansible
 kap mkdir -p "$DINAMIK"
 
+OYUN=/depo/ansible
 ! oyna degersiz --check || dur 'depo dışı değer dosyası yokken oyun durmadı'
 tamam 'depo dışı değer dosyası olmadan durur'
 
 kap install -d -m 0700 /etc/skylab-infra/ansible
 kap install -m 0600 /depo/ansible/deneme/depo-disi.yml /etc/skylab-infra/ansible/depo-disi.yml
 
+# Betikler depoda değildir; kapta yerlerine boş birer betik konur. Envanterdeki özet tutmadığı için oyun önce durmalı.
+kap sh -c 'for a in erisim-kaydi imaj-tarama traefik-bekci erasure-alarm retention-alarm skynotify-mask-alarm; do
+  printf "#!/bin/sh\nexit 0\n" >/usr/local/sbin/skylab-$a && chmod 0755 /usr/local/sbin/skylab-$a; done'
+! oyna betik --check || dur 'betik envanterdeki sürüm değilken oyun durmadı'
+jq -r '.. | .msg? // empty' "$d/betik.json" | grep -qF 'envanterdeki sürüm değil' || dur 'duruş nedeni betik değil'
+tamam 'betik envanterdeki sürüm değilse durur'
+
+# Sonrası için özetler boş betiğinkiyle değiştirilir (yalnız kaptaki kopyada).
+ozet=$(kap sha256sum /usr/local/sbin/skylab-traefik-bekci | cut -d' ' -f1)
+OYUN=/opt/oyun
+kap cp -r /depo/ansible "$OYUN"
+kap sed -i -E "s/^( +ozet: ).*/\\1$ozet/" "$OYUN/envanter/group_vars/all/birimler.yml"
+
 basarili denetim1 --check
 basarili denetim2 --check
 (( $(degisen denetim1) > 0 )) || dur 'boş sistemde fark görünmedi'
-[[ -z $(kap ls -A "$DINAMIK") ]] || dur 'denetim kipi dosya yazdı'
+[[ -z $(kap ls -A "$DINAMIK") && -z $(kap find /etc/systemd/system -name 'skylab-*') ]] || dur 'denetim kipi dosya yazdı'
 diff <(sade denetim1) <(sade denetim2) >&2 || dur 'aynı durumda iki plan farklı'
 tamam "denetim kipi $(degisen denetim1) fark gösterir, dosya yazmaz, iki koşu aynı"
 
@@ -63,6 +89,26 @@ basarili uygulama
 basarili denetim3 --check
 [[ $(degisen denetim3) == 0 ]] || { sade denetim3 >&2; dur 'uygulamadan sonra fark kaldı'; }
 tamam 'uygulamadan sonra denetim kipi 0 değişiklik'
+
+for z in "${ZAMANLAYICILAR[@]}"; do
+  kap systemctl is-enabled --quiet "skylab-$z.timer" || dur "skylab-$z.timer açılışta başlamıyor"
+  kap systemctl is-active --quiet "skylab-$z.timer" || dur "skylab-$z.timer çalışmıyor"
+  kap systemctl start "skylab-$z.service" || { kap systemctl status --no-pager "skylab-$z.service" >&2; dur "skylab-$z.service koşmadı"; }
+done
+kap sed -i 's/^OnCalendar=.*:11:00$/OnCalendar=*-*-* *:59:00/' /etc/systemd/system/skylab-traefik-bekci.timer
+kap systemctl daemon-reload
+basarili sapma --check
+(( $(degisen sapma) > 0 )) || dur 'elle değiştirilen zamanlayıcı fark göstermedi'
+basarili duzeltme
+kap systemctl show -p TimersCalendar skylab-traefik-bekci.timer | grep -qF '*:11:00' || dur 'systemd düzeltilen zamanı yüklemedi'
+basarili denetim4 --check
+[[ $(degisen denetim4) == 0 ]] || dur 'düzeltmeden sonra fark kaldı'
+tamam 'zamanlayıcılar açık, servisler koşuyor, elle değişiklik bulunup düzeltiliyor'
+
+# İçe aktarılmayı bekleyenler dahil bütün şablonlar (şablon ifadesi taşımazlar, dosya olduğu gibi birimdir).
+kap sh -c 'mkdir /tmp/birim && for f in /depo/ansible/roller/birimler/templates/*.j2; do cp "$f" "/tmp/birim/$(basename "$f" .j2)"; done
+  systemd-analyze verify --man=no /tmp/birim/*' >&2 || dur 'birim dosyası systemd denetiminden geçmedi'
+tamam 'bütün birim dosyaları systemd denetiminden geçer'
 
 # deneme/depo-disi.yml'deki belge örneği adresler.
 ! grep -lE '192\.0\.2\.|2001:db8' "$d"/*.json "$d"/*.hata >&2 || dur 'depo dışı değer çıktıda göründü'

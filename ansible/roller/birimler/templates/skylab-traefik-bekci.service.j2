@@ -1,0 +1,23 @@
+# Ansible ile yönetilir (skylab-infra, ansible/roller/birimler); elle değiştirilmez.
+[Unit]
+Description=SKY LAB: Traefik dosya ayarları bekçisi
+After=docker.service
+
+[Service]
+Type=oneshot
+UMask=0077
+Nice=15
+CPUSchedulingPolicy=batch
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+CPUQuota=50%
+MemoryHigh=192M
+MemoryMax=256M
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+TimeoutStartSec=10min
+# 75: başka bir koşu sürüyor; arıza değil. Sinyaller: elle durdurma.
+SuccessExitStatus=75 TERM INT HUP
+ExecStart=/usr/local/sbin/skylab-traefik-bekci
+ExecStopPost=/usr/local/sbin/skylab-traefik-bekci --bitis

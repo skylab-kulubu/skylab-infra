@@ -1,0 +1,12 @@
+# Ansible ile yönetilir (skylab-infra, ansible/roller/birimler); elle değiştirilmez.
+[Unit]
+Description=SKY LAB: hesap silme alarmı
+After=docker.service network-online.target
+Wants=docker.service network-online.target
+
+[Service]
+Type=oneshot
+UMask=0077
+Nice=10
+TimeoutStartSec=10min
+ExecStart=/usr/local/sbin/skylab-erasure-alarm

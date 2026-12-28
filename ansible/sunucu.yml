@@ -5,3 +5,4 @@
   roles:
     - role: on_kosul
     - role: traefik
+    - role: birimler

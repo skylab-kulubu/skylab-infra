@@ -1,0 +1,11 @@
+# Ansible ile yönetilir (skylab-infra, ansible/roller/birimler); elle değiştirilmez.
+[Unit]
+Description=SKY LAB: SkyNotify maskeleme alarmı, saatte bir
+
+[Timer]
+OnCalendar=*-*-* *:27:00
+AccuracySec=1min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -45,6 +45,7 @@ const (
 	KuralYol     = "yol"     // izinsiz yazma ya da okuma yeri
 	KuralJinja   = "jinja"   // dosya okuyan ya da komut koşan ifade
 	KuralGizli   = "gizli"   // depo dışı değer kullanan görevde no_log yok
+	KuralBirim   = "birim"   // systemd birim dosyasında izinsiz yönerge ya da komut
 	KuralBolum   = "bolum"   // Traefik dosyasında boş kalabilecek bölüm
 	KuralDeger   = "deger"   // herkese açık depoya yazılmayacak değer (adres, e-posta, iç yol)
 )
@@ -71,19 +72,31 @@ var ansibleCfg = map[string]string{
 
 // moduller izinli modüller ve bağımsız değişkenleridir. command, shell, raw, script, get_url gibi modüller yoktur.
 var moduller = map[string][]string{
-	"ansible.builtin.assert":       {"that", "fail_msg", "quiet"},
-	"ansible.builtin.find":         {"paths", "patterns"},
-	"ansible.builtin.include_vars": {"file", "name"},
-	"ansible.builtin.slurp":        {"src"},
-	"ansible.builtin.stat":         {"path"},
-	"ansible.builtin.template":     {"src", "dest", "owner", "group", "mode"},
+	"ansible.builtin.assert":          {"that", "fail_msg", "quiet"},
+	"ansible.builtin.find":            {"paths", "patterns"},
+	"ansible.builtin.include_vars":    {"file", "name"},
+	"ansible.builtin.slurp":           {"src"},
+	"ansible.builtin.stat":            {"path", "checksum_algorithm"},
+	"ansible.builtin.systemd_service": {"name", "enabled", "state", "daemon_reload"},
+	"ansible.builtin.template":        {"src", "dest", "owner", "group", "mode"},
 }
 
 // yazmaOnekleri rollerin dosya koyabileceği yerlerdir. Görevdeki yol bu öneklerden biriyle, düz metin olarak başlar.
-var yazmaOnekleri = []string{"/etc/dokploy/traefik/dynamic/"}
+var yazmaOnekleri = []string{"/etc/dokploy/traefik/dynamic/", birimOneki}
 
 // okumaOnekleri salt okunan yerlerdir (yazma yerlerine ek olarak).
-var okumaOnekleri = []string{"/etc/skylab-infra/ansible"}
+var okumaOnekleri = []string{"/etc/skylab-infra/ansible", "/usr/local/sbin/skylab-"}
+
+// birimOneki yönetilen systemd birimlerinin yeridir. Birim dosyası root olarak komut koşturabildiği için içeriği de
+// izin listesiyle denetlenir (birim).
+const birimOneki = "/etc/systemd/system/skylab-"
+
+// birimAnahtarlari birim dosyalarında kullanılabilen yönergelerdir. Ortam değişkeni, kullanıcı ve dosya yolu alan
+// yönergeler yoktur.
+var birimAnahtarlari = []string{"Description", "After", "Wants", "Type", "UMask", "Nice", "TimeoutStartSec",
+	"CPUSchedulingPolicy", "IOSchedulingClass", "IOSchedulingPriority", "CPUQuota", "MemoryHigh", "MemoryMax", "OOMPolicy",
+	"NoNewPrivileges", "PrivateTmp", "ProtectSystem", "SuccessExitStatus", "ExecStart", "ExecStopPost", "OnCalendar",
+	"AccuracySec", "Persistent", "WantedBy"}
 
 // listelenenDizinler dosya adları listelenebilen dizinlerdir.
 var listelenenDizinler = []string{"/etc/dokploy/traefik/dynamic"}
@@ -108,7 +121,12 @@ var (
 	reHTTP   = regexp.MustCompile("http://([^\\s/:\"'`,;)]*)")
 	reYol    = regexp.MustCompile(`(^|[^A-Za-z0-9_.:/@}-])(/(bin|boot|data|dev|etc|home|lib|mnt|opt|proc|root|run|sbin|srv|sys|tmp|usr|var)(/[^\s"'` + "`" + `,;)\]}]*)?)`)
 	// izinliYollar herkese açık dosyalarda adı geçebilecek sunucu yollarıdır.
-	izinliYollar = regexp.MustCompile(`^(/etc/dokploy/traefik/dynamic(/.*)?|/etc/skylab-infra/ansible(/.*)?|/usr/bin/python3)$`)
+	izinliYollar = regexp.MustCompile(`^(/etc/dokploy/traefik/dynamic(/.*)?|/etc/skylab-infra/ansible(/.*)?|/usr/bin/python3` +
+		`|/etc/systemd/system/skylab-.*|/usr/local/sbin/skylab-.*)$`)
+
+	reBirimBolumu = regexp.MustCompile(`^\[(Unit|Service|Timer|Install)\]$`)
+	reKomut       = regexp.MustCompile(`^/usr/local/sbin/skylab-[a-z0-9-]+( (--)?[a-z]+)?$`)
+	reBirimSonu   = regexp.MustCompile(`\.(service|timer)$`)
 )
 
 type denetci struct {
@@ -187,6 +205,9 @@ func (d *denetci) dosya(ad, goreli string, icerik []byte) {
 		d.jinja(ad, 1, string(icerik), true)
 		if strings.HasPrefix(goreli, "roller/traefik/") {
 			d.bosBolum(ad, string(icerik))
+		}
+		if reBirimSonu.MatchString(strings.TrimSuffix(goreli, ".j2")) {
+			d.birim(ad, string(icerik))
 		}
 	case strings.HasSuffix(goreli, ".yml"):
 		n := d.yaml(ad, icerik)
@@ -423,9 +444,21 @@ func (d *denetci) gorevler(ad, goreli string, n *yaml.Node) {
 			gizli = true
 		case "ansible.builtin.template":
 			d.yol(ad, arg["dest"], g.Line, yazmaOnekleri)
+			// Birim yerine yazılan dosya birim denetiminden geçmiş olmalı: hedefin sonu şablonun sonuyla aynıdır.
+			if y := metin(arg["dest"]); strings.HasPrefix(y, birimOneki) {
+				if son := reBirimSonu.FindString(y); son == "" || !strings.HasSuffix(metin(arg["src"]), son+".j2") {
+					d.ekle(ad, g.Line, KuralBirim, "birim dosyası .service.j2 ya da .timer.j2 şablonundan gelmeli")
+				}
+			}
 			gizli = d.sablon(ad, goreli, arg["src"], g.Line) || gizli
 		case "ansible.builtin.stat":
 			d.yol(ad, arg["path"], g.Line, slices.Concat(yazmaOnekleri, okumaOnekleri))
+		case "ansible.builtin.systemd_service":
+			ad_ := reYolDegiskeni.ReplaceAllString(metin(arg["name"]), "x")
+			if !regexp.MustCompile(`^skylab-[a-z0-9-]+\.timer$`).MatchString(ad_) || metin(arg["enabled"]) != "true" ||
+				metin(arg["state"]) != "started" {
+				d.ekle(ad, g.Line, KuralBirim, "yalnız skylab zamanlayıcısı açılır (enabled: true, state: started)")
+			}
 		case "ansible.builtin.find":
 			if !slices.Contains(listelenenDizinler, metin(arg["paths"])) {
 				d.ekle(ad, g.Line, KuralYol, "bu dizin listelenemez")
@@ -458,15 +491,40 @@ func (d *denetci) yol(ad string, n *yaml.Node, satir int, onekler []string) {
 }
 
 // sablon şablonun rolün kendi templates/ dizininde olduğunu denetler ve depo dışı değer kullanıp kullanmadığını söyler.
+// Adında değişken varsa hangi şablonun seçileceği bilinmez; rolün bütün şablonlarına bakılır.
 func (d *denetci) sablon(ad, goreli string, n *yaml.Node, satir int) bool {
 	src := metin(n)
 	rol := strings.Join(strings.Split(goreli, "/")[:2], "/")
-	b, err := os.ReadFile(filepath.Join(d.depo, dizin, filepath.FromSlash(rol), "templates", filepath.Base(src)))
-	if err != nil || src != filepath.Base(src) {
+	desen := reYolDegiskeni.ReplaceAllString(src, "*")
+	dosyalar, _ := filepath.Glob(filepath.Join(d.depo, dizin, filepath.FromSlash(rol), "templates", filepath.Base(desen)))
+	if len(dosyalar) == 0 || desen != filepath.Base(desen) || reIfade.MatchString(desen) {
 		d.ekle(ad, satir, KuralYol, "şablon rolün templates/ dizininde, düz adıyla yazılmalı")
 		return true
 	}
-	return reDepoDisi.Match(b)
+	return slices.ContainsFunc(dosyalar, func(p string) bool {
+		b, err := os.ReadFile(p)
+		return err != nil || reDepoDisi.Match(b)
+	})
+}
+
+// birim systemd birim dosyasını denetler: şablon ifadesi yoktur, yönergeler izin listesindedir ve çalıştırılan komut
+// yalnız sunucudaki bir skylab betiğidir.
+func (d *denetci) birim(ad, icerik string) {
+	if reIfade.MatchString(icerik) {
+		d.ekle(ad, 0, KuralBirim, "birim dosyasında şablon ifadesi olmaz")
+	}
+	for i, l := range strings.Split(icerik, "\n") {
+		if l == "" || strings.HasPrefix(l, "#") || reBirimBolumu.MatchString(l) {
+			continue
+		}
+		k, v, _ := strings.Cut(l, "=")
+		switch {
+		case !slices.Contains(birimAnahtarlari, k) || strings.HasSuffix(v, `\`):
+			d.ekle(ad, i+1, KuralBirim, "izinsiz satır: %s", k)
+		case strings.HasPrefix(k, "Exec") && !reKomut.MatchString(v):
+			d.ekle(ad, i+1, KuralBirim, "%s yalnız bir skylab betiğini çalıştırabilir", k)
+		}
+	}
 }
 
 // bosBolum Traefik şablonunda içi boş kalabilecek bölümü arar. Traefik, bir dosyada "routers: {}" gibi boş bir bölüm

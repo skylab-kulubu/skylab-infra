@@ -1,0 +1,12 @@
+# Ansible ile yönetilir (skylab-infra, ansible/roller/birimler); elle değiştirilmez.
+[Unit]
+Description=SKY LAB: Traefik dosya ayarları bekçisi, saatte bir ve günde bir tam denetim
+
+[Timer]
+OnCalendar=*-*-* *:11:00
+OnCalendar=*-*-* 04:50:00 Europe/Istanbul
+AccuracySec=1min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

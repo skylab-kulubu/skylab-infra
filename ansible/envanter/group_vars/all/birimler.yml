@@ -1,0 +1,24 @@
+---
+# systemd zamanlayıcıları; adlar "skylab-" öneki olmadan yazılır. Birim dosyaları roller/birimler/templates/
+# altındadır; betikler bu depoda değildir.
+#   betik  birimin çalıştırdığı betik
+#   ozet   betiğin SHA-256'sı. Yoksa canlıdan içe aktarılacak: rol o betiğin yalnız var olduğuna bakar.
+birimler:
+  - ad: erisim-kaydi
+    betik: erisim-kaydi
+    ozet: 592405f70ec399960d4d74c4c37da0c6a3049067c9adb5b471a649147f07a3d7
+  - ad: erisim-kaydi-bekci
+    betik: erisim-kaydi
+    ozet: 592405f70ec399960d4d74c4c37da0c6a3049067c9adb5b471a649147f07a3d7
+  - ad: imaj-tarama
+    betik: imaj-tarama
+  - ad: traefik-bekci
+    betik: traefik-bekci
+    ozet: bd96344461a09619f0a318cac836db8f9ce3a12e308e4d56c1f6f972ff65626a
+
+# Canlıdan içe aktarılacak: şablonları hazır ama canlıdaki hâli doğrulanmadı. Rol bunlara dokunmaz; doğrulanan ad
+# yukarıdaki listeye taşınır.
+birimler_ice_aktarilacak:
+  - erasure-alarm
+  - retention-alarm
+  - skynotify-mask-alarm

@@ -9,6 +9,7 @@ hiçbir iş akışı sunucuya bağlanmaz ve hiçbir yer bu ayarları uygulamaz.
 | `envanter/` | Tek makine, yerel bağlantı; herkese açık değerler `group_vars/all/` altında |
 | `roller/on_kosul/` | Depo dışı değer dosyasını denetler ve yükler; koşul tutmazsa hiçbir rol koşmaz |
 | `roller/traefik/` | Traefik'in dinamik dosyaları: CORS listeleri ve köken kilidi |
+| `roller/birimler/` | systemd zamanlayıcıları ve servisleri (`envanter/group_vars/all/birimler.yml` listesi) |
 | `deneme/` | CI'ın deneme kabı için örnek değerler; sunucuda okunmaz |
 | `denetim/` | Güvenlik kuralları (Go) |
 | `gereksinimler.txt`, `lint/` | Özetle sabit Python paketleri; `ci/ansible.sh kilitle` üretir |
@@ -36,6 +37,15 @@ anahtar, dosya ve yazma yeri reddedilir. Komut çalıştıran modüller, dosya y
 - Canlıdaki `cors.yml` henüz içe aktarılmadı; eksikler `envanter/group_vars/all/traefik.yml` başında yazar.
 - Traefik, bir dosyada `routers: {}` gibi boş bir bölüm görünce bütün dinamik dosyaları birden bırakır. Denetim paketi
   şablonlarda, rol de dizindeki bütün dosyalarda bunu arar.
+
+## systemd birimleri
+
+- Birim dosyaları şablon dizininde olduğu gibi durur. Denetim paketi yönergeleri izin listesiyle sınırlar; birim yalnız
+  sunucudaki bir `skylab-*` betiğini çalıştırabilir.
+- Betikler bu depoda değildir ve rol onları kurmaz. Envanterde betiğin SHA-256 özeti yazar; sunucudaki betik bu sürüm
+  değilse oyun durur.
+- Canlıdaki hâli doğrulanmayanlar `birimler_ice_aktarilacak` listesindedir; rol onlara dokunmaz. Özeti yazmayan betik de
+  içe aktarılmayı bekler.
 
 ## Ajan için sözleşme
 

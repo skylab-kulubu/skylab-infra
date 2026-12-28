@@ -87,6 +87,13 @@ func TestYasaklar(t *testing.T) {
 	traefik := func(s string) map[string]string {
 		return map[string]string{"roller/traefik/templates/a.yml.j2": s}
 	}
+	birim := func(s string) map[string]string {
+		return map[string]string{"roller/birimler/templates/skylab-x.service.j2": s}
+	}
+	birimGorevi := func(src, dest string) map[string]string {
+		return map[string]string{gorevDosyasi: strings.NewReplacer("a.yml.j2", src, "/etc/dokploy/traefik/dynamic/a.yml", dest).Replace(sablonGorevi),
+			"roller/deneme/templates/" + src: "a\n"}
+	}
 	vakalar := []struct {
 		ad, kural string
 		dosyalar  map[string]string
@@ -138,6 +145,21 @@ func TestYasaklar(t *testing.T) {
 		{"değersiz bölüm", KuralBolum, traefik("http:\n  routers:\n  middlewares:\n    a:\n      b: 1\n")},
 		{"dosya sonunda bölüm", KuralBolum, traefik("http:\n  routers:\n  # yorum\n")},
 		{"döngüyle dolan bölüm", KuralBolum, traefik("http:\n  routers:\n{% for r in x %}\n    a:\n{% endfor %}\n")},
+
+		{"birimde kabuk komutu", KuralBirim, birim("[Service]\nExecStart=/bin/sh -c id\n")},
+		{"birimde betiğe ek komut", KuralBirim, birim("[Service]\nExecStart=/usr/local/sbin/skylab-x ; /bin/id\n")},
+		{"birimde root yetkisi öneki", KuralBirim, birim("[Service]\nExecStart=+/usr/local/sbin/skylab-x\n")},
+		{"birimde ExecStartPre", KuralBirim, birim("[Service]\nExecStartPre=/usr/local/sbin/skylab-x\n")},
+		{"birimde ortam dosyası", KuralBirim, birim("[Service]\nEnvironmentFile=x\n")},
+		{"birimde satır devamı", KuralBirim, birim("[Service]\nDescription=a \\\nExecStart=x\n")},
+		{"birimde girintili yönerge", KuralBirim, birim("[Service]\n ExecStart=/bin/id\n")},
+		{"birimde şablon ifadesi", KuralBirim, birim("[Service]\nDescription={{ x }}\n")},
+		{"birim yerine başka şablon", KuralBirim, birimGorevi("a.conf.j2", "/etc/systemd/system/skylab-x.service")},
+		{"birim dizinine ek dosya", KuralBirim, birimGorevi("a.conf.j2", "/etc/systemd/system/skylab-x.service.d/a.conf")},
+		{"skylab dışı birim", KuralBirim, gorev("- name: A\n  ansible.builtin.systemd_service:\n    name: ssh.service\n    enabled: true\n    state: started\n")},
+		{"zamanlayıcıyı durdurma", KuralBirim, gorev("- name: A\n  ansible.builtin.systemd_service:\n    name: skylab-x.timer\n    enabled: true\n    state: stopped\n")},
+		{"değişken adlı şablonda gizli değer", KuralGizli, map[string]string{
+			gorevDosyasi: strings.Replace(sablonGorevi, "a.yml.j2", `"{{ item | basename }}.yml.j2"`, 1), "roller/deneme/templates/b.yml.j2": "a: {{ depo_disi.x }}\n"}},
 
 		{"tekrar eden anahtar", KuralYaml, deger("a: 1\na: 2\n")},
 		{"YAML bağlantısı", KuralYaml, deger("a: &x 1\nb: *x\n")},

@@ -1,0 +1,63 @@
+---
+- name: Birimlerin betiklerine bakılır
+  ansible.builtin.stat:
+    path: /usr/local/sbin/skylab-{{ item.betik | basename }}
+    checksum_algorithm: sha256
+  loop: "{{ birimler }}"
+  loop_control:
+    label: "{{ item.ad }}"
+  register: birimler_betikler
+
+# Betikler bu depoda olmadığı için rol onları kurmaz; envanterdeki sürüm değilse hiçbir birime dokunmadan durur.
+- name: Betik yerinde ve envanterdeki sürümde olmalı
+  ansible.builtin.assert:
+    that:
+      - item.stat.exists
+      - item.item.ozet is not defined or item.stat.checksum == item.item.ozet
+    fail_msg: "skylab-{{ item.item.betik }} betiği yok ya da envanterdeki sürüm değil"
+    quiet: true
+  loop: "{{ birimler_betikler.results }}"
+  loop_control:
+    label: "{{ item.item.ad }}"
+
+- name: Zamanlayıcı dosyalarına bakılır
+  ansible.builtin.stat:
+    path: /etc/systemd/system/skylab-{{ item.ad | basename }}.timer
+  loop: "{{ birimler }}"
+  loop_control:
+    label: "{{ item.ad }}"
+  register: birimler_zamanlayicilar
+
+- name: Servis dosyaları
+  ansible.builtin.template:
+    src: skylab-{{ item.ad | basename }}.service.j2
+    dest: /etc/systemd/system/skylab-{{ item.ad | basename }}.service
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ birimler }}"
+  loop_control:
+    label: "{{ item.ad }}"
+
+- name: Zamanlayıcı dosyaları
+  ansible.builtin.template:
+    src: skylab-{{ item.ad | basename }}.timer.j2
+    dest: /etc/systemd/system/skylab-{{ item.ad | basename }}.timer
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ birimler }}"
+  loop_control:
+    label: "{{ item.ad }}"
+
+# Denetim kipinde henüz yazılmamış bir zamanlayıcı systemd'ye sorulamaz; dosyası yukarıda zaten fark olarak görünür.
+- name: Zamanlayıcılar açık olmalı
+  ansible.builtin.systemd_service:
+    name: skylab-{{ item.item.ad | basename }}.timer
+    enabled: true
+    state: started
+    daemon_reload: true
+  loop: "{{ birimler_zamanlayicilar.results }}"
+  loop_control:
+    label: "{{ item.item.ad }}"
+  when: item.stat.exists or not ansible_check_mode
