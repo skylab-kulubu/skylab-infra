@@ -52,7 +52,7 @@ func TestRastgeleGecmis(t *testing.T) {
 				t.Fatalf("tohum %d:%s: %v", tohum, iz, err)
 			}
 			beklenen := gocler[min(db, adet[hedef]):adet[hedef]]
-			kalan, err := p.Kalan(gocler[db-1])
+			kalan, err := p.Kalan(gocler[db-1], nil)
 			if err != nil || surumler(kalan) != strings.Join(beklenen, " ") {
 				t.Fatalf("tohum %d:%s: kalan %q, beklenen %q, %v", tohum, iz, surumler(kalan), beklenen, err)
 			}
