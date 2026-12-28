@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"time"
 
 	"github.com/skylab-kulubu/skylab-infra/agent/ghcr"
@@ -39,14 +40,18 @@ func (i Istemci) Ozet(ctx context.Context, ad, etiket string) (string, error) {
 		return "", errors.New("beklenmeyen imaj veya etiket")
 	}
 	h := i.httpIstemcisi()
-	h.Transport = dizinDenetimi{i.tasiyici}
+	h.Transport = dizinDenetimi{i.tasiyici, i.Urun.Hat.TekPlatform}
 	g := ghcr.Istemci{HTTP: h}
 	return g.Ozet(ctx, ad, etiket)
 }
 
 // Ortak GHCR okuyucusu tek platformlu imajları da okuyabilir. Hat
-// yalnız bir dizin bekler. Bu kural önceki production özeti için de geçerli.
-type dizinDenetimi struct{ alt http.RoundTripper }
+// ürünün tablosunda yazanı bekler: bir dizin ya da tek imaj. Bu kural
+// önceki production özeti için de geçerli.
+type dizinDenetimi struct {
+	alt         http.RoundTripper
+	tekPlatform bool
+}
 
 func (d dizinDenetimi) RoundTrip(r *http.Request) (*http.Response, error) {
 	if d.alt == nil {
@@ -56,9 +61,12 @@ func (d dizinDenetimi) RoundTrip(r *http.Request) (*http.Response, error) {
 	if err != nil || r.Method != http.MethodHead || res.StatusCode != http.StatusOK {
 		return res, err
 	}
+	turler := []string{"application/vnd.oci.image.index.v1+json", "application/vnd.docker.distribution.manifest.list.v2+json"}
+	if d.tekPlatform {
+		turler = []string{"application/vnd.oci.image.manifest.v1+json", "application/vnd.docker.distribution.manifest.v2+json"}
+	}
 	tur, _, err := mime.ParseMediaType(res.Header.Get("Content-Type"))
-	if err != nil || len(res.Header.Values("Content-Type")) != 1 || len(res.Header.Values("Docker-Content-Digest")) != 1 ||
-		(tur != "application/vnd.oci.image.index.v1+json" && tur != "application/vnd.docker.distribution.manifest.list.v2+json") {
+	if err != nil || len(res.Header.Values("Content-Type")) != 1 || len(res.Header.Values("Docker-Content-Digest")) != 1 || !slices.Contains(turler, tur) {
 		res.Body.Close()
 		return nil, errors.New("GHCR imaj dizini ve özeti tekil olmalı")
 	}
@@ -66,7 +74,7 @@ func (d dizinDenetimi) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 func (i Istemci) Saglik(ctx context.Context, adres string) (int, error) {
-	if adres != i.Urun.SandboxSaglik {
+	if adres == "" || adres != i.Urun.SandboxSaglik {
 		return 0, errors.New("beklenmeyen sandbox adresi")
 	}
 	r, err := http.NewRequestWithContext(ctx, http.MethodGet, adres, nil)
@@ -104,7 +112,7 @@ func (i Istemci) Dogrula(ctx context.Context, kaynakSHA, ozet string) error {
 	defer iptal()
 	c := exec.CommandContext(ctx, "gh", "attestation", "verify", "oci://"+i.Urun.Imaj()+"@"+ozet,
 		"--repo", i.Urun.Depo(), "--source-ref", "refs/heads/main", "--source-digest", kaynakSHA,
-		"--signer-workflow", imzalayan, "--deny-self-hosted-runners", "--format=json")
+		"--signer-workflow", i.Urun.Hat.Imzalayan, "--deny-self-hosted-runners", "--format=json")
 	c.Dir = ev
 	c.Env = []string{"HOME=" + ev, "GH_TOKEN=" + i.Jeton, "GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1"}
 	cikti, err := c.StdoutPipe()

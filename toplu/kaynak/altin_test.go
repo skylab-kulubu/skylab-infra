@@ -50,6 +50,17 @@ func TestAltinSkynotifyBackend(t *testing.T) {
 	altin(t, "skynotify-backend-gercek", c)
 }
 
+// TestAltinGocDuzenleri göç kaydı golang-migrate'ten farklı ürünlerin gerçek yayın planını ve onay metnini sabitler.
+func TestAltinGocDuzenleri(t *testing.T) {
+	for _, o := range []gocluOrnek{coreOrnegi, hesapMerkeziOrnegi} {
+		c, _, err := yeniOrnek(t, o).hazirla(gocluIstek("m3"))
+		if err != nil {
+			t.Fatalf("%s: %v", o.ad, err)
+		}
+		altin(t, o.ad+"-gercek", c)
+	}
+}
+
 func altin(t *testing.T, ad string, c akis.Cikti) {
 	t.Helper()
 	cikti := fmt.Appendf(nil, "%s\n%s\n%s\n\n%s", c.Plan, c.Ozet, c.KanitOzeti, c.OnayMetni)
