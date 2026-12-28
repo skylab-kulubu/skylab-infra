@@ -33,7 +33,8 @@ Jinja kuralları metnin tamamına bakar. Bu yüzden şablonların yorumlarında 
 Ansible'ı sunucuda çalıştıran motor henüz yok. Yazılırken şunlara uyar:
 
 - **Kurulum yeri.** `ci/ansible.sh kur /var/lib/skylab-deployer/ansible`: Python ortamı `venv/`, koleksiyonlar
-  `koleksiyonlar/` altında.
+  `koleksiyonlar/` altında. Araçlar denetlenen commit'ten değil, ajanın kendi sürümündeki kilit dosyalarından kurulur:
+  commit root olarak koşacak bir paket getiremez.
 - **Komut.** Commit'in `ansible/` dizininde, temizlenmiş ortamla:
 
   ```sh
