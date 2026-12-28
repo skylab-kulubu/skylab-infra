@@ -185,9 +185,11 @@ bugün bu yolu çağıran bir yayın adımı da yok.
   dursa da koşar; veritabanına ulaşılamazsa 45 saniye boyunca yeniden dener.
 - Rol adı ürünün katalogdaki kaydından gelir. Rol süper kullanıcıysa, rol yönetebiliyorsa ya da uygulamanın rolüyse
   veritabanı deyimi yazmadan reddeder. Giriş zaten açıksa ajan ona dokunmaz, yayın durur.
-- Ajan açılınca ve sonra her turda, göç işi koşmazken açık kalmış girişi kapatır ve postayla bildirir. Göç kabı yaşıyorsa,
-  ortak kilit başkasındaysa ya da durum okunamıyorsa bekler; 25 dakikayı geçen bekleme ve kapatılamayan giriş postayla
-  bildirilir, altı saatte bir yinelenir. Gölge kipte ajan girişe dokunmaz, yalnız çıktısına yazar.
+- Ajan girişe açılınca, bir buçuk dakika sonra ve ardından on dakikada bir bakar; açık görürse ya da bakamazsa her turda.
+  Göç işi koşmazken açık kalmış girişi kapatır ve postayla bildirir. Göç kabı yaşıyorsa, ortak kilit başkasındaysa ya da
+  durum okunamıyorsa bekler; 25 dakikayı geçen bekleme ve kapatılamayan giriş postayla bildirilir, altı saatte bir
+  yinelenir. Gölge kipte ve ürünün anahtarı kapalıyken ajan girişe dokunmaz: göç işi koşmuyorsa elle kapatılması gerektiğini
+  yazar.
 
 ## Göçün doğrulama dosyası
 
