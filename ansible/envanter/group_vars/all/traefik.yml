@@ -1,8 +1,9 @@
 ---
 # Tarayıcıdan API'ye doğrudan istek atabilen kökenler, ortam başına.
 #
-# Canlıdan içe aktarılacak: canlı dosyadaki listenin tamamı ve sırası, kimlik bilgisi izni, ön-istek süresi ve Vary ayarı
-# buraya henüz alınmadı. Alınana kadar denetim kipi cors.yml için fark gösterir ve dosya uygulanmaz.
+# Listeler gözden geçirilip tamamlanana kadar cors.yml yalnız denetim kipinde karşılaştırılır, yazılmaz.
+traefik_cors_ice_aktarildi: false
+
 traefik_cors_production:
   - https://yildizskylab.com
   - https://admin.yildizskylab.com

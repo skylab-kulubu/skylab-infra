@@ -25,33 +25,56 @@ yüklenir. Onu kullanan her görevde `no_log: true` bulunur ve sonucu saklanmaz.
 ## Güvenlik kuralları
 
 `go run ./ansible/denetim/komut .` komutu CI-5'te zorunlu olarak koşar. İzin listesiyle çalışır; listede olmayan modül,
-anahtar, dosya ve yazma yeri reddedilir. Komut çalıştıran modüller, dosya ya da adres okuyan ifadeler, depoda
-`host_vars`, eklentiler ve açık değerler yasaktır. Yeni bir rol yeni bir modül ya da yol isterse liste aynı PR'da genişler.
+anahtar, dosya, yazma yeri, Jinja süzgeci ve işlevi reddedilir. Komut çalıştıran modüller, dosya ya da adres okuyan
+ifadeler, depoda `host_vars`, eklentiler ve açık değerler yasaktır. Değişken adı rolünün adıyla başlar; her rol yalnız
+kendi yerine yazar. Yeni bir rol yeni bir modül ya da yer isterse liste aynı PR'da genişler.
+
+Jinja kuralları metnin tamamına bakar. Bu yüzden şablonların yorumlarında da parantez ve boru kullanılmaz.
 
 ## Traefik
 
-- `cors.yml` üç orta katman yazar: bugünkü ortak liste (`cors-pub`), `cors-production` ve `cors-sandbox`. Yerel
-  geliştirme kökenleri (`http://localhost` ve `http://127.0.0.1`, her port) yalnız `cors-sandbox`'tadır.
-- `cors-pub` girişin varsayılanı olduğu sürece ön-isteği o cevaplar; ortam listeleri ancak `cors-pub` girişten kaldırılıp
-  her yönlendirmeye kendi ortamının listesi bağlanınca etkili olur. O geçiş bu rolde yoktur.
-- Canlıdaki `cors.yml` henüz içe aktarılmadı; eksikler `envanter/group_vars/all/traefik.yml` başında yazar.
-- Traefik, bir dosyada `routers: {}` gibi boş bir bölüm görünce bütün dinamik dosyaları birden bırakır. Denetim paketi
-  şablonlarda, rol de dizindeki bütün dosyalarda bunu arar.
+- Hedef: her yönlendirme kendi ortamının listesini kullanır (`cors-production`, `cors-sandbox`). `cors-pub` iki ortamın
+  ortak listesidir. Listeleri yönlendirmelere bağlamak bu rolün işi değildir.
+- Yerel geliştirme kökenleri (`http://localhost` ve `http://127.0.0.1`, her port) yalnız `cors-sandbox`'tadır. Bu listeye
+  çerez izni (`accessControlAllowCredentials`) verilmez.
+- `traefik_cors_ice_aktarildi` doğru yapılana kadar `cors.yml` yazılmaz, yalnız karşılaştırılır.
+- Traefik, bir dosyada `routers: {}` ya da `headers: {}` gibi boş bir bölüm görünce bütün dinamik dosyaları birden bırakır.
+  Güvenlik denetimi şablonlarda, rol de dizindeki bütün dosyalarda bunu arar. Dizinde alt dizin, `.toml`, `.yaml` ya da
+  sembolik bağlantı varsa rol durur; onları denetleyemez.
 
 ## systemd birimleri
 
-- Birim dosyaları şablon dizininde olduğu gibi durur. Denetim paketi yönergeleri izin listesiyle sınırlar; birim yalnız
+- Birim dosyaları şablon dizininde olduğu gibi durur. Güvenlik denetimi yönergeleri izin listesiyle sınırlar; birim yalnız
   sunucudaki bir `skylab-*` betiğini çalıştırabilir.
 - Betikler bu depoda değildir ve rol onları kurmaz. Envanterde betiğin SHA-256 özeti yazar; sunucudaki betik bu sürüm
   değilse oyun durur.
-- Canlıdaki hâli doğrulanmayanlar `birimler_ice_aktarilacak` listesindedir; rol onlara dokunmaz. Özeti yazmayan betik de
-  içe aktarılmayı bekler.
+- `birimler_sirada` listesindekiler henüz bu rolde değildir.
+- systemd'nin döndürdüğü birim durumu (`status`) saatler ve sayaçlar taşır; plana girmez.
 
 ## Ajan için sözleşme
 
-- Çıktı `ansible.posix.json` biçimindedir. Plan yalnız `changed` görünen görevlerin adı ve sonucudur; sonuçtan
-  `after_header` ve `before_header` (geçici dosya yolu) çıkarılır. Okuma görevlerinin çıktısı plana girmez: dosya
-  zamanları ve dizin listesi kendiliğinden değişir. `ci/ansible-kap.sh` aynı durumda iki planın aynı olduğunu sınar.
-- `no_log` yüzünden depo dışı bir değerin değişmesi çıktıda görünmez. Bu yüzden plan, `depo-disi.yml` dosyasının SHA-256
-  özetini de içermelidir; yoksa onaydan sonra değişen değer fark edilmez.
-- Bir commit Ansible'a verilmeden önce `denetim` paketi sunucuda yeniden koşar.
+Ansible'ı sunucuda çalıştıran motor henüz yok. Yazılırken şunlara uyar:
+
+- **Kurulum yeri.** `ci/ansible.sh kur /var/lib/skylab-deployer/ansible`: Python ortamı `venv/`, koleksiyonlar
+  `koleksiyonlar/` altında.
+- **Komut.** Commit'in `ansible/` dizininde, temizlenmiş ortamla:
+
+  ```sh
+  env -i PATH=/usr/bin:/bin LC_ALL=C.UTF-8 ANSIBLE_HOME=/var/lib/skylab-deployer/ansible/ev \
+    ANSIBLE_COLLECTIONS_PATH=/var/lib/skylab-deployer/ansible/koleksiyonlar \
+    /var/lib/skylab-deployer/ansible/venv/bin/ansible-playbook --check --diff sunucu.yml
+  ```
+
+  Uygularken `--check` kalkar. Başka bağımsız değişken ya da ortam değişkeni verilmez.
+- **Denetim önce.** Güvenlik denetimi ajana gömülü sürümden koşar, denetlenen commit'inkinden değil: commit kendi
+  kurallarını gevşetemez. İzin listesi genişleyince yeni liste ancak ajanın yeni sürümüyle geçerli olur.
+- **Düşen görev plan hatasıdır.** Çıkış kodu 0 değilse ya da bir görev düştüyse plan yoktur; o ana kadarki farklar plan
+  diye gösterilmez.
+- **Planın içeriği.** Çıktı `ansible.posix.json` biçimindedir. Plan yalnız `changed` görünen görevlerin adı, değişen
+  öğeleri ve `diff` içindeki `before` ile `after` metinlerinden kurulur. Başka alan girmez: dosya zamanları, dizin listesi ve
+  geçici dosya yolları kendiliğinden değişir. `ci/ansible-kap.sh` aynı durumda iki planın aynı olduğunu sınar.
+- **Fark metni sunucuda kalır.** Dışarıya yalnız değişen görevlerin adı ve sayısı çıkar.
+- **Plan özeti.** Plana `depo-disi.yml` dosyasının SHA-256'sı ve kurulu araçların sürümü (`gereksinimler.txt` ve
+  `koleksiyonlar.liste` özetleri) de girer. `no_log` depo dışı değerin değişimini çıktıda göstermez; araç sürümü de aynı
+  girdiden başka sonuç çıkarabilir.
+- **Yedek.** Uygulamadan önce değişecek dosyaların kopyası ajanın kendi dizinine 0600 kipiyle alınır.

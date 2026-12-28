@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # ansible/ rollerini systemd'li boş bir Ubuntu kabında dener (yalnız CI; gerçek sunucuya dokunmaz):
+# Oyun, ajanın sözleşmesindeki komut ve ortamla koşar (ansible/README.md).
 #   1. Depo dışı değer dosyası yokken ya da betik envanterdeki sürüm değilken oyun durur.
 #   2. Denetim kipi fark gösterir ama hiçbir şey yazmaz; iki koşunun planı aynıdır.
-#   3. Uygulama, ardından denetim kipi: 0 değişiklik.
-#      Zamanlayıcılar açıktır, servisler koşar, elle değiştirilen zamanlayıcı geri düzelir.
+#   3. Uygulama, ardından denetim kipi: 0 değişiklik. CORS listesi tamamlanmamışken cors.yml yazılmaz.
+#      Zamanlayıcılar açıktır, servisler koşar; elle değiştirilen ya da kapatılan zamanlayıcı bulunur ve düzelir.
 #   4. Depo dışı değerler hiçbir çıktıda görünmez.
 #   5. Çıkan dosyaları gerçek Traefik yükler; ön-istek cevapları ortamına uyar.
-#   6. Bütün birim şablonları systemd-analyze verify'dan geçer.
-#   7. Dizinde boş bölümlü bir dosya varken oyun durur (Traefik o durumda bütün dinamik dosyaları bırakır).
+#   6. Traefik'in bütün dinamik dosyaları bırakmasına yol açan her örnekte oyun da durur.
+#   7. Bütün birim şablonları systemd-analyze verify'dan geçer.
 # Kullanım: ci/ansible-kap.sh
 set -euo pipefail
 export LC_ALL=C.UTF-8
@@ -17,6 +18,8 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 UBUNTU=ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
 TRAEFIK=traefik:v3.8.2@sha256:941d9c397e4e3a22376d0c7d188c441375f42ff6314330a67ab9ea5a21c32968
 DINAMIK=/etc/dokploy/traefik/dynamic
+KURULUM=/var/lib/skylab-deployer/ansible
+OYUN=/opt/oyun
 ZAMANLAYICILAR=(erisim-kaydi erisim-kaydi-bekci imaj-tarama traefik-bekci)
 SUNUCU=ansible-deneme-$$
 VEKIL=traefik-deneme-$$
@@ -29,18 +32,32 @@ dur() { printf '::error::%s\n' "$*" >&2; exit 1; }
 tamam() { printf 'tamam: %s\n' "$*"; }
 kap() { docker exec "$SUNUCU" "$@"; }
 
-# oyna ÇIKTI [bağımsız değişken…]: oyunu kapta koşar.
+# oyna ÇIKTI [--check]: oyunu kapta, ajanın kullanacağı komutla koşar.
 oyna() {
   local cikti=$d/$1.json; shift
-  docker exec -w "$OYUN" -e LC_ALL=C.UTF-8 -e ANSIBLE_COLLECTIONS_PATH=/opt/ansible/koleksiyonlar "$SUNUCU" \
-    /opt/ansible/venv/bin/ansible-playbook --diff "$@" sunucu.yml >"$cikti" 2>"$cikti.hata"
+  docker exec -w "$OYUN" "$SUNUCU" env -i PATH=/usr/bin:/bin LC_ALL=C.UTF-8 ANSIBLE_HOME="$KURULUM/ev" \
+    ANSIBLE_COLLECTIONS_PATH="$KURULUM/koleksiyonlar" \
+    "$KURULUM/venv/bin/ansible-playbook" "$@" --diff sunucu.yml >"$cikti" 2>"$cikti.hata"
+}
+ileti() { jq -r '.plays[].tasks[].hosts.sunucu | select(.failed) | (., (.results // [])[]) | select(.failed) | .msg' "$d/$1.json"; }
+# durmali ÇIKTI NEDEN: oyun denetim kipinde bu iletiyle durmalı.
+durmali() {
+  ! oyna "$1" --check || dur "$1: oyun durmadı"
+  ileti "$1" | grep -qF "$2" || { ileti "$1" >&2; dur "$1: duruş nedeni beklenen değil: $2"; }
 }
 basarili() { local ad=$1; oyna "$@" || { jq -r '.. | .msg? // empty' "$d/$ad.json" >&2 || true; cat "$d/$ad.json.hata" >&2; dur "$ad: oyun başarısız"; }; }
 degisen() { jq -e '.stats.sunucu.changed' "$d/$1.json"; }
-# Plan yalnız değişiklik gösteren görevlerdir (ansible/README.md, "Ajan için sözleşme").
-sade() {
+# Plan: değişen görevlerin adı, değişen öğeleri ve fark metni (ansible/README.md, "Ajan için sözleşme").
+plan() {
   jq -S '[.plays[].tasks[] | select(.hosts.sunucu.changed)
-    | {gorev: .task.name, sonuc: (.hosts.sunucu | walk(if type == "object" then del(.after_header, .before_header) else . end))}]' "$d/$1.json"
+    | {gorev: .task.name, sonuc: [.hosts.sunucu | (.results // [.])[] | select(.changed)
+        | {oge: .item, fark: [.diff // [] | if type == "array" then .[] else . end | {before, after}]}]}]' "$d/$1.json"
+}
+
+# ayni_plan ÇIKTI1 ÇIKTI2: aynı durumdaki iki denetimin planı dolu ve aynı olmalı.
+ayni_plan() {
+  (( $(plan "$1" | jq length) == $(degisen "$1") && $(degisen "$1") > 0 )) || dur "$1: plan değişen görevleri tutmuyor"
+  diff <(plan "$1") <(plan "$2") >&2 || dur "aynı durumda iki plan farklı: $1, $2"
 }
 
 # systemd PID 1 olmalı; paketler kurulduktan sonra init'e geçilir.
@@ -55,11 +72,11 @@ for _ in {1..90}; do
   sleep 2
 done
 [[ $hazir == running || $hazir == degraded ]] || { docker logs "$SUNUCU" 2>&1 | tail -20 >&2; dur "kapta systemd açılmadı: $hazir"; }
-kap /depo/ci/ansible.sh kur /opt/ansible
+kap /depo/ci/ansible.sh kur "$KURULUM"
+kap cp -r /depo/ansible "$OYUN"
 kap mkdir -p "$DINAMIK"
 
-OYUN=/depo/ansible
-! oyna degersiz --check || dur 'depo dışı değer dosyası yokken oyun durmadı'
+durmali degersiz 'Depo dışı değer dosyası yok'
 tamam 'depo dışı değer dosyası olmadan durur'
 
 kap install -d -m 0700 /etc/skylab-infra/ansible
@@ -69,26 +86,28 @@ kap install -m 0600 /depo/ansible/deneme/depo-disi.yml /etc/skylab-infra/ansible
 # shellcheck disable=SC2016 # değişkeni kabın kabuğu açar
 kap sh -c 'for a in erisim-kaydi imaj-tarama traefik-bekci erasure-alarm retention-alarm skynotify-mask-alarm; do
   printf "#!/bin/sh\nexit 0\n" >/usr/local/sbin/skylab-$a && chmod 0755 /usr/local/sbin/skylab-$a; done'
-! oyna betik --check || dur 'betik envanterdeki sürüm değilken oyun durmadı'
-jq -r '.. | .msg? // empty' "$d/betik.json" | grep -qF 'envanterdeki sürüm değil' || dur 'duruş nedeni betik değil'
+durmali betik 'envanterdeki sürüm değil'
 tamam 'betik envanterdeki sürüm değilse durur'
 
 # Sonrası için özetler boş betiğinkiyle değiştirilir (yalnız kaptaki kopyada).
 ozet=$(kap sha256sum /usr/local/sbin/skylab-traefik-bekci | cut -d' ' -f1)
-OYUN=/opt/oyun
-kap cp -r /depo/ansible "$OYUN"
 kap sed -i -E "s/^( +ozet: ).*/\\1$ozet/" "$OYUN/envanter/group_vars/all/birimler.yml"
 
 basarili denetim1 --check
 basarili denetim2 --check
 (( $(degisen denetim1) > 0 )) || dur 'boş sistemde fark görünmedi'
 [[ -z $(kap ls -A "$DINAMIK") && -z $(kap find /etc/systemd/system -name 'skylab-*') ]] || dur 'denetim kipi dosya yazdı'
-diff <(sade denetim1) <(sade denetim2) >&2 || dur 'aynı durumda iki plan farklı'
+ayni_plan denetim1 denetim2
 tamam "denetim kipi $(degisen denetim1) fark gösterir, dosya yazmaz, iki koşu aynı"
 
+basarili yarim
+! kap test -e "$DINAMIK/cors.yml" || dur 'CORS listesi tamamlanmamışken cors.yml yazıldı'
+tamam 'CORS listesi tamamlanmamışken cors.yml yazılmaz'
+
+kap sed -i 's/^traefik_cors_ice_aktarildi: false$/traefik_cors_ice_aktarildi: true/' "$OYUN/envanter/group_vars/all/traefik.yml"
 basarili uygulama
 basarili denetim3 --check
-[[ $(degisen denetim3) == 0 ]] || { sade denetim3 >&2; dur 'uygulamadan sonra fark kaldı'; }
+[[ $(degisen denetim3) == 0 ]] || { plan denetim3 >&2; dur 'uygulamadan sonra fark kaldı'; }
 tamam 'uygulamadan sonra denetim kipi 0 değişiklik'
 
 for z in "${ZAMANLAYICILAR[@]}"; do
@@ -98,15 +117,22 @@ for z in "${ZAMANLAYICILAR[@]}"; do
 done
 kap sed -i 's/^OnCalendar=.*:11:00$/OnCalendar=*-*-* *:59:00/' /etc/systemd/system/skylab-traefik-bekci.timer
 kap systemctl daemon-reload
-basarili sapma --check
-(( $(degisen sapma) > 0 )) || dur 'elle değiştirilen zamanlayıcı fark göstermedi'
+kap systemctl disable --quiet --now skylab-imaj-tarama.timer
+basarili sapma1 --check
+sleep 2 # birim durumundaki saatler ilerlesin
+basarili sapma2 --check
+ayni_plan sapma1 sapma2
+[[ $(degisen sapma1) == 2 ]] || { plan sapma1 >&2; dur 'değiştirilen dosya ve kapatılan zamanlayıcı iki fark olmalı'; }
+tamam 'zamanlayıcı kapalıyken ve dosyası değişmişken iki plan aynı'
 basarili duzeltme
 kap systemctl show -p TimersCalendar skylab-traefik-bekci.timer | grep -qF '*:11:00' || dur 'systemd düzeltilen zamanı yüklemedi'
+kap systemctl is-enabled --quiet skylab-imaj-tarama.timer || dur 'kapatılan zamanlayıcı yeniden açılmadı'
+kap systemctl is-active --quiet skylab-imaj-tarama.timer || dur 'kapatılan zamanlayıcı yeniden başlamadı'
 basarili denetim4 --check
-[[ $(degisen denetim4) == 0 ]] || dur 'düzeltmeden sonra fark kaldı'
-tamam 'zamanlayıcılar açık, servisler koşuyor, elle değişiklik bulunup düzeltiliyor'
+[[ $(degisen denetim4) == 0 ]] || { plan denetim4 >&2; dur 'düzeltmeden sonra fark kaldı'; }
+tamam 'zamanlayıcılar açık, servisler koşuyor, sapma bulunup düzeltiliyor'
 
-# İçe aktarılmayı bekleyenler dahil bütün şablonlar (şablon ifadesi taşımazlar, dosya olduğu gibi birimdir).
+# Bu rolde olmayanlar dahil bütün şablonlar (şablon ifadesi taşımazlar, dosya olduğu gibi birimdir).
 # shellcheck disable=SC2016 # değişkeni kabın kabuğu açar
 kap sh -c 'mkdir /tmp/birim && for f in /depo/ansible/roller/birimler/templates/*.j2; do cp "$f" "/tmp/birim/$(basename "$f" .j2)"; done
   systemd-analyze verify --man=no /tmp/birim/*' >&2 || dur 'birim dosyası systemd denetiminden geçmedi'
@@ -121,7 +147,7 @@ docker cp -q "$SUNUCU:$DINAMIK" "$d/dinamik"
 cp ansible/deneme/traefik.yml "$d/dinamik/deneme.yml"
 chmod -R a+rX "$d"
 docker run -d --name "$VEKIL" -p 127.0.0.1::8080 -v "$d/dinamik:/dinamik:ro" "$TRAEFIK" \
-  --entryPoints.web.address=:8080 --providers.file.directory=/dinamik --log.level=ERROR >/dev/null
+  --entryPoints.web.address=:8080 --providers.file.directory=/dinamik --log.level=ERROR --ping=true --ping.entryPoint=web >/dev/null
 
 # izin ORTAM KÖKEN: ön-isteğe dönen Access-Control-Allow-Origin değeri (yoksa boş).
 izin() {
@@ -157,12 +183,37 @@ beklenen ortak "$sandbox" evet
 beklenen ortak http://localhost:3000 hayir
 tamam 'Traefik dosyaları yükler, ön-istek cevapları ortamına uyar'
 
-printf 'http:\n  routers: {}\n' >"$d/dinamik/bos.yml"
-chmod a+r "$d/dinamik/bos.yml"
-docker restart "$VEKIL" >/dev/null
-sleep 5
-[[ -z $(izin production "$app") ]] || dur 'Traefik boş bölümü artık sorun etmiyor; bu denetim gözden geçirilmeli'
-docker cp -q "$d/dinamik/bos.yml" "$SUNUCU:$DINAMIK/bos.yml"
-! oyna bos --check || dur 'dizinde boş bölüm varken oyun durmadı'
-jq -r '.. | .msg? // empty' "$d/bos.json" | grep -qF 'bos.yml içinde boş bölüm: http.routers' || dur 'boş bölümün yeri söylenmedi'
-tamam 'boş bölümlü dosya varken oyun durur'
+# ornek AD İÇERİK gecer|durur: aynı dosyayı hem Traefik'e hem role gösterir. Traefik'in öbür dosyaları bıraktığı her yerde
+# rol durmalı; rol daha sıkı olabilir.
+ornek() {
+  local ad=$1 vekil=birakir rol=gecer
+  printf '%b' "$2" >"$d/dinamik/ornek.yml"; chmod a+r "$d/dinamik/ornek.yml"
+  docker cp -q "$d/dinamik/ornek.yml" "$SUNUCU:$DINAMIK/ornek.yml"
+  docker restart -t 1 "$VEKIL" >/dev/null
+  curl -fsS -o /dev/null --retry 20 --retry-delay 1 --retry-all-errors "http://$(docker port "$VEKIL" 8080/tcp | head -1)/ping" 2>/dev/null \
+    || dur 'Traefik yeniden açılmadı'
+  for _ in 1 2 3; do [[ -z $(izin production "$app") ]] || { vekil=yukler; break; }; sleep 1; done
+  oyna ornek --check || rol=durur
+  printf 'örnek: %-34s Traefik %-8s rol %s\n' "$ad" "$vekil" "$rol"
+  [[ $rol == "$3" ]] || { ileti ornek >&2; dur "$ad: rol $3 olmalıydı"; }
+  [[ $vekil == yukler || $rol == durur ]] || dur "$ad: Traefik dosyaları bıraktı ama rol durmadı"
+  [[ $rol == gecer ]] || ileti ornek | grep -qF 'Boş bölüm: ornek.yml içinde ' || dur "$ad: duruş nedeni boş bölüm değil"
+}
+ornek 'routers: {}' 'http:\n  routers: {}\n' durur
+ornek 'değersiz http' 'http:\n' durur
+ornek 'değersiz routers' 'http:\n  routers:\n' durur
+ornek 'middleware altında headers: {}' 'http:\n  middlewares:\n    a:\n      headers: {}\n' durur
+ornek 'middleware altında değersiz headers' 'http:\n  middlewares:\n    a:\n      headers:\n' durur
+ornek 'boş middleware' 'http:\n  middlewares:\n    a: {}\n' durur
+ornek 'üst düzeyde tls: {}' 'tls: {}\n' durur
+ornek 'yönlendirmede tls: {}' 'http:\n  routers:\n    a:\n      rule: Host(`a.example`)\n      service: yok\n      tls: {}\n' gecer
+ornek 'compress: {}' 'http:\n  middlewares:\n    a:\n      compress: {}\n' gecer
+ornek 'yalnız yorum' '# yorum\n' gecer
+kap rm "$DINAMIK/ornek.yml"
+tamam 'Traefik dosyaları bırakıyorsa oyun da durur'
+
+kap mkdir "$DINAMIK/alt"; kap cp "$DINAMIK/cors.yml" "$DINAMIK/alt/cors.yml"
+durmali altdizin 'denetlenemeyen dosya'
+kap rm -r "$DINAMIK/alt"; kap touch "$DINAMIK/a.toml"
+durmali toml 'denetlenemeyen dosya'
+tamam 'denetlenemeyen dosya varken oyun durur'

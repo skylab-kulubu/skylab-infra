@@ -13,7 +13,7 @@
   ansible.builtin.assert:
     that:
       - item.stat.exists
-      - item.item.ozet is not defined or item.stat.checksum == item.item.ozet
+      - item.stat.checksum == item.item.ozet
     fail_msg: "skylab-{{ item.item.betik }} betiği yok ya da envanterdeki sürüm değil"
     quiet: true
   loop: "{{ birimler_betikler.results }}"
@@ -53,11 +53,13 @@
 # Denetim kipinde henüz yazılmamış bir zamanlayıcı systemd'ye sorulamaz; dosyası yukarıda zaten fark olarak görünür.
 - name: Zamanlayıcılar açık olmalı
   ansible.builtin.systemd_service:
-    name: skylab-{{ item.item.ad | basename }}.timer
+    name: skylab-{{ item.ad | basename }}.timer
     enabled: true
     state: started
     daemon_reload: true
-  loop: "{{ birimler_zamanlayicilar.results }}"
+  loop: "{{ birimler }}"
   loop_control:
-    label: "{{ item.item.ad }}"
-  when: item.stat.exists or not ansible_check_mode
+    label: "{{ item.ad }}"
+  when: >-
+    not ansible_check_mode
+    or birimler_zamanlayicilar.results | selectattr('item.ad', 'eq', item.ad) | map(attribute='stat.exists') | first

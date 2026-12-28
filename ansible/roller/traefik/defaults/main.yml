@@ -1,0 +1,12 @@
+---
+# Traefik 3.8'de içi boş yazılabilen anahtarlar; öbürleri boş kalırsa dosya hiç yüklenmez.
+traefik_bos_olabilir:
+  - compress
+  - contentType
+  - cookie
+  - healthCheck
+  - ipStrategy
+  - proxyProtocol
+  - spiffe
+  - sticky
+  - tls

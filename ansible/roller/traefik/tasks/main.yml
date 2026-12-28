@@ -3,42 +3,64 @@
   ansible.builtin.assert:
     that:
       - traefik_cors_production | length > 0
-      - traefik_cors_production | reject('match', '^https://[a-z0-9.-]+$') | length == 0
+      - traefik_cors_production | reject('match', '^https:[/][/][a-z0-9.-]+$') | length == 0
       - traefik_cors_production | select('search', 'sandbox') | length == 0
       - traefik_cors_sandbox | length > 0
-      - traefik_cors_sandbox | reject('match', '^https://sandbox[a-z0-9.-]+$') | length == 0
+      - traefik_cors_sandbox | reject('match', '^https:[/][/]sandbox[a-z0-9.-]+$') | length == 0
     fail_msg: Production listesinde yalnız https adları, sandbox listesinde yalnız sandbox adları olur
     quiet: true
 
-# Traefik, bir dosyada içi boş bölüm ("routers: {}" gibi) görünce bütün dinamik dosyaları birden bırakır. Rolün kendi
-# şablonlarını denetim paketi korur; bu görevler dizindeki öbür dosyalara bakar ve sorun varsa hiçbir şey yazdırmaz.
+# Traefik, bir dosyada içi boş bölüm görünce bütün dinamik dosyaları birden bırakır. Rolün kendi şablonlarını güvenlik
+# denetimi korur; buradan sonraki görevler dizindeki bütün dosyalara bakar ve sorun varsa hiçbir şey yazdırmaz.
 - name: Dinamik dosyalar listelenir
   ansible.builtin.find:
     paths: /etc/dokploy/traefik/dynamic
-    patterns: ["*.yml", "*.yaml"]
+    recurse: true
+    hidden: true
+    file_type: any
   register: traefik_dosyalar
+
+- name: Dizinde yalnız düz .yml dosyaları olmalı
+  ansible.builtin.assert:
+    that:
+      - traefik_yollar | select('search', '[.][Tt][Oo][Mm][Ll]$') | length == 0
+      - traefik_yollar | select('search', '[.][Yy][Aa]?[Mm][Ll]$') | reject('match', traefik_duz) | length == 0
+      - traefik_dosyalar.files | selectattr('path', 'search', '[.]yml$') | rejectattr('isreg') | length == 0
+    fail_msg: Dinamik dizinde denetlenemeyen dosya var; alt dizin, toml, yaml ya da sembolik bağlantı
+    quiet: true
+  vars:
+    traefik_duz: ^/etc/dokploy/traefik/dynamic/[^/]+[.]yml$
+    traefik_yollar: "{{ traefik_dosyalar.files | map(attribute='path') }}"
 
 - name: Dinamik dosyalar okunur
   ansible.builtin.slurp:
-    src: /etc/dokploy/traefik/dynamic/{{ item | basename }}
-  loop: "{{ traefik_dosyalar.files | map(attribute='path') | sort }}"
+    src: /etc/dokploy/traefik/dynamic/{{ item | basename | splitext | first }}.yml
+  loop: "{{ traefik_dosyalar.files | map(attribute='path') | select('search', '[.]yml$') | sort }}"
   register: traefik_okunan
+  no_log: true
+
+# Traefik'in boş bırakılmasına izin verdiği anahtarlar traefik_bos_olabilir listesindedir; en üst düzeyde o da geçmez.
+- name: Dinamik dosyalarda boş bölümler aranır
+  ansible.builtin.set_fact:
+    traefik_bos: >-
+      {% macro tara(d, yol, ust) %}
+      {% if d is mapping %}{% for k in d %}
+      {% if d[k] is none or (d[k] is mapping and d[k] | length == 0) %}
+      {% if ust or k not in traefik_bos_olabilir %}{{ yol }}{{ k }} {% endif %}
+      {% else %}{{ tara(d[k], yol ~ k ~ '.', false) }}{% endif %}
+      {% endfor %}
+      {% elif d is sequence and d is not string %}{% for o in d %}{{ tara(o, yol, false) }}{% endfor %}{% endif %}
+      {% endmacro %}
+      {% for r in traefik_okunan.results %}
+      {{ tara(r.content | b64decode | from_yaml, (r.item | basename) ~ ' içinde ', true) }}
+      {% endfor %}
   no_log: true
 
 - name: Hiçbir dinamik dosyada boş bölüm olmamalı
   ansible.builtin.assert:
-    that: traefik_bos | trim == ''
-    fail_msg: "{{ item | basename }} içinde boş bölüm: {{ traefik_bos | trim }}"
+    that: traefik_bos | trim | length == 0
+    fail_msg: "Boş bölüm: {{ traefik_bos | trim }}"
     quiet: true
-  loop: "{{ traefik_dosyalar.files | map(attribute='path') | sort }}"
-  vars:
-    traefik_icerik: >-
-      {{ (traefik_okunan.results | selectattr('item', 'eq', item) | first).content | b64decode | from_yaml | default({}, true) }}
-    traefik_bos: >-
-      {% for p in ['http', 'tcp', 'udp'] if p in traefik_icerik %}
-      {% if not traefik_icerik[p] %}{{ p }} {% else %}
-      {% for b in traefik_icerik[p] if not traefik_icerik[p][b] %}{{ p }}.{{ b }} {% endfor %}
-      {% endif %}{% endfor %}
 
 - name: CORS dosyası
   ansible.builtin.template:
@@ -47,6 +69,7 @@
     owner: root
     group: root
     mode: "0644"
+  when: ansible_check_mode or traefik_cors_ice_aktarildi
 
 # Aralıklar depo dışı dosyada yoksa kilit dosyası yönetilmez.
 - name: Köken kilidinin aralıkları dolu ve dar olmalı
