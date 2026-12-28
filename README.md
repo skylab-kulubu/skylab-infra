@@ -15,6 +15,7 @@ Go modülü `github.com/skylab-kulubu/skylab-infra` (sürüm `go.mod`'da; `Go` i
 - `toplu/prsatir`: PR gövdesindeki yayın satırları (`Bağımlılık:`, `Keycloak rolü:`, `Ayar:`). Dilbilgisi e-skylab'ın `pr-yayin-satirlari.yml` denetimiyle aynı; ortak fikstürler `testdata/ortak`.
 - `toplu/etiket`: PR etiket kapıları (`yayina-hazir`, `yayin-engeli`, `goc-incelendi`) ve etiketi kimin koyduğu. Saf işlev: girdi PR bilgisi, çıktı karar.
 - `toplu/ghpr`: bu iki pakete girdi toplayan, yalnız okuyan GitHub istemcisi.
+- [`toplu/olcut`](toplu/olcut/README.md): dağıtım kayıtlarından haftalık yayın ölçütleri. Depo değişkeni `OLCUT_ACIK` ile açılır.
 
 ## Denetimler
 
