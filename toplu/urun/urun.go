@@ -63,6 +63,10 @@ var tablo = []Urun{{
 		Dizin: "migrations/", Duzen: numaraliAd, Is: "goc / denetim",
 		Belge: "README.md", Cumle: "Veritabanı imajdan yeniyse imaj hiçbir migration uygulamadan açılır",
 	},
+}, {
+	Ad: "skynotify-frontend", Gate: "checks", Hat: ortakHat("imaj"),
+	SandboxSaglik: "https://sandbox-notify.yildizskylab.com/api/health", SandboxKod: http.StatusOK,
+	SandboxSayfa: "https://sandbox-notify.yildizskylab.com/login",
 }}
 
 // Bul tablodan ürünü bulur.

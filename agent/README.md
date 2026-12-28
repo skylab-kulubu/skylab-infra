@@ -137,8 +137,8 @@ yazılır: ağ hatası metni sunucunun yerel adresini taşıyabilir.
   gitmemesi gereken göçlerdir. `dogrulama` göçün `<sürüm>.verify.sql` dosyasının metnidir ve zorunludur; blok yorum,
   ters bölü ve satır sonu ile sekme dışında denetim karakteri taşıyamaz.
 - Ürünün Dokploy uygulaması, imajı, sağlık adresi ve veritabanı plandan değil, ajanın gömülü kataloğundan gelir.
-  Katalogda canlı kipe açılabilen tek ürün `skymail-frontend`; göçlü üç ürün (`skynotify-backend`, `core-backend`,
-  `account-center`) kapalıdır. Öbürleri hatta girdikçe eklenir.
+  Katalogda canlı kipe açılabilen tek ürün `skymail-frontend`; göçsüz `skynotify-frontend` ile göçlü üç ürün
+  (`skynotify-backend`, `core-backend`, `account-center`) kapalıdır. Öbürleri hatta girdikçe eklenir.
 - Görev planı (`"tur": "gorev"`) yalnız bir `gorev` nesnesi taşır; biçimi bilet 25'te.
 
 ## Göçlü ürünün kapıları

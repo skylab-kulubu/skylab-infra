@@ -389,6 +389,11 @@ var katalog = []Urun{
 		Uygulama: "sky-lab-production-accountcenter-kxerqj", Goc: true, Veritabani: hesapMerkezi,
 		Saglik: "https://my.yildizskylab.com/api/health", SaglikKod: 200,
 	},
+	{
+		Ad: "skynotify-frontend", Ortam: OrtamProduction, Imaj: "ghcr.io/skylab-kulubu/skynotify-frontend",
+		Uygulama: "sky-lab-production-skynotify-frontend-z32ui5", Goc: false,
+		Saglik: "https://notify.yildizskylab.com/api/health", SaglikKod: 200, Isaretli: "https://notify.yildizskylab.com/login",
+	},
 }
 
 // Urunler katalogdaki ürünlerin kopyasıdır, katalogdaki sırayla.
