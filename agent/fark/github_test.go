@@ -37,12 +37,13 @@ func canliGitHub() sahteOkuyucu {
 	o := sahteOkuyucu{
 		"/rules/branches/main": `[{"type":"deletion","ruleset_id":9},{"type":"non_fast_forward"},{"type":"required_linear_history"},
 			{"type":"pull_request","parameters":{"allowed_merge_methods":["squash"],"dismiss_stale_reviews_on_push":true,"yeni_alan":true,
+			"dismissal_restriction":{"enabled":false,"allowed_actors":[]},"require_extra_approval_for_unattributed_changes":true,"required_reviewers":[],
 			"require_code_owner_review":false,"require_last_push_approval":false,"required_approving_review_count":0,"required_review_thread_resolution":false}},
-			{"type":"required_status_checks","parameters":{"strict_required_status_checks_policy":false,"required_status_checks":[
+			{"type":"required_status_checks","parameters":{"do_not_enforce_on_create":false,"strict_required_status_checks_policy":false,"required_status_checks":[
 			{"context":"go","integration_id":15368},{"context":"tarama","integration_id":15368},{"context":"yapi","integration_id":15368},
 			{"context":"baslik / baslik","integration_id":15368}]}}]`,
 		"/environments": `{"environments":[{"id":4,"name":"plan","can_admins_bypass":true,"protection_rules":[],"deployment_branch_policy":null},` +
-			ortam("production") + "," + ortam("production-config") + "," + ortam("production-keycloak") + `]}`,
+			ortam("production") + "," + ortam("production-config") + "," + ortam("production-keycloak") + `],"total_count":4}`,
 	}
 	for _, ad := range []string{"production", "production-config", "production-keycloak"} {
 		o["/environments/"+ad+"/deployment-branch-policies"] = `{"total_count":1,"branch_policies":[{"id":5,"name":"main","type":"branch"}]}`
@@ -63,14 +64,17 @@ func TestGitHubAyarlari(t *testing.T) {
 		{"iki kez", kurallar, `{"type":"non_fast_forward"}`, `{"type":"non_fast_forward"},{"type":"non_fast_forward"}`, "dal main: non_fast_forward kuralı iki kez"},
 		{"birleştirme yolu", kurallar, `["squash"]`, `["squash","merge"]`, "dal main: kural pull_request farklı"},
 		{"eski inceleme", kurallar, `"dismiss_stale_reviews_on_push":true`, `"dismiss_stale_reviews_on_push":false`, "dal main: kural pull_request farklı"},
+		{"inceleme düşürme", kurallar, `"dismissal_restriction":{"enabled":false`, `"dismissal_restriction":{"enabled":true`, "dal main: kural pull_request farklı"},
+		{"ek onay", kurallar, `"require_extra_approval_for_unattributed_changes":true`, `"require_extra_approval_for_unattributed_changes":false`, "dal main: kural pull_request farklı"},
+		{"yeni dalda denetim yok", kurallar, `"do_not_enforce_on_create":false`, `"do_not_enforce_on_create":true`, "dal main: kural required_status_checks farklı"},
 		{"denetim eksik", kurallar, `{"context":"tarama","integration_id":15368},`, "", "dal main: kural required_status_checks farklı"},
 		{"denetim başka App", kurallar, `"yapi","integration_id":15368`, `"yapi","integration_id":7`, "dal main: kural required_status_checks farklı"},
 		{"yönetici atlar", ortamlar, `"name":"production","updated_at":"2026-12-01T00:00:00Z","can_admins_bypass":false`,
 			`"name":"production","can_admins_bypass":true`, "ortam production: can_admins_bypass farklı"},
-		{"ortam yok", ortamlar, "," + ortam("production-keycloak"), "", "ortam production-keycloak yok"},
-		{"ortam fazla", ortamlar, `"environments":[`, `"environments":[{"name":"baska","protection_rules":[],"deployment_branch_policy":null},`, "ortam baska fazla"},
-		{"ikinci onaylayıcı", ortamlar, kisi + "]}],\n\t\"deployment_branch_policy\":{\"protected_branches\":false,\"custom_branch_policies\":true}}]}",
-			kisi + "," + kisi + "]}],\n\t\"deployment_branch_policy\":{\"protected_branches\":false,\"custom_branch_policies\":true}}]}",
+		{"ortam yok", ortamlar, "," + ortam("production-keycloak") + `],"total_count":4`, `],"total_count":3`, "ortam production-keycloak yok"},
+		{"ortam fazla", ortamlar, `],"total_count":4`, `,{"name":"baska","protection_rules":[],"deployment_branch_policy":null}],"total_count":5`, "ortam baska fazla"},
+		{"ikinci onaylayıcı", ortamlar, kisi + "]}],\n\t\"deployment_branch_policy\":{\"protected_branches\":false,\"custom_branch_policies\":true}}]",
+			kisi + "," + kisi + "]}],\n\t\"deployment_branch_policy\":{\"protected_branches\":false,\"custom_branch_policies\":true}}]",
 			"ortam production-keycloak: protection_rules farklı"},
 		{"dal serbest", "/environments/production-config/deployment-branch-policies", `"main"`, `"*"`, "ortam production-config: dallar farklı"},
 	} {
@@ -102,6 +106,14 @@ func TestGitHubAyarlari(t *testing.T) {
 	for _, x := range s.Satirlar {
 		if strings.Contains(x.Ileti, "baskasi") || x.Ileti == rapor.GizliIleti {
 			t.Errorf("satır %q", x.Ileti)
+		}
+	}
+	// Bir sayfaya sığmayan liste eksik okunmuş olur.
+	for _, yol := range []string{ortamlar, "/environments/production/deployment-branch-policies"} {
+		gh := canliGitHub()
+		gh[yol] = strings.NewReplacer(`"total_count":4`, `"total_count":101`, `"total_count":1`, `"total_count":101`).Replace(gh[yol])
+		if s, err := GitHub(gh, depo).Bak(t.Context()); err == nil {
+			t.Errorf("%s eksik ama hata yok: %+v", yol, s)
 		}
 	}
 	for yol := range canliGitHub() {
