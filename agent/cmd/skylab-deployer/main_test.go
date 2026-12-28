@@ -99,6 +99,26 @@ func TestKipAnahtarlari(t *testing.T) {
 	}
 }
 
+// Issue yazımı ayrı anahtardır: toplayıcı onsuz da açılır, gölge kipte ya da toplayıcı kapalıyken verilmez.
+func TestGeceFarkiAnahtari(t *testing.T) {
+	for _, o := range []struct {
+		kip         string
+		fark, issue bool
+		gecer       bool
+	}{
+		{"golge", true, false, true}, {"canli", true, false, true}, {"canli", true, true, true},
+		{"golge", true, true, false}, {"canli", false, true, false},
+	} {
+		a := ayar{kip: o.kip, geceFarki: o.fark, geceFarkiIssue: o.issue}
+		if o.kip == "canli" {
+			a.canliUrunler = "skymail-frontend"
+		}
+		if _, err := kipDenetle("calis", a); (err == nil) != o.gecer {
+			t.Errorf("%+v: %v", o, err)
+		}
+	}
+}
+
 // Sunucudaki sihirbazlar bu satırları birebir arar (canlıya alma, kurulum ve yükseltme): bulamayan sihirbaz ajanı gölgeye
 // döndürür. Metin değişmez, yeni bilgi yalnız sona eklenir.
 func TestBaslangicMetni(t *testing.T) {

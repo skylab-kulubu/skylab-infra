@@ -602,6 +602,10 @@ bakar (`fark`). Varsayılan kapalıdır. Yalnız okur: motorların salt okur `Dr
   saatten eski sonucu okunamadı sayılır. Kurulmamış denetim ve açılmamış motor kapalıdır, hata değildir.
 - **Posta:** o sabah yeni ya da değişmiş bütün farklar tek postadır ve yalnız işletme alıcısına gider. Süren fark yeniden
   postalanmaz. Okunamayan kaynak ilk sabah, sonra haftada bir yazılır; açık bir kaynağın kapanması bir kez yazılır.
+- **Issue:** ayrı anahtar, `-gece-farki-issue` (yalnız canlı kipte). Kaynak başına tek issue vardır; fark değişince metni
+  güncellenir, kapanınca issue kapanır, okunamayan ya da kapalı kaynağınki açık kalır. Elle kapatılan issue, fark değişmedikçe
+  yeniden açılmaz. Depo herkese açık olduğu için metinde değer yoktur; OpenTofu kaynağının ya da kuyruğun adı yazılır,
+  kullanıcı, izin ve başka denetimlerin farkında yalnız kaynağın adı kalır.
 - **Birleşmiş ama uygulanmamış değişiklik de farktır:** ajan iki durumu birbirinden ayıramaz.
 - **Zaman:** gece işleri (yedek, parola değişimi, politika ve Keycloak denetimleri) 07.00'ye kadar biter. O sırada bir
   kayıt işleniyor ya da sunucuda başka bir iş koşuyorsa ölçüm bekler; sürerken başlarsa sonucu atılır. Posta gitmezse ya da
@@ -648,7 +652,8 @@ Ajanın GitHub App'i `skylab-deployer`'dır; anahtarı OpenBao'da `kv/ops` → `
 anahtarla yalnız `skylab-infra` deposuna ve o anki kipin izinlerine daraltılmış bir saatlik token ister. Gölge kipin
 izinleri yalnız okumadır (`actions`, `contents`, `deployments`, `metadata`), yani gölge kipte GitHub'a yazmak token
 düzeyinde de olanaksızdır. Canlı kipte bunlara yalnız dağıtım durumu ve check run yazma eklenir (`deployments: write`,
-`checks: write`). Token yalnız bellekte durur, bitmeden 5 dakika önce yenilenir ve basıldığında `[gizli]`
+`checks: write`). Gece farkının issue'ları için ayrı bir token istenir (`issues: write`): App'te bu izin yoksa yalnız issue
+yazımı düşer. Token yalnız bellekte durur, bitmeden 5 dakika önce yenilenir ve basıldığında `[gizli]`
 yazar. GitHub'ın verdiği token'ın izinleri ya da depoları istenenden farklıysa token kullanılmaz.
 
 ## Bilinen sınırlar

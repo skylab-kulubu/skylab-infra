@@ -58,7 +58,7 @@ import (
 var surum = "dev"
 
 type ayar struct {
-	canliAyar, geceFarki                                                                                         bool
+	canliAyar, geceFarki, geceFarkiIssue                                                                         bool
 	kip, canliUrunler, gunluk, tamGunluk, baoAdresi, baoMount, appYolu, dokployYolu, dokployAlani, dokployAdresi string
 	aralik                                                                                                       time.Duration
 	yenidenDenetle                                                                                               bool
@@ -109,6 +109,7 @@ func komutSatiri(calistir func(context.Context, string, ayar, io.Writer) error) 
 	fs.StringVar(&a.canliUrunler, "canli-urunler", "", "canlı kipte ajanın production'a yazabileceği ürünler (virgüllü)")
 	fs.BoolVar(&a.canliAyar, "canli-ayar", false, "canlı kipte ajan ayar planını GitHub'a yazar ve onaylanan planı uygular")
 	fs.BoolVar(&a.geceFarki, "gece-farki", false, "her sabah canlı ayarların depodan farkını topla, yeni farkı postala (salt okur)")
+	fs.BoolVar(&a.geceFarkiIssue, "gece-farki-issue", false, "gece farkını platform deposunda issue olarak da tut (App'te issues: write ister)")
 	fs.StringVar(&a.gunluk, "gunluk", gunluk.VarsayilanKok, "günlük kökü")
 	fs.StringVar(&a.tamGunluk, "tam-gunluk", rapor.VarsayilanTamGunluk, "0600 tam günlük dizini")
 	fs.StringVar(&a.baoAdresi, "bao-adresi", "", "OpenBao adresi (iç ağ)")
@@ -320,6 +321,10 @@ func calistir(ctx context.Context, komut string, a ayar, cikti io.Writer) error 
 	if a.geceFarki {
 		ag.Fark = toplayici
 	}
+	if a.geceFarkiIssue {
+		issue := &github.Uygulama{Kimlik: kimlik, Depolar: uyg.Depolar, Izinler: github.IssueIzinleri()}
+		toplayici.Defter = &github.Istemci{Jeton: issue, Sahip: politika.Sahip, Depo: politika.Depo}
+	}
 	basladi := baslangicMetni(canli, canliUrunler, a.canliAyar)
 	fmt.Fprintf(cikti, "skylab-deployer %s %s\n", surum, basladi)
 	_ = tam.Yaz("sürüm %s %s", surum, basladi)
@@ -373,6 +378,8 @@ func kipDenetle(komut string, a ayar) ([]string, error) {
 		return nil, errors.New("ölçüm yalnız gölge kipte koşar")
 	case a.kip == "canli" && len(l) == 0 && !a.canliAyar:
 		return nil, errors.New("-kip canli için -canli-urunler ya da -canli-ayar gerekli; ikisi de yoksa gölge kip kullanılır")
+	case a.geceFarkiIssue && (a.kip != "canli" || !a.geceFarki):
+		return nil, errors.New("-gece-farki-issue yalnız -kip canli ve -gece-farki ile verilir; gölge kipte ajan hiçbir şeye yazmaz")
 	case a.canliAyar && !a.tofu:
 		return nil, errors.New("-canli-ayar, -tofu kapalıyken çalışmaz")
 	case a.canliAyar && !tofu.HedefGecerli(a.tofuYedekHedefi):

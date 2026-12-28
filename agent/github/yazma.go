@@ -20,22 +20,27 @@ var durumlar = []string{"queued", "in_progress", "success", "failure", "error", 
 
 // yaz POST ile JSON gönderir. Yalnız canlı kipte, yazma izinli token'la kullanılır; gölge kipin token'ı okumadır.
 func (i *Istemci) yaz(ctx context.Context, yol string, govde any) error {
+	return i.gonder(ctx, http.MethodPost, yol, govde, http.StatusCreated)
+}
+
+// gonder yalnız beklenen kodu başarı sayar.
+func (i *Istemci) gonder(ctx context.Context, yontem, yol string, govde any, beklenen int) error {
 	b, err := json.Marshal(govde)
 	if err != nil {
 		return err
 	}
-	req, err := i.istek(ctx, http.MethodPost, yol, bytes.NewReader(b))
+	req, err := i.istek(ctx, yontem, yol, bytes.NewReader(b))
 	if err != nil {
 		return err
 	}
 	res, err := i.http().Do(req)
 	if err != nil {
-		return fmt.Errorf("POST %s: %w", yolAdi(yol), err)
+		return fmt.Errorf("%s %s: %w", yontem, yolAdi(yol), err)
 	}
 	defer res.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, enCokGovde))
-	if res.StatusCode != http.StatusCreated {
-		return &HTTPHatasi{Yontem: http.MethodPost, Yol: yolAdi(yol), Kod: res.StatusCode}
+	if res.StatusCode != beklenen {
+		return &HTTPHatasi{Yontem: yontem, Yol: yolAdi(yol), Kod: res.StatusCode}
 	}
 	return nil
 }
