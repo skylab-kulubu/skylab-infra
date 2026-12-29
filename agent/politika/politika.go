@@ -196,7 +196,8 @@ type Urun struct {
 	// kendisi önceki imaja dönmez, durur ve geri alma yolunu yazar.
 	Goc        bool
 	Veritabani Veritabani
-	// Saglik: dışarıdan çağrılan sağlık adresi; yayından sonra üç kez art arda SaglikKod dönmeli.
+	// Saglik: dışarıdan çağrılan sağlık adresi; yayından sonra üç kez art arda SaglikKod dönmeli. Dışarıya açık olmayan üründe
+	// boştur: ajan yalnız kabın kendi sağlık denetimine bakabilir. Böyle bir ürün canlı kipe açılmaz.
 	Saglik    string
 	SaglikKod int
 	// Isaretli: ön yüzün oturumsuz açılan bir sayfası. Next.js her dosya adresine derlemenin adını koyar (dpl=<commit>);
@@ -348,6 +349,13 @@ var skynotify = Veritabani{
 	GocKomutu: []string{"./skynotify-backend", "migrate"},
 }
 
+var skymail = Veritabani{
+	Ad: "skymail", Duzen: GocAcilista, Kayit: KayitGolangMigrate, AracKilidi: "skymail-backend migrations",
+	DokumTablolari: []string{"schema_migrations", "addresses", "messages"},
+	UygulamaRolu:   "skymail", SahipRolu: "skymail_owner", GocTablosu: "schema_migrations",
+	GocKomutu: []string{"./skymail-backend", "migrate"},
+}
+
 var core = Veritabani{
 	Ad: "core", Duzen: GocAcilista, Kayit: KayitSurumSatiri, AracKilidi: "core-backend migrations", KipYokken: "apply",
 	DokumTablolari: []string{"schema_migrations", "users", "account_deletion_requests"},
@@ -393,6 +401,10 @@ var katalog = []Urun{
 		Ad: "skynotify-frontend", Ortam: OrtamProduction, Imaj: "ghcr.io/skylab-kulubu/skynotify-frontend",
 		Uygulama: "sky-lab-production-skynotify-frontend-z32ui5", Goc: false,
 		Saglik: "https://notify.yildizskylab.com/api/health", SaglikKod: 200, Isaretli: "https://notify.yildizskylab.com/login",
+	},
+	{
+		Ad: "skymail-backend", Ortam: OrtamProduction, Imaj: "ghcr.io/skylab-kulubu/skymail-backend",
+		Uygulama: "sky-lab-production-skymail-backend-wnhuqq", Goc: true, Veritabani: skymail,
 	},
 }
 

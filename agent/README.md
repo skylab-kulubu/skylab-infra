@@ -120,7 +120,7 @@ yazılır: ağ hatası metni sunucunun yerel adresini taşıyabilir.
   }
   ```
 
-  Sürümün hane sayısı ürünün göç kaydından gelir: `core-backend` ve `skynotify-backend`te 14, `account-center`da 4. `onceki`
+  Sürümün hane sayısı ürünün göç kaydından gelir: `account-center`da 4, öbürlerinde 14. `onceki`
   yalnız göç aracı uyguladığı her göçü ayrı satırda tutan üründe yazılır ve orada zorunludur (aşağıda "Göç kaydının üç
   biçimi"): kaynaktaki eski göçlerin hepsi, sırayla; sonuncusu `taban`dır, yoksa `production_son`.
 
@@ -140,8 +140,9 @@ yazılır: ağ hatası metni sunucunun yerel adresini taşıyabilir.
   gitmemesi gereken göçlerdir. `dogrulama` göçün `<sürüm>.verify.sql` dosyasının metnidir ve zorunludur; blok yorum,
   ters bölü ve satır sonu ile sekme dışında denetim karakteri taşıyamaz.
 - Ürünün Dokploy uygulaması, imajı, sağlık adresi ve veritabanı plandan değil, ajanın gömülü kataloğundan gelir.
-  Katalogda canlı kipe açılabilen tek ürün `skymail-frontend`; göçsüz `skynotify-frontend` ile göçlü üç ürün
-  (`skynotify-backend`, `core-backend`, `account-center`) kapalıdır. Öbürleri hatta girdikçe eklenir.
+  Katalogda canlı kipe açılabilen tek ürün `skymail-frontend`; göçsüz `skynotify-frontend` ile göçlü dört ürün
+  (`skynotify-backend`, `skymail-backend`, `core-backend`, `account-center`) kapalıdır. Öbürleri hatta girdikçe eklenir.
+  `skymail-backend` dışarıya açık değildir, sağlık adresi yoktur; toplu yayının tablosunda da yer almaz, bugün yayınlanamaz.
 - Görev planı (`"tur": "gorev"`) yalnız bir `gorev` nesnesi taşır: `{"ad": "<görev>", "ozet": "<64 onaltılık>"}`. `ad`,
   `kaynak_commit`'teki `gorevler/<ad>/` dizini; `ozet`, oradaki iki dosyanın sha256'larının (`gorev.json`, sonra koşacak
   dosya; ham 32 bayt) art arda sha256'sıdır. Ne koşacağı planda yazmaz: ajan dosyaları kendisi alır, özet tutmazsa koşmaz.
@@ -185,7 +186,7 @@ Kaydın biçimi, tablosu ve araç kilidi katalogdadır; ajan yalnız okur, kayd�
 
 | Biçim | Ürün | Kayıt | Eksik eski göç | Düşen göç |
 |---|---|---|---|---|
-| `golang-migrate` | `skynotify-backend` | tek satır: son sürüm ve `dirty` | araç atlar | kayıt `dirty` kalır, onarılmadan imaj açılmaz |
+| `golang-migrate` | `skynotify-backend`, `skymail-backend` | tek satır: son sürüm ve `dirty` | araç atlar | kayıt `dirty` kalır, onarılmadan imaj açılmaz |
 | `surum-satiri` | `core-backend` | göç başına satır, 14 haneli sürüm | araç uygular | kayda yazılmaz, sonraki açılışta baştan denenir |
 | `dosya-adi` | `account-center` | göç başına satır, dosya adı; sürüm ilk 4 hane | araç uygular | aynı |
 
