@@ -25,6 +25,7 @@ func TestDuranKapininAdi(t *testing.T) {
 		return p.github["/actions/runs/22/attempts/2/jobs"].(ucNesne)["jobs"].([]any)[i].(ucNesne)
 	}
 	dosya := func(p *ucProvasi) ucNesne { return p.github["/pulls/11/files"].([]any)[0].(ucNesne) }
+	gocNedeni := map[string]string{"PR göçü": "#11 göç dosyası değiştiriyor", "ağaçta göç": "ağacında göç dosyası var"}
 	for ad, v := range map[string]struct {
 		kapi string
 		boz  func(*ucProvasi)
@@ -60,14 +61,18 @@ func TestDuranKapininAdi(t *testing.T) {
 			p := yeniUcProvasi(t)
 			v.boz(p)
 			_, err := akis.Hazirla(t.Context(), g, p.okuyucu())
-			if err == nil || err.Error() != akis.ErrKanit.Error()+" (duran kapı: "+v.kapi+")" {
+			beklenen := akis.ErrKanit.Error() + " (duran kapı: " + v.kapi + ")"
+			if neden := gocNedeni[ad]; neden != "" {
+				beklenen += ". Ürün göçsüz tanımlı ama " + neden + ". Göç bilgisi ürün tablosuna (toplu/urun) eklenmeden yayınlanmaz."
+			}
+			if err == nil || err.Error() != beklenen {
 				t.Fatalf("beklenen kapı %s, ileti %v", v.kapi, err)
 			}
 		})
 	}
 
 	t.Run("ağ hatası", func(t *testing.T) {
-		i := Yeni("ghs_sahte")
+		i := Yeni("ghs_sahte", urunu)
 		i.tasiyici = tasiyiciIslev(func(*http.Request) (*http.Response, error) { return nil, gizli })
 		if _, err := akis.Hazirla(t.Context(), g, i); err == nil || err.Error() != akis.ErrKanit.Error()+" (duran kapı: kaynak)" {
 			t.Fatalf("ileti %v", err)

@@ -22,6 +22,14 @@ type gitCommit struct {
 	Ebeveynler []nesne `json:"parents"`
 }
 
+// ebeveyn ilk ebeveyndir. İlk commit'te boştur.
+func (c gitCommit) ebeveyn() string {
+	if len(c.Ebeveynler) == 0 {
+		return ""
+	}
+	return c.Ebeveynler[0].SHA
+}
+
 func (o *okuma) dal(ctx context.Context, ad string) (hazirlik.Commit, error) {
 	var d struct {
 		Ad string    `json:"name"`
@@ -86,28 +94,40 @@ func (o *okuma) gecmis(ctx context.Context, main hazirlik.Commit, uretimAgac, is
 	return nil, errors.New("production ağacı ve kaynak main'in son 600 ilk ebeveyninde doğrulanamadı")
 }
 
-func (o *okuma) gocsuzAgac(ctx context.Context, sha string) error {
+type agacKaydi struct {
+	Yol string `json:"path"`
+	Tur string `json:"type"`
+	SHA string `json:"sha"`
+}
+
+func (o *okuma) agac(ctx context.Context, sha string) ([]agacKaydi, error) {
 	var a struct {
-		SHA     string `json:"sha"`
-		Kesildi *bool  `json:"truncated"`
-		Icerik  []struct {
-			Yol string `json:"path"`
-			Tur string `json:"type"`
-			SHA string `json:"sha"`
-		} `json:"tree"`
+		SHA     string      `json:"sha"`
+		Kesildi *bool       `json:"truncated"`
+		Icerik  []agacKaydi `json:"tree"`
 	}
 	if err := o.al(ctx, "/git/trees/"+sha+"?recursive=1", &a); err != nil {
-		return fmt.Errorf("göç yolları okunamadı: %w", err)
+		return nil, fmt.Errorf("göç yolları okunamadı: %w", err)
 	}
 	if a.SHA != sha || a.Kesildi == nil || *a.Kesildi || len(a.Icerik) == 0 {
-		return errors.New("göç yolları için tam ağaç doğrulanamadı")
+		return nil, errors.New("göç yolları için tam ağaç doğrulanamadı")
 	}
 	for _, x := range a.Icerik {
 		if x.Yol == "" || !gecerliSHA(x.SHA) || (x.Tur != "tree" && x.Tur != "blob" && x.Tur != "commit") {
-			return errors.New("ağaç kaydı eksik")
+			return nil, errors.New("ağaç kaydı eksik")
 		}
+	}
+	return a.Icerik, nil
+}
+
+func (o *okuma) gocsuzAgac(ctx context.Context, sha string) error {
+	l, err := o.agac(ctx, sha)
+	if err != nil {
+		return err
+	}
+	for _, x := range l {
 		if hazirlik.GocMu(x.Yol) {
-			return errors.New("göçsüz pilotun ağacında göç yolu bulundu")
+			return hazirlik.GocsuzUrun("ağacında göç dosyası var")
 		}
 	}
 	return nil

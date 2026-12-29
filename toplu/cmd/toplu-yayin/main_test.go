@@ -6,9 +6,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +19,7 @@ import (
 	"github.com/skylab-kulubu/skylab-infra/agent/plan"
 	"github.com/skylab-kulubu/skylab-infra/agent/politika"
 	"github.com/skylab-kulubu/skylab-infra/toplu/akis"
+	"github.com/skylab-kulubu/skylab-infra/toplu/urun"
 )
 
 type okuma func(akis.Girdi) ([]akis.Kanit, error)
@@ -67,8 +70,8 @@ func TestGirdi(t *testing.T) {
 		"CD_ACIK": "", "GITHUB_JOB": "yayin", "GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/yan",
 		"GITHUB_WORKFLOW_REF": "yan", "GITHUB_WORKFLOW_SHA": strings.Repeat("2", 40),
 		"GITHUB_REPOSITORY": "catal/skylab-infra", "GITHUB_RUN_ID": "0", "GITHUB_RUN_ATTEMPT": "1\nX=2",
-		"GITHUB_SHA": "ana", "URUNLER": "skymail-frontend,skymail-frontend", "KAYNAK_SHA": "abcd", "YASAK_GOC": "V1",
-		"GERI_AL": "true", "DUZELTME": "evet", "GH_TOKEN": "", "CD_YAZ": "true",
+		"GITHUB_SHA": "ana", "URUNLER": "skymail-frontend skymail-frontend", "KAYNAK_SHA": "abcd", "YASAK_GOC": "V1",
+		"GERI_AL": "true", "DUZELTME": "evet", "GH_TOKEN": "", "CD_YAZ": "skymail-frontend true",
 	} {
 		t.Run(ad, func(t *testing.T) {
 			t.Setenv(ad, deger)
@@ -97,8 +100,82 @@ func TestGirdi(t *testing.T) {
 	if g, err = girdi("plan"); err != nil || !g.GeriAl || !g.Urunler[0].Duzeltme {
 		t.Fatal("düzeltme işareti taşınmadı")
 	}
+	t.Setenv("YASAK_GOC", "20261228100000")
+	if _, err := girdi("plan"); err == nil {
+		t.Fatal("göçsüz üründe yasak göç kabul edildi")
+	}
+	t.Setenv("URUNLER", "skynotify-backend")
+	t.Setenv("YASAK_GOC", " 20261228100000  20261228110000")
+	if g, err = girdi("plan"); err != nil || !slices.Equal(g.YasakGoc, []string{"20261228100000", "20261228110000"}) {
+		t.Fatalf("yasak göçler taşınmadı: %+v %v", g, err)
+	}
+	t.Setenv("YASAK_GOC", "20261228100000,20261228110000")
+	if _, err := girdi("plan"); err == nil {
+		t.Fatal("bozuk yasak listesi kabul edildi")
+	}
+	// Hane sayısı ürünün kendisindendir: başka bir ürünün sürümü geçmez.
+	for _, d := range []struct {
+		urun, goc string
+		olur      bool
+	}{{"core-backend", "20261228100000", true}, {"core-backend", "0011", false}, {"account-center", "0011", true}, {"account-center", "20261228100000", false}} {
+		t.Setenv("URUNLER", d.urun)
+		t.Setenv("YASAK_GOC", d.goc)
+		if _, err := girdi("plan"); (err == nil) != d.olur {
+			t.Errorf("%s, yasak göç %s: %v", d.urun, d.goc, err)
+		}
+	}
 	if _, err := girdi("yayinla"); err == nil {
 		t.Fatal("bilinmeyen kip kabul edildi")
+	}
+}
+
+// CD_YAZ'ın saydığı ürün yayınlanır, saymadığı gölge kalır. Bir ürünü açmak ötekini açmaz.
+func TestAcikUrunYalnizKendisiniAcar(t *testing.T) {
+	kosu(t)
+	for _, d := range []struct {
+		yaz, urun string
+		gercek    bool
+	}{
+		{"skymail-frontend", "skynotify-backend", false},
+		{"skynotify-backend", "skymail-frontend", false},
+		{"skymail-frontend", "skymail-frontend", true},
+		{"skymail-frontend skynotify-backend", "skynotify-backend", true},
+	} {
+		t.Setenv("CD_YAZ", d.yaz)
+		t.Setenv("URUNLER", d.urun)
+		if g, err := girdi("plan"); err != nil || g.Gercek != d.gercek {
+			t.Errorf("CD_YAZ %q, seçilen %s: gerçek %v, %v", d.yaz, d.urun, g.Gercek, err)
+		}
+	}
+}
+
+// CD_YAZ yalnız öteki ürünü sayarken onaylanan koşu yazarı kurmaz, yani yayın anahtarını okumaz.
+func TestKapaliUrunOnaydanSonraDaYazmaz(t *testing.T) {
+	p := onayBekleyen(t, "skynotify-backend")
+	p.yazar = func() (akis.Yazar, error) {
+		t.Error("kapalı ürün için yazar kuruldu")
+		return nil, errors.New("yazar yok")
+	}
+	if err := p.dogrula(t, okuma(kanit)); err != nil || !strings.HasPrefix(oku(t, "sonuc"), "### Gölge denetimi") {
+		t.Fatalf("%v\n%s", err, oku(t, "sonuc"))
+	}
+}
+
+// İş akışı yalnız tablodaki ürünleri sunar ve anahtarı işe yalnız seçilen ürün CD_YAZ'da sayılıysa verir.
+func TestIsAkisi(t *testing.T) {
+	metin := oku(t, "../../../"+isAkisi)
+	_, secenekler, _ := strings.Cut(metin, "        options:\n")
+	secenekler, _, _ = strings.Cut(secenekler, "        required:")
+	var beklenen strings.Builder
+	for _, ad := range urun.Adlar() {
+		fmt.Fprintf(&beklenen, "          - %s\n", ad)
+	}
+	if secenekler != beklenen.String() {
+		t.Errorf("urunler seçenekleri ürün tablosuyla aynı değil:\n%s", secenekler)
+	}
+	const anahtar = "          YAYIN_ANAHTARI: ${{ contains(format(' {0} ', vars.CD_YAZ), format(' {0} ', inputs.urunler)) && secrets.SKYLAB_RELEASE_APP_PRIVATE_KEY || '' }}\n"
+	if strings.Count(metin, "SKYLAB_RELEASE_APP_PRIVATE_KEY") != 1 || !strings.Contains(metin, anahtar) {
+		t.Error("yayın anahtarı seçilen ürün CD_YAZ'da sayılmadan da işe veriliyor")
 	}
 }
 
@@ -302,7 +379,7 @@ func TestGercekYayin(t *testing.T) {
 		t.Fatal("onay olmadan yazar kuruldu")
 	}
 	anahtarsiz := p
-	anahtarsiz.yazar = yazarKur // Ortamda anahtar yok.
+	anahtarsiz.yazar = func() (akis.Yazar, error) { return yazarKur(urun.Urun{}) } // Ortamda anahtar yok.
 	if err := anahtarsiz.dogrula(t, okuma(kanit)); err == nil || !strings.Contains(err.Error(), "client_id") {
 		t.Fatalf("anahtarsız yazar: %v", err)
 	}
@@ -323,7 +400,7 @@ func TestGercekYayin(t *testing.T) {
 func TestRapor(t *testing.T) {
 	kosu(t)
 	dolu := akis.Sonuc{Evre: akis.EvreYayinda, Kayit: 9, PR: 54, Production: "abc", Surum: "v1.2.0"}
-	if err := raporla(dolu, nil); err != nil {
+	if err := raporla("skymail-frontend", dolu, nil); err != nil {
 		t.Fatal(err)
 	}
 	for _, x := range []string{"### Yayın tamamlandı", "kaydı 9", "[#54](https://github.com/skylab-kulubu/skymail-frontend/pull/54)", "`abc`",
@@ -336,7 +413,7 @@ func TestRapor(t *testing.T) {
 	for evre, x := range map[akis.Evre]string{akis.EvreYok: "sunucu değişmedi. Yeni deneme", akis.EvreBirlesti: "kurtarma sihirbazını",
 		akis.EvreTeslim: "dağıtım kaydına", akis.EvreYayinda: "yalnız sürüm adımı"} {
 		t.Setenv("GITHUB_STEP_SUMMARY", "yok/ozet") // Özet yazılamasa da neden kaybolmaz.
-		if err := raporla(akis.Sonuc{Evre: evre, Kayit: 9}, neden); !errors.Is(err, neden) || !errors.As(err, new(yarimYayin)) {
+		if err := raporla("skymail-frontend", akis.Sonuc{Evre: evre, Kayit: 9}, neden); !errors.Is(err, neden) || !errors.As(err, new(yarimYayin)) {
 			t.Errorf("%d: %v", evre, err)
 		}
 		if s := kalan(akis.Sonuc{Evre: evre}); !strings.Contains(s, x) {

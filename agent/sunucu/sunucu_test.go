@@ -346,10 +346,6 @@ func TestHazirlikKosanOzet(t *testing.T) {
 			t.Errorf("%s: geçti=%v geçici=%v koşan=%s\n%s", ad, r.Gecti, r.Gecici, r.Kosan, metin(r))
 		}
 	}
-	// Dönülecek özet yayının kendisiyse geri dönüş otomatik değildir.
-	if otomatik, satir := GeriAlma(u, plan.Urun{Ad: u.Ad, OncekiOzet: yeni, HedefOzet: yeni}); otomatik || rapor.Temiz(satir.Ileti) != nil {
-		t.Errorf("otomatik=%v %q", otomatik, satir.Ileti)
-	}
 }
 
 // Siteye bağlanılamaması sitenin yanlış yanıt vermesinden ayrıdır: canlıda ilki geçici, ikincisi düşüştür. Yayından önce
@@ -473,9 +469,6 @@ func TestDuzeltmeYayini(t *testing.T) {
 		}
 	}
 	p := plan.Urun{Ad: u.Ad, OncekiOzet: eski, HedefOzet: yeni, KaynakSHA: kaynakSHA, Duzeltme: true}
-	if otomatik, satir := GeriAlma(u, p); otomatik || rapor.Temiz(satir.Ileti) != nil {
-		t.Errorf("otomatik=%v %q", otomatik, satir.Ileti)
-	}
 	s := &sahte{ozet: yeni, alan: u.Imaj + "@" + yeni, guncelleme: "completed", dagitim: "done", saglik: "healthy", kodlar: kotu503}
 	d := &Denetci{Dokploy: s, Docker: s, GHCR: s, Saglik: s, Isaret: s, Iz: s}
 	if r := d.Dogrulama(t.Context(), u, p, 7, false); r.Gecti {

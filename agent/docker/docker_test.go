@@ -6,7 +6,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestDokployPortu(t *testing.T) {
@@ -84,5 +86,152 @@ func TestDokployPortuVeOzetler(t *testing.T) {
 	}
 	if yazim != 0 {
 		t.Fatal("Docker'a yazım")
+	}
+}
+
+// sunucu yalnız GET kabul eden sahte Docker'dır.
+func sunucu(t *testing.T, yanitlar map[string]string) *Istemci {
+	t.Helper()
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		y, var_ := yanitlar[r.URL.Path]
+		if r.Method != http.MethodGet || !var_ {
+			http.NotFound(w, r)
+			return
+		}
+		fmt.Fprint(w, y)
+	}))
+	t.Cleanup(s.Close)
+	return &Istemci{Taban: s.URL}
+}
+
+func TestKosanKap(t *testing.T) {
+	const pg = `{"Id":"k1","Names":["/pg-uretim-abc.1.xyz"]}`
+	for ad, d := range map[string]struct{ liste, kimlik string }{
+		"tek":                {`[` + pg + `,{"Id":"k2","Names":["/baska-pg-uretim-abc"]}]`, "k1"},
+		"yok":                {`[]`, ""},
+		"iki":                {`[` + pg + `,{"Id":"k3","Names":["/pg-uretim-abc.1.eski"]}]`, ""},
+		"süzgeçten geçen ad": {`[{"Id":"k2","Names":["/baska-pg-uretim-abc"]}]`, ""},
+	} {
+		id, err := sunucu(t, map[string]string{"/containers/json": d.liste}).KosanKap(t.Context(), "pg-uretim-")
+		if id != d.kimlik || (err == nil) != (d.kimlik != "") {
+			t.Errorf("%s: %q %v", ad, id, err)
+		}
+	}
+}
+
+func TestYasayanKap(t *testing.T) {
+	for liste, bek := range map[string]bool{
+		`[]`: false,
+		`[{"Id":"k1","Names":["/skylab-goc-urun"]}]`:                                            true,
+		`[{"Id":"k1","Names":["/baska-skylab-goc-urun"]}]`:                                      false,
+		`[{"Id":"k1","Names":["/skylab-goc-urun"]},{"Id":"k2","Names":["/skylab-goc-urun-2"]}]`: true,
+	} {
+		if v, err := sunucu(t, map[string]string{"/containers/json": liste}).YasayanKap(t.Context(), "skylab-goc-urun"); err != nil || v != bek {
+			t.Errorf("%s: %v %v", liste, v, err)
+		}
+	}
+	if _, err := sunucu(t, nil).YasayanKap(t.Context(), "skylab-goc-urun"); err == nil {
+		t.Error("okunamayan kap listesi yok sayıldı")
+	}
+}
+
+func TestOrtamdaMi(t *testing.T) {
+	for ortam, bek := range map[string]bool{
+		`["A=1","GOC=apply"]`:          true,
+		`["GOC=off"]`:                  false,
+		`["GOC="]`:                     false,
+		`["A=1"]`:                      false,
+		`null`:                         false,
+		`["GOC=apply","GOC=off"]`:      false,
+		`["XGOC=apply","GOC_2=apply"]`: false,
+	} {
+		i := sunucu(t, map[string]string{"/services/s": `{"Spec":{"TaskTemplate":{"ContainerSpec":{"Env":` + ortam + `}}}}`})
+		if v, err := i.OrtamdaMi(t.Context(), "s", "GOC", "apply", false); err != nil || v != bek {
+			t.Errorf("%s: %v %v", ortam, v, err)
+		}
+		// Yazılı değilken geçerli değeri istenen olan üründe yalnız başka bir değer yazılıysa tutmaz.
+		if v, err := i.OrtamdaMi(t.Context(), "s", "GOC", "apply", true); err != nil || v == strings.Contains(ortam, `"GOC=off"`) {
+			t.Errorf("%s, yokken: %v %v", ortam, v, err)
+		}
+	}
+	if _, err := sunucu(t, map[string]string{"/services/s": `{}`}).OrtamdaMi(t.Context(), "s", "GOC", "apply", true); err == nil {
+		t.Error("okunamayan servis tanımı")
+	}
+}
+
+func TestSaglikPayi(t *testing.T) {
+	gorev := `[{"Status":{}},{"Status":{"ContainerStatus":{"ContainerID":"k1"}}}]`
+	for saglik, bek := range map[string]time.Duration{
+		`{"Test":["CMD","x"],"Interval":10000000000,"StartPeriod":60000000000,"Retries":3}`: 90 * time.Second,
+		`{"Test":["CMD","x"]}`:          90 * time.Second,
+		`{"Test":["NONE"],"Retries":3}`: 0,
+		`null`:                          0,
+	} {
+		i := sunucu(t, map[string]string{"/tasks": gorev, "/containers/k1/json": `{"Config":{"Healthcheck":` + saglik + `}}`})
+		if p, err := i.SaglikPayi(t.Context(), "s"); err != nil || p != bek {
+			t.Errorf("%s: %s %v", saglik, p, err)
+		}
+	}
+	if _, err := sunucu(t, map[string]string{"/tasks": gorev}).SaglikPayi(t.Context(), "s"); err == nil {
+		t.Error("koşan kap yokken pay okundu")
+	}
+}
+
+func TestGorevKabi(t *testing.T) {
+	const gorev = `[{"Status":{}},{"Status":{"ContainerStatus":{"ContainerID":"eski"}}},{"Status":{"ContainerStatus":{"ContainerID":"k1"}}}]`
+	const eski = `{"State":{"Running":false},"Config":{"Env":["ADRES=eski"]}}`
+	k, err := sunucu(t, map[string]string{"/tasks": gorev, "/containers/eski/json": eski,
+		"/containers/k1/json": `{"State":{"Running":true},"Config":{"Env":["XADRES=a","ADRES=b=c"]},"Mounts":[{"Type":"bind","Source":"/k","Destination":"/h","RW":false}]}`}).
+		GorevKabi(t.Context(), "s", "ADRES")
+	if err != nil || k.ID != "k1" || k.Deger != "b=c" || !slices.Equal(k.Baglar, []Bag{{"bind", "/k", "/h"}}) {
+		t.Fatalf("%+v %v", k, err)
+	}
+	for ad, y := range map[string]map[string]string{
+		"görev listesi yok": {},
+		"koşan kap yok":     {"/tasks": gorev, "/containers/eski/json": eski},
+		"değişken yok":      {"/tasks": gorev, "/containers/k1/json": `{"State":{"Running":true},"Config":{"Env":["XADRES=gizli"]}}`},
+	} {
+		if k, err := sunucu(t, y).GorevKabi(t.Context(), "s", "ADRES"); err == nil || strings.Contains(err.Error(), "gizli") {
+			t.Errorf("%s: %+v %v", ad, k, err)
+		}
+	}
+}
+
+func TestKapDurumu(t *testing.T) {
+	bas := time.Date(2026, 12, 28, 10, 0, 0, 5, time.UTC)
+	for ad, d := range map[string]struct {
+		yanit                  string
+		bek                    KapDurumu
+		var_, basladi, kosuyor bool
+	}{
+		"yok":     {},
+		"koşuyor": {`{"Name":"/goc","State":{"Status":"running","StartedAt":"2026-12-28T10:00:00.000000005Z"},"Config":{"Env":["X=gizli"]}}`, KapDurumu{"running", bas, 0}, true, true, true},
+		"bitti":   {`{"Name":"/goc","State":{"Status":"exited","ExitCode":3,"StartedAt":"2026-12-28T10:00:00.000000005Z"}}`, KapDurumu{"exited", bas, 3}, true, true, false},
+		"hiç başlamadı": {`{"Name":"/goc","State":{"Status":"created","ExitCode":127,"StartedAt":"0001-01-01T00:00:00Z"}}`,
+			KapDurumu{"created", time.Time{}, 127}, true, false, false},
+		"siliniyor": {`{"Name":"/goc","State":{"Status":"removing","StartedAt":"2026-12-28T10:00:00.000000005Z"}}`, KapDurumu{"removing", bas, 0}, true, true, true},
+	} {
+		y := map[string]string{}
+		if d.yanit != "" {
+			y["/containers/goc/json"] = d.yanit
+		}
+		k, err := sunucu(t, y).KapDurumu(t.Context(), "goc")
+		if err != nil || k != d.bek || k.Var() != d.var_ || k.Basladi() != d.basladi || k.Kosuyor() != d.kosuyor {
+			t.Errorf("%s: %+v %v", ad, k, err)
+		}
+	}
+	for _, y := range []string{`{}`, `{"Name":"/baska","State":{"Status":"running"}}`, `x`} {
+		if k, err := sunucu(t, map[string]string{"/containers/goc/json": y}).KapDurumu(t.Context(), "goc"); err == nil {
+			t.Errorf("%s: %+v", y, k)
+		}
+	}
+}
+
+func TestKokDizin(t *testing.T) {
+	if k, err := sunucu(t, map[string]string{"/info": `{"DockerRootDir":"/var/lib/docker"}`}).KokDizin(t.Context()); err != nil || k != "/var/lib/docker" {
+		t.Fatal(k, err)
+	}
+	if _, err := sunucu(t, map[string]string{"/info": `{}`}).KokDizin(t.Context()); err == nil {
+		t.Fatal("kök dizinsiz yanıt kabul edildi")
 	}
 }

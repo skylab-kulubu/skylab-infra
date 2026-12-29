@@ -42,7 +42,7 @@ func girdi(sha string) akis.Girdi {
 
 func deneme(t *testing.T, m map[string]any) (*Istemci, *gozlem) {
 	t.Helper()
-	i := Yeni("ornek")
+	i := Yeni("ornek", urunu)
 	g := &gozlem{}
 	i.dis = g
 	i.tasiyici = tasiyiciIslev(func(r *http.Request) (*http.Response, error) {
@@ -245,7 +245,7 @@ func TestUretimKosulari(t *testing.T) {
 			is(1, 1, "imaj / derle", "skipped"), is(2, 1, "imaj / hazirlik", "success"), is(3, 1, "imaj / terfi", "failure")}},
 		"/actions/runs/31/attempts/2/jobs": n{"total_count": 1, "jobs": []any{is(4, 2, "imaj / terfi", "success")}},
 	}
-	i := Yeni("ornek")
+	i := Yeni("ornek", urunu)
 	i.tasiyici = tasiyiciIslev(func(r *http.Request) (*http.Response, error) {
 		yol := strings.TrimPrefix(r.URL.Path, "/repos/"+ornekDepo)
 		if q := r.URL.Query(); yol == "/actions/runs" && (q.Get("branch") != "production" || q.Get("head_sha") != uretimSHA || q.Get("event") != "push") {
@@ -278,7 +278,7 @@ func TestUretimKosulari(t *testing.T) {
 	if _, err := i.UretimKosulari(t.Context(), uretimSHA); err == nil {
 		t.Fatal("başka dalın koşusu kabul edildi")
 	}
-	if _, err := Yeni("").UretimKosulari(t.Context(), uretimSHA); err == nil {
+	if _, err := Yeni("", urunu).UretimKosulari(t.Context(), uretimSHA); err == nil {
 		t.Fatal("kimliksiz okuma")
 	}
 }
