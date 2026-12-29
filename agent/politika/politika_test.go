@@ -84,14 +84,18 @@ func TestListeler(t *testing.T) {
 
 // Canlı kipe açılabilen tek ürün pilottur; göçlü ürün kataloğa kapalı girer ve bu sürümün koşturabildiği düzendedir.
 func TestKatalog(t *testing.T) {
-	kayitlar := map[string]KayitBicimi{"skynotify-backend": KayitGolangMigrate, "core-backend": KayitSurumSatiri, "account-center": KayitDosyaAdi}
+	kayitlar := map[string]KayitBicimi{"skynotify-backend": KayitGolangMigrate, "skymail-backend": KayitGolangMigrate, "core-backend": KayitSurumSatiri, "account-center": KayitDosyaAdi}
 	uygulamalar := map[string]bool{}
 	for _, u := range katalog {
 		if u.CanliOlabilir != (u.Ad == "skymail-frontend") {
 			t.Errorf("%s canlı kipe açılabilir: %v", u.Ad, u.CanliOlabilir)
 		}
-		if u.Imaj != "ghcr.io/"+Sahip+"/"+u.Ad || u.Saglik == "" || u.SaglikKod == 0 || uygulamalar[u.Uygulama] {
+		if u.Imaj != "ghcr.io/"+Sahip+"/"+u.Ad || (u.Saglik == "") != (u.SaglikKod == 0) || uygulamalar[u.Uygulama] {
 			t.Errorf("eksik ya da yinelenen ürün bilgisi: %+v", u)
+		}
+		// Dış sağlık adresi unutulursa ajan denetimi sessizce atlar: adressiz ürün burada adıyla yazılır ve kapalı kalır.
+		if (u.Saglik == "") != (u.Ad == "skymail-backend") || u.Saglik == "" && u.CanliOlabilir {
+			t.Errorf("%s dış sağlık adresi %q, canlı kipe açılabilir %v", u.Ad, u.Saglik, u.CanliOlabilir)
 		}
 		uygulamalar[u.Uygulama] = true
 		v := u.Veritabani
@@ -165,7 +169,7 @@ func TestKayitHatasi(t *testing.T) {
 		"kilit yok":         func(v *Veritabani) { v.AracKilidi, v.AracKilidiSayisi = "", 0 },
 		"kilit iki biçimde": func(v *Veritabani) { v.AracKilidi, v.AracKilidiSayisi = "a", 1 },
 	} {
-		for _, v := range []Veritabani{skynotify, core, hesapMerkezi} {
+		for _, v := range []Veritabani{skynotify, skymail, core, hesapMerkezi} {
 			if err := v.DuzenHatasi(); err != nil {
 				t.Fatalf("%s: %v", v.Ad, err)
 			}
