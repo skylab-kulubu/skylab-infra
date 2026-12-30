@@ -143,6 +143,8 @@ yazılır: ağ hatası metni sunucunun yerel adresini taşıyabilir.
   Katalogda canlı kipe açılabilen tek ürün `skymail-frontend`; göçsüz `skynotify-frontend` ile göçlü dört ürün
   (`skynotify-backend`, `skymail-backend`, `core-backend`, `account-center`) kapalıdır. Öbürleri hatta girdikçe eklenir.
   `skymail-backend` dışarıya açık değildir, sağlık adresi yoktur; toplu yayının tablosunda da yer almaz, bugün yayınlanamaz.
+  Adresi olmayan üründe ajan dış sağlığın denetlenmediğini açıkça yazar. Sağlığın kanıtı koşan görevlerdir: hepsi beklenen
+  özette ve kabın kendi sağlık denetiminden geçmiş olmalı. Kabın sağlık denetimi de yoksa sağlık bilinmez, denetim düşer.
 - Görev planı (`"tur": "gorev"`) yalnız bir `gorev` nesnesi taşır: `{"ad": "<görev>", "ozet": "<64 onaltılık>"}`. `ad`,
   `kaynak_commit`'teki `gorevler/<ad>/` dizini; `ozet`, oradaki iki dosyanın sha256'larının (`gorev.json`, sonra koşacak
   dosya; ham 32 bayt) art arda sha256'sıdır. Ne koşacağı planda yazmaz: ajan dosyaları kendisi alır, özet tutmazsa koşmaz.

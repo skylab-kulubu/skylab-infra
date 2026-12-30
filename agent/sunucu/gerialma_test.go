@@ -260,3 +260,25 @@ func TestGeriAlmaKomutlariBaskaAlan(t *testing.T) {
 		}
 	}
 }
+
+// Dış adresi olmayan üründe boş adresli curl satırı ya da "beklenen yanıt: 0" yazılmaz; görevlerin sağlığı sorulur.
+func TestGeriAlmaKomutlariDisAdresYok(t *testing.T) {
+	u, _ := politika.UrunBul("skymail-backend")
+	yeni, eski := "sha256:"+strings.Repeat("d", 64), "sha256:"+strings.Repeat("e", 64)
+	for _, donus := range []Donus{DonusVar, DonusGoc, DonusAraya, DonusBaskaAlan, DonusBelirsiz} {
+		p := gocPlani()
+		p.HedefOzet, p.OncekiOzet = yeni, eski
+		m := (&Denetci{Goc: iyiGoc().kaynaklar()}).GeriAlmaKomutlari(t.Context(), u, p, "neden", donus, nil, "/x")
+		for _, x := range []string{"Ürünün dış adresi yok, siteye bakılmaz", "docker ps --filter 'label=com.docker.swarm.service.name=" + u.Uygulama + "'", "docker service ps --no-trunc"} {
+			if !strings.Contains(m, x) {
+				t.Errorf("%v: %q yok\n%s", donus, x, m)
+			}
+		}
+		for _, x := range []string{"curl", "beklenen yanıt: 0", "site beklenen"} {
+			if strings.Contains(m, x) {
+				t.Errorf("%v: %q var\n%s", donus, x, m)
+			}
+		}
+		kabukAyristirir(t, m)
+	}
+}

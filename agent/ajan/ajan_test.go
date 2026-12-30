@@ -473,3 +473,36 @@ func TestAyarPlaniIcerikVerir(t *testing.T) {
 		t.Fatalf("içeriksiz plan hesaplandı")
 	}
 }
+
+// Dış adresi olmayan ürünün sonraki sağlık denetimi görevlere bakar: sağlıksızsa düşer, o an ölçülemiyorsa ertesi gün
+// yeniden koşar. Bakmadan geçmez.
+func TestSonraDisAdresYok(t *testing.T) {
+	for saglik, durum := range map[string]string{"healthy": gunluk.SonraTamam, "unhealthy": gunluk.SonraKaldi, "yok": gunluk.SonraKaldi,
+		"starting": gunluk.SonraBekliyor, "": gunluk.SonraBekliyor} {
+		a, _, _, cikti, simdi := kur(t)
+		a.Denetci.Docker = tekGorev(saglik)
+		k, err := a.Gunluk.Sahiplen(gunluk.Bilgi{ID: 9100, Tur: politika.Toplu, Kosu: 1, Deneme: 1}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := k.SonraEkle(*simdi, []gunluk.SonraTanim{{Urun: "skymail-backend", Denetim: "dis-saglik", Saat: 0}}); err != nil {
+			t.Fatal(err)
+		}
+		a.SonraKos(t.Context())
+		if isler, _ := k.Sonra(); len(isler) != 1 || isler[0].Durum != durum || isler[0].Deneme != 1 || !strings.Contains(cikti.String(), "dış sağlık denetlenmedi") {
+			t.Errorf("%q: %+v\n%s", saglik, isler, cikti)
+		}
+	}
+}
+
+// tekGorev sağlığı verilen tek görevdir; boşsa docker okunamaz.
+type tekGorev string
+
+func (tekGorev) Servis(context.Context, string) (docker.Servis, error) { return docker.Servis{}, nil }
+
+func (g tekGorev) KosanGorevler(context.Context, string, string) ([]docker.Gorev, error) {
+	if g == "" {
+		return nil, errors.New("docker: yok")
+	}
+	return []docker.Gorev{{Ozet: onceki, Saglik: string(g)}}, nil
+}

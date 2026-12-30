@@ -369,6 +369,45 @@ func TestBasariVeTekrar(t *testing.T) {
 	}
 }
 
+// Dış adresi olmayan üründe siteye hiç sorulmaz (sahte site burada hep bağlantıyı reddeder); karar görevlerin sağlığıyla
+// verilir ve bakılmadığı satırlara yazılır.
+func TestDisAdresiOlmayanUrun(t *testing.T) {
+	u := urun
+	u.Saglik, u.SaglikKod, u.Isaretli = "", 0, ""
+	kur := func() *dunya {
+		d := yeni(t)
+		d.disKesik = d.simdi.Add(24 * time.Hour)
+		return d
+	}
+	d := kur()
+	s, _ := d.kos(u)
+	d.bek(s, Yayinda, false, alanHedef, hedef)
+	if !strings.Contains(rapor.Ozet(d.satirlar), "dış sağlık denetlenmedi") {
+		t.Fatalf("bakılmadığı yazılmadı:\n%s", rapor.Ozet(d.satirlar))
+	}
+	// Görevler yazımdan önce sağlıksızsa hiçbir şey yazılmaz.
+	d = kur()
+	d.kotu, d.kotuluk = onceki, "sagliksiz"
+	s, _ = d.kos(u)
+	d.bek(s, Bekle, false, alanEtiket, onceki)
+	if len(d.yazimlar) != 0 || len(s.Sagliksiz) == 0 || s.Neden != "görevler sağlıklı değil" {
+		t.Fatalf("yazımlar %v, neden %q", d.yazimlar, s.Neden)
+	}
+	// Yeni imajın görevleri sağlıksızsa ya da kabın sağlık denetimi yoksa yayın tutmamıştır.
+	for _, saglik := range []string{"unhealthy", "yok"} {
+		d = kur()
+		d.gorevler = func(kosan string) []docker.Gorev {
+			if kosan == hedef {
+				return []docker.Gorev{{Ozet: kosan, Saglik: saglik}}
+			}
+			return []docker.Gorev{{Ozet: kosan, Saglik: "healthy"}}
+		}
+		if s, _ = d.kos(u); s.Tur == Yayinda || d.kosan != onceki {
+			t.Fatalf("%s: sonuç %d (%s), koşan %s", saglik, s.Tur, s.Neden, rapor.KisaOzet(d.kosan))
+		}
+	}
+}
+
 // Kapı tutmazsa production'a hiçbir şey yazılmaz.
 func TestKapilar(t *testing.T) {
 	ag := errors.New("dial tcp 192.0.2.7:443")

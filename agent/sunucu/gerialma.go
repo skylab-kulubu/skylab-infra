@@ -39,8 +39,17 @@ func (d *Denetci) GeriAlmaKomutlari(ctx context.Context, u politika.Urun, p plan
 	denetim := func(ozet string) {
 		yaz("   Koşan görevler (beklenen: her satırda %s ve Running):", ozet)
 		yaz("     docker service ps --no-trunc --filter desired-state=running --format '{{.Image}}  {{.CurrentState}}' '%s'", u.Uygulama)
+		if u.Saglik == "" {
+			yaz("   Ürünün dış adresi yok, siteye bakılmaz. Görevlerin sağlığı (beklenen: her satırda healthy, en az bir satır):")
+			yaz("     docker ps --filter 'label=com.docker.swarm.service.name=%s' --format '{{.Names}}  {{.Status}}'", u.Uygulama)
+			return
+		}
 		yaz("   Site (beklenen yanıt: %d):", u.SaglikKod)
 		yaz("     curl -sS -o /dev/null -w '%%{http_code}\\n' '%s'", u.Saglik)
+	}
+	saglam, saglamsa := "site beklenen yanıtta", "site beklenen yanıttaysa"
+	if u.Saglik == "" {
+		saglam, saglamsa = "görevler healthy", "healthy ise"
 	}
 	yarimIndeks := d.yarimIndeks(ctx, u, p)
 	const kapanma = "3) KAYDIN KAPANMASI (kapanmadan yeni bir yayın başlamaz)"
@@ -69,7 +78,7 @@ func (d *Denetci) GeriAlmaKomutlari(ctx context.Context, u politika.Urun, p plan
 		yaz(kapanma)
 		kapan("geri-donuldu")
 		if u.Veritabani.Duzen != politika.GocAyriIs {
-			yaz("   Onarımdan sonra yeni imaj kendiliğinden açıldıysa (koşan görevlerin hepsi %s, site beklenen yanıtta) 2. adım atlanır,", rapor.KisaOzet(p.HedefOzet))
+			yaz("   Onarımdan sonra yeni imaj kendiliğinden açıldıysa (koşan görevlerin hepsi %s, %s) 2. adım atlanır,", rapor.KisaOzet(p.HedefOzet), saglam)
 			yaz("   geri-donuldu yerine tamamlandi yazılır.")
 		}
 		yaz("   Geri dönüldüyse production dalı için toplu yayın geri_al ile çalıştırılır.")
@@ -121,7 +130,7 @@ func (d *Denetci) GeriAlmaKomutlari(ctx context.Context, u politika.Urun, p plan
 		denetim(p.HedefOzet)
 		yaz("")
 		yaz(kapanma)
-		yaz("   Koşan görevlerin hepsi yeni özette ve site beklenen yanıttaysa:")
+		yaz("   Koşan görevlerin hepsi yeni özette ve %s:", saglamsa)
 		kapan("tamamlandi")
 		if donus == DonusUlasilmaz {
 			yaz("   Bağlantı hâlâ kurulamıyorsa kayıt açık kalır, kesintinin bitmesi beklenir. Başka bir kod gelirse ya da görevler yeni")

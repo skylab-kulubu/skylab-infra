@@ -224,7 +224,8 @@ func aciliyor(g []docker.Gorev) bool {
 
 // gorevler koşan görevlerin tek bir özette ve sağlıklı olduğunu denetler ve o özeti verir. beklenen boşsa özetin hangisi
 // olduğuna çağıran bakar. sagliksizOlabilir ise görevlerin eksik ya da sağlıksız olması yalnız bilgidir. Canlı kipte o
-// zaman yeniden başlayan görev hemen bozuk sayılmaz, kısa süre yeniden okunur.
+// zaman yeniden başlayan görev hemen bozuk sayılmaz, kısa süre yeniden okunur. Dış adresi olmayan üründe tek sağlık kanıtı
+// budur: kabın sağlık denetimi de yoksa sağlıklı sayılmaz.
 func (d *Denetci) gorevler(ctx context.Context, t *toplayici, u politika.Urun, beklenen string, sagliksizOlabilir bool) string {
 	kotu, gecici, okunamadi := t.kotu, t.gecici, t.okunamadi
 	if sagliksizOlabilir {
@@ -262,16 +263,24 @@ func (d *Denetci) gorevler(ctx context.Context, t *toplayici, u politika.Urun, b
 	default:
 		t.iyi("%d görev %s özetinde", len(g), rapor.KisaOzet(tek))
 	}
-	saglikli, basliyor := 0, 0
+	saglikli, basliyor, denetimsiz := 0, 0, 0
 	for _, x := range g {
 		switch x.Saglik {
-		case "healthy", "yok":
+		case "yok":
+			if u.Saglik == "" {
+				denetimsiz++
+				continue
+			}
+			saglikli++
+		case "healthy":
 			saglikli++
 		case "starting":
 			basliyor++
 		}
 	}
 	switch {
+	case denetimsiz > 0:
+		kotu("%d/%d görevin sağlık denetimi yok; ürünün dış adresi de olmadığı için sağlığı bilinmiyor", denetimsiz, len(g))
 	case saglikli == len(g):
 		t.iyi("%d/%d görev sağlıklı", saglikli, len(g))
 	case saglikli+basliyor == len(g):
@@ -343,6 +352,8 @@ func (d *Denetci) Hazirlik(ctx context.Context, u politika.Urun, p plan.Urun, go
 		dis := d.disOnce(ctx, t, u, p)
 		switch {
 		case !p.Duzeltme || t.bozukGorev:
+		case dis.Gecti && u.Saglik == "":
+			t.kotu("düzeltme işareti var ama görevler sağlıklı; yayın işaretsiz başlatılmalı")
 		case dis.Gecti:
 			t.kotu("düzeltme işareti var ama görevler ve site sağlıklı; yayın işaretsiz başlatılmalı")
 		case dis.Gecici:
@@ -357,9 +368,12 @@ func (d *Denetci) Hazirlik(ctx context.Context, u politika.Urun, p plan.Urun, go
 
 // YazimOncesi ilk yazımdan hemen önce sitenin dışarıdan sağlıklı olduğunu ve sayfasındaki derleme işaretinin
 // okunabildiğini doğrular. Şimdiden tutmuyorsa yayından sonraki aynı denetim de tutmaz ve sağlam bir yayın geri alınırdı.
-// Düzeltme yayınında yalnız bilgi yazar.
+// Düzeltme yayınında yalnız bilgi yazar. Dış adresi olmayan üründe görevlerin sağlığına yeniden bakılır.
 func (d *Denetci) YazimOncesi(ctx context.Context, u politika.Urun, p plan.Urun) Sonuc {
 	t := &toplayici{adim: "yazim-oncesi", urun: u.Ad, canli: true, s: Sonuc{Gecti: true}}
+	if u.Saglik == "" {
+		d.gorevler(ctx, t, u, "", p.Duzeltme)
+	}
 	d.disOnce(ctx, t, u, p)
 	return t.s
 }
@@ -508,9 +522,10 @@ func swarmDurumu(s string) string {
 // disSaglik dış sağlık adresini üç kez art arda dener (bir düşüş sayacı sıfırlar; en çok dokuz deneme). Canlı kipte
 // bağlantının kurulamaması sitenin yanıtı değildir: sonuç geçicidir, çağıran süresi dolana dek yineler. Bağlantı kurulup
 // yanıt gelmemesi ise yanlış bir kod gibi sitenin arızasıdır. Denetim düştüyse dustu doğrudur, bağlanılamaması düşüş
-// değildir.
+// değildir. Ürünün dış adresi yoksa bakılmadığı yazılır; sağlığın kanıtı görevlerdir, çağıran onlara ayrıca bakar.
 func (d *Denetci) disSaglik(ctx context.Context, t *toplayici, u politika.Urun) (dustu bool) {
 	if u.Saglik == "" {
+		t.bilgi("ürünün dış adresi yok: dış sağlık denetlenmedi, görevlerin kendi sağlık denetimine bakılır")
 		return false
 	}
 	if d.Saglik == nil {
@@ -864,9 +879,14 @@ func (g GitHubIz) ProductionKonusu(ctx context.Context, urun string) (string, er
 	return konu, nil
 }
 
-// SaglikDenetimi sonra denetimi için dış sağlığı tek başına koşar.
+// SaglikDenetimi sonra denetimi için sağlığı tek başına koşar: dış adres, o yoksa koşan görevler. Görevler o an okunamıyorsa
+// ya da yeniden başlıyorsa sonuç geçicidir. Hangi özetin koştuğuna "kosan-ozet" denetimi bakar.
 func (d *Denetci) SaglikDenetimi(ctx context.Context, u politika.Urun) Sonuc {
 	t := &toplayici{adim: "sonra", urun: u.Ad, s: Sonuc{Gecti: true}}
+	if u.Saglik == "" {
+		t.canli = true
+		d.gorevler(ctx, t, u, "", false)
+	}
 	d.disSaglik(ctx, t, u)
 	return t.s
 }
