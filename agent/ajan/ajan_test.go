@@ -481,7 +481,7 @@ func TestSonraDisAdresYok(t *testing.T) {
 		"starting": gunluk.SonraBekliyor, "": gunluk.SonraBekliyor} {
 		a, _, _, cikti, simdi := kur(t)
 		a.Denetci.Docker = tekGorev(saglik)
-		k, err := a.Gunluk.Sahiplen(gunluk.Bilgi{ID: 9100, Tur: politika.Toplu, Kosu: 1, Deneme: 1}, nil)
+		k, err := a.Gunluk.Sahiplen(gunluk.Bilgi{ID: 9100, Tur: politika.Toplu, Kosu: 1, Deneme: 1, Kip: gunluk.KipGolge}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
