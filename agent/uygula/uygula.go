@@ -574,11 +574,15 @@ func (i *is) ilkKapilar(ctx context.Context) (dokploy.Uygulama, error) {
 		return a, okunmadi("Dokploy'da başka bir dağıtım sürüyor")
 	}
 	s := i.Denetci.YazimOncesi(ctx, i.u, i.p)
+	okunamadi, sagliksiz := "site dışarıdan okunamadı", "site dışarıdan sağlıklı yanıt vermiyor"
+	if i.u.Saglik == "" {
+		okunamadi, sagliksiz = "görevlerin sağlığı okunamadı", "görevler sağlıklı değil"
+	}
 	switch {
 	case s.Gecici:
-		return a, okunmadi("site dışarıdan okunamadı")
+		return a, okunmadi(okunamadi)
 	case !s.Gecti:
-		return a, &gecici{neden: "site dışarıdan sağlıklı yanıt vermiyor", sagliksiz: s.Satirlar}
+		return a, &gecici{neden: sagliksiz, sagliksiz: s.Satirlar}
 	}
 	if i.u.Goc {
 		g := i.Denetci.GocOncesi(ctx, i.u, i.p, "yazim-oncesi", false)

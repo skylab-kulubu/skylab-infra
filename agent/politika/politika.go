@@ -116,6 +116,9 @@ const (
 	OrtamPlan               = "plan"
 )
 
+// OrtamSandbox deneme ürününün ortamıdır. Yayın kuralı yoktur: ajan bu ortamda bir yayın kaydını kabul etmez.
+const OrtamSandbox = "sandbox"
+
 var kurallar = []Kural{
 	{
 		Tur: Toplu, Ortamlar: []string{OrtamProduction, OrtamProductionKeycloak}, Gorev: "deploy:toplu",
@@ -208,9 +211,36 @@ type Urun struct {
 	CanliOlabilir bool
 }
 
-// PostgresKabi production Postgres'inin kap adının başıdır (Swarm sonuna görev kimliğini ekler). Uygulamaların
-// veritabanlarının hepsi bu tek sunucudadır.
-const PostgresKabi = "sky-lab-production-postgres-"
+// PostgresKabi ortamın Postgres kabının adının başıdır (Swarm sonuna görev kimliğini ekler). Bir ortamdaki uygulamaların
+// veritabanlarının hepsi tek bir Postgres'tedir. İki kap aynı sunucudadır: tanınmayan ortamda varsayılan bir ada düşülmez.
+func PostgresKabi(ortam string) (string, error) {
+	switch ortam {
+	case OrtamProduction:
+		return "sky-lab-production-postgres-", nil
+	case OrtamSandbox:
+		return "sky-lab-sandbox-postgres-", nil
+	}
+	return "", errors.New("ortamın Postgres kabı tanımlı değil")
+}
+
+// VeritabaniKabi katalogdaki veritabanının bulunduğu Postgres kabının adının başıdır; ortam ürünün satırından gelir. Ad
+// katalogda yoksa ya da iki ayrı ortamda geçiyorsa hata verir.
+func VeritabaniKabi(veritabani string) (string, error) {
+	ortam, var_ := "", false
+	for _, u := range katalog {
+		if veritabani == "" || u.Veritabani.Ad != veritabani {
+			continue
+		}
+		if var_ && u.Ortam != ortam {
+			return "", errors.New("veritabanı katalogda iki ayrı ortamda")
+		}
+		ortam, var_ = u.Ortam, true
+	}
+	if !var_ {
+		return "", errors.New("veritabanı katalogda yok")
+	}
+	return PostgresKabi(ortam)
+}
 
 // GocDuzeni bir ürünün göçlerini kimin, ne zaman uyguladığıdır.
 type GocDuzeni string
@@ -256,7 +286,7 @@ func (k KayitBicimi) SatirBasina() bool { return k == KayitSurumSatiri || k == K
 // Veritabani bir ürünün veritabanıdır. Ajan onu okur ve yayından önce dökümünü alır. Yazdığı tek şey sahip rolünün girişidir:
 // göç işinden önce açar, sonra kapatır (yalnız GocAyriIs). Göçü ürünün kendi imajı uygular.
 type Veritabani struct {
-	// Ad production Postgres'indeki adıdır.
+	// Ad ürünün ortamındaki Postgres'te veritabanının adıdır.
 	Ad    string
 	Duzen GocDuzeni
 	Kayit KayitBicimi

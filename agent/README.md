@@ -29,7 +29,7 @@ yapar; ajanın sonucu onlarınkiyle karşılaştırılır. **Canlı kip** kodda 
 | `sunucu` | Bir ürün için yayından önceki ve sonraki salt okur denetimler; doğrulama düşerse geri dönüş kararı |
 | `uygula` | Canlı kipte yayını yazan yer: ürünü onaylı özete getirir, doğrular, tutmazsa önceki özete döndürür |
 | `dokploy` | Dokploy API'si: okuma ve yalnız iki yazma (imaj alanı, dağıtım) |
-| `veritabani` | Production Postgres'ine bakış: göç kaydı, doğrulama sorguları, göçü bekletecek işler, rollerin denetimi, yayın öncesi şifreli döküm. Yazdığı tek şey sahip rolünün girişidir (açar, kapatır) |
+| `veritabani` | Ürünün ortamındaki Postgres'e bakış (bugün bütün ürünler production'da; ortam katalog satırından gelir, tanınmayan ortamda durur): göç kaydı, doğrulama sorguları, göçü bekletecek işler, rollerin denetimi, yayın öncesi şifreli döküm. Yazdığı tek şey sahip rolünün girişidir (açar, kapatır) |
 | `veritabani/rol` | Uygulama ve sahip rollerini ayıran, geri alan ve denetleyen SQL; provası ve CI'ı. Ajan yalnız denetimi koşar |
 | `gocisi` | Göçü ayrı işte uygulanan ürünün göç kabı: imajı çeker, kabı açar, bitmesini bekler, sonucunu okur, siler |
 | `docker`, `ghcr`, `openbao` | Docker (Swarm), GHCR ve OpenBao'yu okuyan istemciler (yalnız GET; OpenBao'ya giriş) |
@@ -143,6 +143,8 @@ yazılır: ağ hatası metni sunucunun yerel adresini taşıyabilir.
   Katalogda canlı kipe açılabilen tek ürün `skymail-frontend`; göçsüz `skynotify-frontend` ile göçlü dört ürün
   (`skynotify-backend`, `skymail-backend`, `core-backend`, `account-center`) kapalıdır. Öbürleri hatta girdikçe eklenir.
   `skymail-backend` dışarıya açık değildir, sağlık adresi yoktur; toplu yayının tablosunda da yer almaz, bugün yayınlanamaz.
+  Adresi olmayan üründe ajan dış sağlığın denetlenmediğini açıkça yazar. Sağlığın kanıtı koşan görevlerdir: hepsi beklenen
+  özette ve kabın kendi sağlık denetiminden geçmiş olmalı. Kabın sağlık denetimi de yoksa sağlık bilinmez, denetim düşer.
 - Görev planı (`"tur": "gorev"`) yalnız bir `gorev` nesnesi taşır: `{"ad": "<görev>", "ozet": "<64 onaltılık>"}`. `ad`,
   `kaynak_commit`'teki `gorevler/<ad>/` dizini; `ozet`, oradaki iki dosyanın sha256'larının (`gorev.json`, sonra koşacak
   dosya; ham 32 bayt) art arda sha256'sıdır. Ne koşacağı planda yazmaz: ajan dosyaları kendisi alır, özet tutmazsa koşmaz.

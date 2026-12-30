@@ -33,7 +33,7 @@ func gercek(t *testing.T) *Istemci {
 		t.Fatal("PG_DENEME yok: test " + kapOneki + "* adlı bir Postgres kabı ister")
 	}
 	dk := &docker.Istemci{}
-	return &Istemci{Kap: func(ctx context.Context) (string, error) { return dk.KosanKap(ctx, kapOneki) }}
+	return &Istemci{Kap: func(ctx context.Context, _ string) (string, error) { return dk.KosanKap(ctx, kapOneki) }}
 }
 
 // yaz test verisini kurar; ajanın yolu değildir.
@@ -46,7 +46,7 @@ func yaz(t *testing.T, i *Istemci, sql string) {
 
 func yazan(t *testing.T, i *Istemci, sql string) *exec.Cmd {
 	t.Helper()
-	kap, err := i.Kap(context.WithoutCancel(t.Context())) // test bitince de temizler
+	kap, err := i.Kap(context.WithoutCancel(t.Context()), "") // test bitince de temizler
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -359,7 +359,7 @@ func TestTumlesikDokum(t *testing.T) {
 	if x.Boyut < 1<<20 || !dk.Taze(x) {
 		t.Fatalf("%+v", x)
 	}
-	kap, _ := i.Kap(t.Context())
+	kap, _ := i.Kap(t.Context(), "")
 	yukle := exec.Command("sh", "-euc", `docker exec "$1" createdb -U postgres geri
 age -d -i "$2" "$3" | docker exec -i "$1" pg_restore -U postgres -d geri --exit-on-error
 docker exec "$1" psql -U postgres -d geri -Atc "SELECT count(*) FROM mail_queue"

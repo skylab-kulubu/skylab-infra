@@ -21,7 +21,7 @@ const uyuyan = "\\echo hazir\nSELECT pg_sleep(600);\n"
 // baglan rolün parolasıyla, göç kabı gibi ağdan bağlanıp sql'i koşar. Parola standart girdiden gider.
 func baglan(t *testing.T, i *Istemci, rol, parola, sql string) *exec.Cmd {
 	t.Helper()
-	kap, err := i.Kap(t.Context())
+	kap, err := i.Kap(t.Context(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +79,7 @@ func degeri(t *testing.T, i *Istemci, sql string) string {
 
 func sunucuGunlugu(t *testing.T, i *Istemci) string {
 	t.Helper()
-	kap, err := i.Kap(t.Context())
+	kap, err := i.Kap(t.Context(), "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -260,3 +260,48 @@ func TestGeriAlmaKomutlariBaskaAlan(t *testing.T) {
 		}
 	}
 }
+
+// Dış adresi olmayan üründe boş adresli curl satırı ya da "beklenen yanıt: 0" yazılmaz; görevlerin sağlığı sorulur.
+func TestGeriAlmaKomutlariDisAdresYok(t *testing.T) {
+	u, _ := politika.UrunBul("skymail-backend")
+	yeni, eski := "sha256:"+strings.Repeat("d", 64), "sha256:"+strings.Repeat("e", 64)
+	for _, donus := range []Donus{DonusVar, DonusGoc, DonusAraya, DonusBaskaAlan, DonusBelirsiz} {
+		p := gocPlani()
+		p.HedefOzet, p.OncekiOzet = yeni, eski
+		m := (&Denetci{Goc: iyiGoc().kaynaklar()}).GeriAlmaKomutlari(t.Context(), u, p, "neden", donus, nil, "/x")
+		for _, x := range []string{"Ürünün dış adresi yok, siteye bakılmaz", "docker ps --filter 'label=com.docker.swarm.service.name=" + u.Uygulama + "'", "docker service ps --no-trunc"} {
+			if !strings.Contains(m, x) {
+				t.Errorf("%v: %q yok\n%s", donus, x, m)
+			}
+		}
+		for _, x := range []string{"curl", "beklenen yanıt: 0", "site beklenen"} {
+			if strings.Contains(m, x) {
+				t.Errorf("%v: %q var\n%s", donus, x, m)
+			}
+		}
+		kabukAyristirir(t, m)
+	}
+}
+
+// Komutlar ürünün ortamındaki kaba gider: production'ınki harfi harfine bugünküdür, sandbox ürününün metninde production kabı
+// geçmez, tanınmayan ortamda komut hiçbir kabı bulamaz.
+func TestGeriAlmaKomutlariPostgresKabi(t *testing.T) {
+	u, _ := politika.UrunBul("skynotify-backend")
+	if got := sqlKomutu(u, "SELECT 1;"); got != `  docker exec "$(docker ps -q --filter name=sky-lab-production-postgres-)" sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" exec psql -X -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-postgres}" -d skynotify -c "SELECT 1;"'` {
+		t.Fatal(got)
+	}
+	dokum := &veritabani.Dokum{Yol: "/x.dump.age"}
+	for ortam, want := range map[string]string{politika.OrtamProduction: "name=sky-lab-production-postgres-)", politika.OrtamSandbox: "name=sky-lab-sandbox-postgres-)",
+		"baska": "name=postgres-kabi-bilinmiyor)"} {
+		u.Ortam = ortam
+		p := gocPlani()
+		p.HedefOzet, p.OncekiOzet = "sha256:"+strings.Repeat("d", 64), "sha256:"+strings.Repeat("e", 64)
+		s := iyiGoc()
+		s.kayitlar[0] = veritabani.GocKaydi{Surum: goc1, Kirli: true}
+		m := (&Denetci{Goc: s.kaynaklar()}).GeriAlmaKomutlari(t.Context(), u, p, "neden", DonusVar, dokum, "/x")
+		if n := strings.Count(m, "docker ps -q --filter name="); n < 3 || strings.Count(m, want) != n {
+			t.Errorf("%s: %d komut\n%s", ortam, n, m)
+		}
+		kabukAyristirir(t, m)
+	}
+}

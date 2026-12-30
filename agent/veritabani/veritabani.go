@@ -1,4 +1,4 @@
-// Package veritabani, yayın ajanının production Postgres'ine gittiği tek yerdir. Sihirbazlarla aynı yol: sorgu Postgres
+// Package veritabani, yayın ajanının Postgres'e gittiği tek yerdir. Sihirbazlarla aynı yol: sorgu Postgres
 // kabının içindeki psql'e standart girdiden verilir ("docker exec"). Parola kabın kendi ortamında kalır; ne ajana ne komut
 // satırına ne de günlüğe gelir.
 //
@@ -26,10 +26,10 @@ import (
 // Komut bir programı koşar; hata çıkış kodudur (testte sahte).
 type Komut func(ctx context.Context, argv []string, girdi io.Reader, cikti, hata io.Writer) error
 
-// Istemci production Postgres'idir.
+// Istemci ürünlerin Postgres'idir.
 type Istemci struct {
-	// Kap Postgres kabının kimliğini verir.
-	Kap   func(ctx context.Context) (string, error)
+	// Kap verilen veritabanının koştuğu Postgres kabının kimliğini verir.
+	Kap   func(ctx context.Context, veritabani string) (string, error)
 	Komut Komut
 }
 
@@ -53,7 +53,7 @@ func (i *Istemci) oku(ctx context.Context, veritabani, sorgu string) ([]string, 
 
 // okuRolle aynı işi verilen girişle yapar: giris kabın içinde koşan psql satırıdır (psql ya da psqlTeshis).
 func (i *Istemci) okuRolle(ctx context.Context, giris, veritabani, sorgu string) ([]string, error) {
-	kap, err := i.Kap(ctx)
+	kap, err := i.Kap(ctx, veritabani)
 	if err != nil {
 		return nil, err
 	}

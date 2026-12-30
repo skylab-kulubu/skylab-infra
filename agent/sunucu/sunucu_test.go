@@ -669,3 +669,82 @@ func TestGeriDonusDagitimsiz(t *testing.T) {
 		t.Errorf("%s", metin(r))
 	}
 }
+
+// Dış adresi olmayan üründe ajan bakmadığını yazar ve yalnız görevlere dayanır: hepsi beklenen özette ve kabın kendi sağlık
+// denetiminden geçmiş olmalı. Sağlık denetimi olmayan kap kanıt değildir.
+func TestDisAdresiOlmayanUrun(t *testing.T) {
+	adresli, _ := politika.UrunBul("skymail-frontend")
+	adressiz := adresli
+	adressiz.Saglik, adressiz.SaglikKod, adressiz.Isaretli = "", 0, ""
+	yeni, eski := "sha256:"+strings.Repeat("d", 64), "sha256:"+strings.Repeat("e", 64)
+	p := plan.Urun{KaynakSHA: kaynakSHA, HedefOzet: yeni, OncekiOzet: eski}
+	denetimler := map[string]struct {
+		ozet string
+		kos  func(*Denetci, politika.Urun) Sonuc
+	}{
+		"hazırlık":     {eski, func(d *Denetci, u politika.Urun) Sonuc { return d.Hazirlik(t.Context(), u, p, false) }},
+		"yazım öncesi": {eski, func(d *Denetci, u politika.Urun) Sonuc { return d.YazimOncesi(t.Context(), u, p) }},
+		"doğrulama":    {yeni, func(d *Denetci, u politika.Urun) Sonuc { return d.Dogrulama(t.Context(), u, p, 7, false) }},
+		"geri dönüş":   {eski, func(d *Denetci, u politika.Urun) Sonuc { return d.GeriDonusDogrulama(t.Context(), u, p) }},
+		"sonra":        {yeni, func(d *Denetci, u politika.Urun) Sonuc { return d.SaglikDenetimi(t.Context(), u) }},
+	}
+	for ad, x := range denetimler {
+		for hal, tc := range map[string]struct {
+			boz           func(*sahte)
+			gecti, gecici bool
+			ileti         string
+		}{
+			"sağlıklı":            {func(*sahte) {}, true, false, "2/2 görev sağlıklı"},
+			"sağlıksız":           {func(s *sahte) { s.saglik = "unhealthy" }, false, false, "1/2 görev sağlıklı"},
+			"sağlık denetimi yok": {func(s *sahte) { s.saglik = "yok" }, false, false, "1/2 görevin sağlık denetimi yok"},
+			"görev yok":           {func(s *sahte) { s.gorevler = []docker.Gorev{} }, false, false, "koşan görev yok"},
+			"görevler iki özette": {func(s *sahte) {
+				s.gorevler = []docker.Gorev{{Ozet: eski, Saglik: "healthy"}, {Ozet: yeni, Saglik: "healthy"}}
+			}, false, false, "beklenen özette değil"},
+			"görev yeniden başlıyor": {func(s *sahte) { s.saglik = "starting" }, false, true, "sağlık denetimi başlıyor"},
+			"docker okunamıyor":      {func(s *sahte) { s.dockerHatasi = errors.New("docker: yok") }, false, true, "okunamadı"},
+		} {
+			s := &sahteAdressiz{sahte{ozet: x.ozet, alan: adressiz.Imaj + "@" + x.ozet, guncelleme: "completed", dagitim: "done", saglik: "healthy"}}
+			tc.boz(&s.sahte)
+			r := x.kos(&Denetci{Dokploy: s, Docker: s, GHCR: s, Saglik: s, Isaret: s, Iz: s}, adressiz)
+			if r.Gecti != tc.gecti || r.Gecici != tc.gecici || !strings.Contains(metin(r), tc.ileti) {
+				t.Errorf("%s, %s: geçti=%v geçici=%v\n%s", ad, hal, r.Gecti, r.Gecici, metin(r))
+			}
+			if tc.gecti && !strings.Contains(metin(r), "dış sağlık denetlenmedi") {
+				t.Errorf("%s: dış sağlığa bakılmadığı yazılmadı\n%s", ad, metin(r))
+			}
+			if s.n != 0 || strings.Contains(metin(r), "dış sağlık 3/3") {
+				t.Errorf("%s, %s: boş adrese istek gitti", ad, hal)
+			}
+			for _, satir := range r.Satirlar {
+				if rapor.Temiz(satir.Ileti) != nil {
+					t.Errorf("izinsiz ileti %q", satir.Ileti)
+				}
+			}
+		}
+		// Adresi olan üründe kabın sağlık denetiminin olmaması bugünkü gibi yeter: site dışarıdan ölçülür.
+		s := &sahte{ozet: x.ozet, alan: adresli.Imaj + "@" + x.ozet, guncelleme: "completed", dagitim: "done", saglik: "yok", kodlar: []int{200, 200, 200}}
+		if r := x.kos(&Denetci{Dokploy: s, Docker: s, GHCR: s, Saglik: s, Isaret: s, Iz: s}, adresli); !r.Gecti || strings.Contains(metin(r), "denetlenmedi") {
+			t.Errorf("%s, adresli ürün:\n%s", ad, metin(r))
+		}
+	}
+	// Düzeltme yayını yalnız ölçülen sağlık kötüyse çıkar; burada ölçülen, görevlerdir.
+	p.Duzeltme = true
+	for saglik, gecti := range map[string]bool{"healthy": false, "unhealthy": true, "yok": true} {
+		s := &sahte{ozet: eski, alan: adressiz.Imaj + "@" + eski, saglik: saglik}
+		r := (&Denetci{Dokploy: s, Docker: s, GHCR: s}).Hazirlik(t.Context(), adressiz, p, false)
+		if r.Gecti != gecti || r.Gecici {
+			t.Errorf("düzeltme, %s: geçti=%v geçici=%v\n%s", saglik, r.Gecti, r.Gecici, metin(r))
+		}
+	}
+}
+
+// sahteAdressiz docker okunamadığında görev listesini de vermez.
+type sahteAdressiz struct{ sahte }
+
+func (s *sahteAdressiz) KosanGorevler(ctx context.Context, u, i string) ([]docker.Gorev, error) {
+	if s.dockerHatasi != nil {
+		return nil, s.dockerHatasi
+	}
+	return s.sahte.KosanGorevler(ctx, u, i)
+}

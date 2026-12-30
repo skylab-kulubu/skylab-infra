@@ -513,8 +513,11 @@ func (a *Ajan) SonraKos(ctx context.Context) {
 		case "dis-saglik":
 			r := a.Denetci.SaglikDenetimi(ctx, u)
 			a.yaz(s.Dagitim, r.Satirlar...)
-			if r.Gecti {
+			switch {
+			case r.Gecti:
 				sonuc = gunluk.SonraGecti
+			case r.Gecici:
+				sonuc = gunluk.SonraKosulYok
 			}
 		case "kosan-ozet":
 			ham, _ := k.Plan()

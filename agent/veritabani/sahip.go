@@ -128,7 +128,7 @@ func (i *Istemci) sahipYaz(ctx context.Context, v politika.Veritabani, metin, is
 	if err := v.RolHatasi(); err != nil {
 		return &yazilmadi{neden: err}
 	}
-	kap, err := i.Kap(ctx)
+	kap, err := i.Kap(ctx, v.Ad)
 	if err != nil {
 		return &yazilmadi{neden: err}
 	}

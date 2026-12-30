@@ -340,3 +340,16 @@ func TestOlcumIptalCikisi(t *testing.T) {
 		}
 	}
 }
+
+// Katalogdaki veritabanı production kabında aranır; katalogda olmayan için hiçbir kaba bakılmaz.
+func TestPostgresKabiSecimi(t *testing.T) {
+	aranan := ""
+	kap := postgresKabi(func(_ context.Context, onek string) (string, error) { aranan = onek; return "kap-1", nil })
+	if id, err := kap(t.Context(), "skynotify"); id != "kap-1" || err != nil || aranan != "sky-lab-production-postgres-" {
+		t.Fatalf("%q %q %v", id, aranan, err)
+	}
+	aranan = ""
+	if id, err := kap(t.Context(), "bilinmeyen"); id != "" || err == nil || aranan != "" {
+		t.Fatalf("bilinmeyen veritabanı: %q %q %v", id, aranan, err)
+	}
+}
