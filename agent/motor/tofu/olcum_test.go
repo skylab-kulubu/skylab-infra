@@ -64,7 +64,7 @@ func TestDuzSirSay(t *testing.T) {
 	r := yeniOlcumRaporu()
 	(&Olcum{}).duzSirSay("uyg", map[string]any{
 		"env": strings.Join([]string{
-			"DB_PASSWORD=gizli-deger", "API_TOKEN=${{vault.kv/gizli-yol#gizli-alan}}", "# SECRET=gizli-deger", "#DB_PASSWORD=gizli-deger", "# olagan aciklama", "NORMAL=1", "JWT_SECRET='gizli-deger'", "BOS_TOKEN=",
+			"DB_PASSWORD=gizli-deger", "API_TOKEN=${{vault.kv/gizli-yol#gizli-alan}}", "# SECRET=gizli-deger", "#DB_PASSWORD=gizli-deger", "# olagan aciklama", "#KAPALI_AYAR=x7Kp9QzR4vLm", "# x7Kp9QzR4vLm", "#KAPALI_PORT=8080", "NORMAL=1", "JWT_SECRET='gizli-deger'", "BOS_TOKEN=",
 			"V1_TOKEN_AUDIENCE_MODE=log", "ENCRYPTION_KEY=gizli-deger", "S3_ACCESS_KEY=gizli-deger",
 			"DEPO_URL=https://gizlideger@example.org/y", "KANCA_URL=https://x.example.org/y?token=gizli-deger", "BAGLANTI_METNI=Server=db;Password=gizli-deger",
 			"OZEL_AYAR=x7Kp9QzR4vLm",
@@ -73,7 +73,7 @@ func TestDuzSirSay(t *testing.T) {
 		}, "\n"),
 		"buildArgs": "NPM_TOKEN=x",
 	}, &r)
-	if r.DuzSir["uyg env"] != 10 || r.AtlananYorum != 1 || r.DuzSir["uyg buildArgs"] != 1 || len(r.DuzSir) != 2 {
+	if r.DuzSir["uyg env"] != 10 || r.AtlananYorum != 2 || r.DuzSir["uyg buildArgs"] != 1 || len(r.DuzSir) != 2 {
 		t.Fatalf("%v", r.DuzSir)
 	}
 	yaz := func(l []SirAdi) (adlar []string) {
@@ -91,7 +91,7 @@ func TestDuzSirSay(t *testing.T) {
 	if adlar := yaz(r.SirAdlari); !slices.Equal(adlar, want) {
 		t.Fatalf("adlar %v, beklenen %v", adlar, want)
 	}
-	if adlar := yaz(r.Taninmayan); !slices.Equal(adlar, []string{"uyg env OZEL_AYAR taninmadi", "uyg env (ad basılmadı) taninmadi"}) {
+	if adlar := yaz(r.Taninmayan); !slices.Equal(adlar, []string{"uyg env KAPALI_AYAR taninmadi yorum", "uyg env (ad basılmadı) taninmadi yorum", "uyg env OZEL_AYAR taninmadi", "uyg env (ad basılmadı) taninmadi"}) {
 		t.Fatalf("tanınmayanlar %v", adlar)
 	}
 
@@ -111,7 +111,7 @@ func TestDuzSirSay(t *testing.T) {
 			}
 		}
 	}
-	for _, x := range []string{"DÜZ SIR TOPLAM: 11 satır", "DB_PASSWORD (bak, yorum satırı)", "ATLANAN YORUM: 1 satır", "TANINMADI uyg env: OZEL_AYAR", "TANINMAYAN TOPLAM: 2 satır"} {
+	for _, x := range []string{"DÜZ SIR TOPLAM: 11 satır", "DB_PASSWORD (bak, yorum satırı)", "ATLANAN YORUM: 2 satır", "TANINMADI uyg env: OZEL_AYAR\n", "TANINMADI uyg env: KAPALI_AYAR (yorum satırı)", "TANINMAYAN TOPLAM: 4 satır"} {
 		if !strings.Contains(cikti.String(), x) {
 			t.Errorf("çıktıda %q yok:\n%s", x, cikti.String())
 		}

@@ -211,3 +211,48 @@ func TestAdYazilir(t *testing.T) {
 		}
 	}
 }
+
+// Rastgele değer taşıyan yorum listeye girer, düz yazı ve olağan ayar girmez. Düz sır görünen yorum zaten "bak"tır.
+func TestYorumListelenir(t *testing.T) {
+	for _, d := range []struct {
+		satir   string
+		sinif   Sinif
+		listele bool
+	}{
+		// Adı olağan, değeri rastgele.
+		{"#OZEL_AYAR=x7Kp9QzR4vLm", Taninmadi, true},
+		{"# export OZEL_AYAR=\"x7Kp9QzR4vLm\"", Taninmadi, true},
+		{"#OZEL_AYAR=qwrtpsdfghjklzxcvbnm", Taninmadi, true},
+		{"#OZEL_AYAR=482915730264", Taninmadi, true},
+		{"#KANCA=https://x.example.org/services/T0/B0/x7Kp9QzR4vLm", Taninmadi, true},
+		// Adı olmayan.
+		{"# x7Kp9QzR4vLm", Taninmadi, true},
+		{"# eski deger: x7Kp9QzR4vLm", Taninmadi, true},
+		{"# abcQ9x+/Zk==", Taninmadi, true},
+		{"# qWrTyPlKjHgF eski", Taninmadi, true},
+		{"# 482915730264", Taninmadi, true},
+		// Düz yazı: adı yok, rastgele parçası da yok.
+		{"# olagan aciklama", Taninmadi, false},
+		{"# Bu değer yayından sonra değiştirilmeyeceklerdendir!", Taninmadi, false},
+		{"# 2026-12-31: kapatıldı (v1.2.3)", Taninmadi, false},
+		{"# bkz. https://api.example.org/api/v1", Taninmadi, false},
+		{"# --- Veritabanı ---", Taninmadi, false},
+		{"#", Taninmadi, false},
+	} {
+		l := Satirlar(d.satir)
+		if len(l) != 1 || !l[0].Yorum {
+			t.Fatalf("%q: %v", d.satir, l)
+		}
+		if c := l[0].Sinif(); c != d.sinif || l[0].YorumListelenir() != d.listele {
+			t.Errorf("%q: sınıf %d, listele %v", d.satir, c, l[0].YorumListelenir())
+		}
+	}
+	for satir, sinif := range map[string]Sinif{
+		"#PORT=8080": Temiz, "#LOG_LEVEL=INFO": Temiz, "#API_TOKEN=${{vault.kv/a#x}}": Basvuru, "#SMTP_AUTH=true": Ayar,
+		"#DB_PASSWORD=gizli": Duz, "# parola: gizli": Duz, "# postgres://u:gizli@db/x": Duz,
+	} {
+		if c := Satirlar(satir)[0].Sinif(); c != sinif {
+			t.Errorf("%q: sınıf %d, beklenen %d", satir, c, sinif)
+		}
+	}
+}

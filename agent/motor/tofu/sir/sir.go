@@ -359,6 +359,20 @@ func (s Satir) Sinif() Sinif {
 	return c
 }
 
+var (
+	reRakam      = regexp.MustCompile(`[0-9]`)
+	reKarisikHal = regexp.MustCompile(`\p{Ll}\p{Lu}`)
+)
+
+// YorumListelenir sınıfı "tanınmadı" olan yorum satırının tek tek yazılması gerektiğini söyler. Adı olan satır kapatılmış bir
+// değişkendir. Adı olmayan yorum çoğu zaman düz yazıdır; ancak içinde rastgele görünen bir parça varsa (en az sekiz karakter,
+// rakam ya da karışık büyük küçük harf taşıyor, biçimi tanınmıyor) yazılır.
+func (s Satir) YorumListelenir() bool {
+	return s.Ad != "" || slices.ContainsFunc(strings.Fields(s.Deger), func(p string) bool {
+		return len(p) >= 8 && (reRakam.MatchString(p) || reKarisikHal.MatchString(p)) && !taninan(p)
+	})
+}
+
 // Satirlar ortam metnini değişkenlere ayırır. Boş satır atlanır, yorum satırı işaretlenir; tırnaklı değer birden çok satıra yayılabilir.
 // Tırnağı kapanmayan değer tek satır sayılır, sonraki değişkenleri yutamaz.
 func Satirlar(metin string) []Satir {

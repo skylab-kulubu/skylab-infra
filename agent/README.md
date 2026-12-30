@@ -369,7 +369,8 @@ biçimi bilinen bir ayara uyar (`…_MODE=log` gibi bir kip, `/run` ya da `/etc`
 biçimi ne sır ne de olağan bir ayar olarak tanınan satır `taninmayan` listesine girer. Bu liste boş değilse "düz sır yok"
 sonucu o satırlar için geçerli değildir; satıra Dokploy'da bakılır. OpenBao başvurusu sır sayılmaz, yolu da yazılmaz;
 yanında düz metin varsa o metin ayrıca sınıflanır. `#` ile kapatılmış satır da sınıflanır: düz sır görünürse `sir_adlari`
-listesine `yorum: true` ile girer, görünmezse yalnız `atlanan_yorum` içinde sayılır. Biçimden anlaşılamayanlar bilinen
+listesine, değeri rastgele görünürse `taninmayan` listesine `yorum: true` ile girer; ikisi de değilse yalnız
+`atlanan_yorum` içinde sayılır. Biçimden anlaşılamayanlar bilinen
 sınırdır: sıradan bir ada verilmiş sözcük gibi ya da kısa bir parola, en çok altı haneli bir sayı, okunabilir görünen
 küçük harfli bir dizi ve tek harfli bayrağın değeri (`-p X`) temiz görünür. Sır adlı bir satırda `${{environment.X}}` gibi iç başvurular `bak` çıkar: asıl değer ortam satırındadır.
 Değer hiçbir yere yazılmaz. Ortam düzeyindeki ortak metin proje listesinde yoktur, `environment.one` ile okunur. Okunamazsa rapor o düzeyi
