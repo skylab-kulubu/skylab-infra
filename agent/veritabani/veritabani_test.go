@@ -24,7 +24,7 @@ type sahte struct {
 
 func (s *sahte) istemci() *Istemci {
 	return &Istemci{
-		Kap: func(context.Context) (string, error) { return "kap-1", s.kap },
+		Kap: func(context.Context, string) (string, error) { return "kap-1", s.kap },
 		Komut: func(_ context.Context, argv []string, girdi io.Reader, cikti, hata io.Writer) error {
 			b, _ := io.ReadAll(girdi)
 			s.argv, s.girdi = argv, string(b)
@@ -166,7 +166,7 @@ func TestDogrulaYanitlari(t *testing.T) {
 func TestTeshis(t *testing.T) {
 	rol := "rol\n"
 	var girisler, girdiler []string
-	i := &Istemci{Kap: func(context.Context) (string, error) { return "kap-1", nil },
+	i := &Istemci{Kap: func(context.Context, string) (string, error) { return "kap-1", nil },
 		Komut: func(_ context.Context, argv []string, girdi io.Reader, cikti, _ io.Writer) error {
 			b, _ := io.ReadAll(girdi)
 			girisler, girdiler = append(girisler, argv[8]), append(girdiler, string(b))

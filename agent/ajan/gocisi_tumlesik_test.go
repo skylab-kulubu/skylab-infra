@@ -62,7 +62,7 @@ type gercekDunya struct {
 
 func (g *gercekDunya) sql(sql string) string {
 	g.t.Helper()
-	kap, err := g.vt.Kap(context.WithoutCancel(g.t.Context()))
+	kap, err := g.vt.Kap(context.WithoutCancel(g.t.Context()), "")
 	if err != nil {
 		g.t.Fatal(err)
 	}
@@ -107,7 +107,7 @@ func katalog(t *testing.T, komut ...string) politika.Urun {
 
 func istemciler() (*docker.Istemci, *veritabani.Istemci) {
 	dk := &docker.Istemci{}
-	return dk, &veritabani.Istemci{Kap: func(ctx context.Context) (string, error) { return dk.KosanKap(ctx, denemeVt) }}
+	return dk, &veritabani.Istemci{Kap: func(ctx context.Context, _ string) (string, error) { return dk.KosanKap(ctx, denemeVt) }}
 }
 
 // yeniGercek ağı, veritabanını ve koşan görevi kurar, rolleri geçişte koşacak akışla ayırır.
@@ -137,7 +137,7 @@ func yeniGercek(t *testing.T, kayit string) *gercekDunya {
 	servis(denemeUygulama, "--env", "DATABASE_URL=postgres://skynotify_a:"+denemeParolasi+"@"+denemeVt+":5432/skynotify?sslmode=disable",
 		pgImaj+"@"+pgOzet, "sleep", "infinity")
 	for n := 0; ; n++ { // ilk açılışta sunucu bir kez yeniden başlar; yalnız ağdan bağlanılınca hazırdır
-		if kap, err := g.vt.Kap(t.Context()); err == nil && exec.Command("docker", "exec", kap, "pg_isready", "-q", "-h", "127.0.0.1", "-U", "postgres", "-d", "skynotify").Run() == nil {
+		if kap, err := g.vt.Kap(t.Context(), ""); err == nil && exec.Command("docker", "exec", kap, "pg_isready", "-q", "-h", "127.0.0.1", "-U", "postgres", "-d", "skynotify").Run() == nil {
 			break
 		}
 		if n == 90 {
@@ -286,7 +286,7 @@ CREATE TABLE mail_queue (id bigint PRIMARY KEY);
 ALTER TABLE mail_queue OWNER TO skynotify;`)
 
 	// Göç, test kilidi bırakana dek ortasında bekler.
-	kap, err := g.vt.Kap(t.Context())
+	kap, err := g.vt.Kap(t.Context(), "")
 	if err != nil {
 		t.Fatal(err)
 	}

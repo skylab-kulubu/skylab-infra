@@ -29,7 +29,7 @@ yapar; ajanın sonucu onlarınkiyle karşılaştırılır. **Canlı kip** kodda 
 | `sunucu` | Bir ürün için yayından önceki ve sonraki salt okur denetimler; doğrulama düşerse geri dönüş kararı |
 | `uygula` | Canlı kipte yayını yazan yer: ürünü onaylı özete getirir, doğrular, tutmazsa önceki özete döndürür |
 | `dokploy` | Dokploy API'si: okuma ve yalnız iki yazma (imaj alanı, dağıtım) |
-| `veritabani` | Production Postgres'ine bakış: göç kaydı, doğrulama sorguları, göçü bekletecek işler, rollerin denetimi, yayın öncesi şifreli döküm. Yazdığı tek şey sahip rolünün girişidir (açar, kapatır) |
+| `veritabani` | Ürünün ortamındaki Postgres'e bakış (bugün bütün ürünler production'da; ortam katalog satırından gelir, tanınmayan ortamda durur): göç kaydı, doğrulama sorguları, göçü bekletecek işler, rollerin denetimi, yayın öncesi şifreli döküm. Yazdığı tek şey sahip rolünün girişidir (açar, kapatır) |
 | `veritabani/rol` | Uygulama ve sahip rollerini ayıran, geri alan ve denetleyen SQL; provası ve CI'ı. Ajan yalnız denetimi koşar |
 | `gocisi` | Göçü ayrı işte uygulanan ürünün göç kabı: imajı çeker, kabı açar, bitmesini bekler, sonucunu okur, siler |
 | `docker`, `ghcr`, `openbao` | Docker (Swarm), GHCR ve OpenBao'yu okuyan istemciler (yalnız GET; OpenBao'ya giriş) |

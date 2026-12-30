@@ -41,7 +41,7 @@ func (s *sahteDokum) dokumcu(t *testing.T) *Dokumcu {
 		Dizin: filepath.Join(d, "dokum"), Alici: filepath.Join(d, "alici"),
 		Saat: func() time.Time { return time.Date(2026, 12, 28, 10, 0, 5, 0, time.UTC) },
 		Istemci: &Istemci{
-			Kap: func(context.Context) (string, error) { return "kap-1", nil },
+			Kap: func(context.Context, string) (string, error) { return "kap-1", nil },
 			Komut: func(_ context.Context, argv []string, girdi io.Reader, cikti, hata io.Writer) error {
 				switch {
 				case argv[0] == "age":

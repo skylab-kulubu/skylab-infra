@@ -39,7 +39,7 @@ type yanit struct {
 }
 
 func (s *sahteSahip) istemci() *Istemci {
-	return &Istemci{Kap: func(context.Context) (string, error) { return "kap-1", s.kap }, Komut: s.kos}
+	return &Istemci{Kap: func(context.Context, string) (string, error) { return "kap-1", s.kap }, Komut: s.kos}
 }
 
 func (s *sahteSahip) kos(ctx context.Context, argv []string, girdi io.Reader, cikti, hata io.Writer) error {

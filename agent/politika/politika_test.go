@@ -224,3 +224,35 @@ func TestRolHatasi(t *testing.T) {
 		}
 	}
 }
+
+// Kabın adı ürünün ortamından gelir. Bugünkü bütün ürünler production'ın kabına gider; tanınmayan ortam ya da veritabanı hiçbir
+// kaba düşmez.
+func TestPostgresKabi(t *testing.T) {
+	const production, sandbox = "sky-lab-production-postgres-", "sky-lab-sandbox-postgres-"
+	for ortam, want := range map[string]string{OrtamProduction: production, OrtamSandbox: sandbox, "": "", OrtamPlan: "", "Production": ""} {
+		if got, err := PostgresKabi(ortam); got != want || (err != nil) != (want == "") {
+			t.Errorf("%q: %q, %v", ortam, got, err)
+		}
+	}
+	for _, u := range katalog {
+		if got, err := VeritabaniKabi(u.Veritabani.Ad); u.Goc && (got != production || err != nil) || !u.Goc && err == nil {
+			t.Errorf("%s: %q, %v", u.Ad, got, err)
+		}
+	}
+	eski := katalog
+	t.Cleanup(func() { katalog = eski })
+	katalog = []Urun{{Ad: "a", Ortam: OrtamProduction, Veritabani: Veritabani{Ad: "a"}}, {Ad: "b", Ortam: OrtamSandbox, Veritabani: Veritabani{Ad: "b"}},
+		{Ad: "c", Ortam: "baska", Veritabani: Veritabani{Ad: "c"}}, {Ad: "d1", Ortam: OrtamProduction, Veritabani: Veritabani{Ad: "d"}},
+		{Ad: "d2", Ortam: OrtamSandbox, Veritabani: Veritabani{Ad: "d"}}}
+	for ad, want := range map[string]string{"a": production, "b": sandbox, "c": "", "d": "", "e": "", "": ""} {
+		if got, err := VeritabaniKabi(ad); got != want || (err != nil) != (want == "") {
+			t.Errorf("veritabanı %q: %q, %v", ad, got, err)
+		}
+	}
+	// Sandbox ürünü bir yayın kaydıyla dağıtılamaz: o ortamın kuralı yoktur.
+	for _, k := range kurallar {
+		if slices.Contains(k.Ortamlar, OrtamSandbox) {
+			t.Errorf("%s kuralı sandbox'ı kabul ediyor", k.Tur)
+		}
+	}
+}

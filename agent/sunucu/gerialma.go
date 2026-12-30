@@ -68,10 +68,10 @@ func (d *Denetci) GeriAlmaKomutlari(ctx context.Context, u politika.Urun, p plan
 		denetim(p.OncekiOzet)
 		if len(yarimIndeks) > 0 && u.Veritabani.Kayit == politika.KayitSurumSatiri {
 			yaz("   Yarım kalan indeks: ancak koşan görevlerin hepsi önceki özetteyken yeniden sorulur, o zaman göçü yeniden deneyen yoktur:")
-			yaz("   %s", sqlKomutu(u.Veritabani.Ad, yarimIndeksSorgusu))
+			yaz("   %s", sqlKomutu(u, yarimIndeksSorgusu))
 			yaz("   Yanıtta adı yoksa geçerlidir, düşürülmez. Varsa düşürülür, yoksa sonraki yayın kapıda durur (beklenen yanıt: DROP INDEX):")
 			for _, ad := range yarimIndeks {
-				yaz("   %s", sqlKomutu(u.Veritabani.Ad, "DROP INDEX CONCURRENTLY IF EXISTS "+ad+";"))
+				yaz("   %s", sqlKomutu(u, "DROP INDEX CONCURRENTLY IF EXISTS "+ad+";"))
 			}
 		}
 		yaz("")
@@ -91,7 +91,7 @@ func (d *Denetci) GeriAlmaKomutlari(ctx context.Context, u politika.Urun, p plan
 		yaz("   Göç kabı koşmuyor olmalı (beklenen: boş yanıt):")
 		yaz("     docker ps -q --filter 'name=^/%s$'", politika.GocKabi(u.Ad))
 		yaz("   Sahip girişini ajan kapatır ve kapatamazsa ayrıca haber verir. Kapalı olmalı (yanıtta: Cannot login):")
-		yaz("   %s", sqlKomutu(u.Veritabani.Ad, `\du `+u.Veritabani.SahipRolu))
+		yaz("   %s", sqlKomutu(u, `\du `+u.Veritabani.SahipRolu))
 		yaz("")
 		yaz(kapanma)
 		kapan("geri-donuldu")
@@ -150,18 +150,24 @@ func (d *Denetci) GeriAlmaKomutlari(ctx context.Context, u politika.Urun, p plan
 	yaz("   %s, %d bayt, sha256 %s", dokum.Zaman.UTC().Format(time.RFC3339), dokum.Boyut, dokum.SHA256)
 	yaz("   Şifresini açan age anahtarı sunucuda yoktur, parola yöneticisindedir. Çözülen döküm diske yazılmaz. Sağlamlığı:")
 	yaz("     read -rs K      (anahtar yapıştırılır, Enter; ekranda görünmez)")
-	yaz("     age -d -i <(printf '%%s\\n' \"$K\") '%s' | %s pg_restore -l | grep -c 'TABLE DATA'", dokum.Yol, kapKomutu("-i "))
+	yaz("     age -d -i <(printf '%%s\\n' \"$K\") '%s' | %s pg_restore -l | grep -c 'TABLE DATA'", dokum.Yol, kapKomutu(u.Ortam, "-i "))
 	yaz("     unset K")
 	return b.String()
 }
 
-func kapKomutu(secenek string) string {
-	return fmt.Sprintf(`docker exec %s"$(docker ps -q --filter name=%s)"`, secenek, politika.PostgresKabi)
+// kapKomutu ürünün ortamındaki Postgres kabında komut koşar. Ortam tanınmıyorsa başka bir ortamın kabı yazılmaz: komut
+// hiçbir kabı bulamaz ve hata verir.
+func kapKomutu(ortam, secenek string) string {
+	onek, err := politika.PostgresKabi(ortam)
+	if err != nil {
+		onek = "postgres-kabi-bilinmiyor"
+	}
+	return fmt.Sprintf(`docker exec %s"$(docker ps -q --filter name=%s)"`, secenek, onek)
 }
 
-func sqlKomutu(veritabani, sql string) string {
+func sqlKomutu(u politika.Urun, sql string) string {
 	return fmt.Sprintf(`  %s sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" exec psql -X -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-postgres}" -d %s -c "%s"'`,
-		kapKomutu(""), veritabani, sql)
+		kapKomutu(u.Ortam, ""), u.Veritabani.Ad, sql)
 }
 
 // onarim göç kaydının durumuna göre yapılacaklardır.
@@ -170,7 +176,7 @@ func (d *Denetci) onarim(ctx context.Context, u politika.Urun, p plan.Urun) []st
 	if vt.Kayit.SatirBasina() {
 		return d.satirOnarimi(ctx, u, p)
 	}
-	bak := []string{"Kayda bakmak için:", sqlKomutu(vt.Ad, "SELECT version, dirty FROM "+vt.GocTablosu+";")}
+	bak := []string{"Kayda bakmak için:", sqlKomutu(u, "SELECT version, dirty FROM "+vt.GocTablosu+";")}
 	sor := func(neden string) []string {
 		return append([]string{neden, "Kayıt dirty görünüyorsa onarım ürün deposundaki göç belgesindedir; elle hesaplanmadan başka adıma geçilmez."}, bak...)
 	}
@@ -185,7 +191,7 @@ func (d *Denetci) onarim(ctx context.Context, u politika.Urun, p plan.Urun) []st
 		if err != nil {
 			return sor(fmt.Sprintf("Kayıt %s ve temiz ama plana uymuyor: %v.", k.Surum, err))
 		}
-		return d.temizKayit(ctx, vt, p.Gocler, *k, len(kalan), sor)
+		return d.temizKayit(ctx, u, p.Gocler, *k, len(kalan), sor)
 	}
 	liste := slices.DeleteFunc(p.Gocler.Liste(), func(x plan.Goc) bool { return x.KaynaktaYok })
 	n := slices.IndexFunc(liste, func(x plan.Goc) bool { return x.Surum == k.Surum })
@@ -217,11 +223,11 @@ func (d *Denetci) onarim(ctx context.Context, u politika.Urun, p plan.Urun) []st
 		l = append(l, neden+": kayıt bir önceki göçe çekilir. Birden çok deyimli bir göçün bir bölümü kalmış",
 			"olabilir; kaydı değiştirmeden önce göç dosyasındaki öbür nesnelere de bakılır.")
 		for _, ad := range x.Gecersiz {
-			l = append(l, "Yarım kalan indeks "+ad+" düşürülür, göç onu yeniden kurar (beklenen yanıt: DROP INDEX):", sqlKomutu(vt.Ad, "DROP INDEX CONCURRENTLY IF EXISTS "+ad+";"))
+			l = append(l, "Yarım kalan indeks "+ad+" düşürülür, göç onu yeniden kurar (beklenen yanıt: DROP INDEX):", sqlKomutu(u, "DROP INDEX CONCURRENTLY IF EXISTS "+ad+";"))
 		}
 	}
 	l = append(l, "Kayıt onarılır (beklenen yanıt: UPDATE 1):",
-		sqlKomutu(vt.Ad, fmt.Sprintf("UPDATE %s SET version = %s, dirty = false WHERE version = %s AND dirty;", vt.GocTablosu, hedef, k.Surum)))
+		sqlKomutu(u, fmt.Sprintf("UPDATE %s SET version = %s, dirty = false WHERE version = %s AND dirty;", vt.GocTablosu, hedef, k.Surum)))
 	if vt.Duzen == politika.GocAyriIs { // hiçbir imaj göçü kendiliğinden yeniden denemez
 		return append(l, "Yeniden bakılır, dirty yanıtı f olmalı:", bak[1])
 	}
@@ -259,7 +265,7 @@ func (d *Denetci) satirOnarimi(ctx context.Context, u politika.Urun, p plan.Urun
 	}
 	sor := func(neden string) []string {
 		return []string{neden, "Kayıt elle değiştirilmez; nedeni anlaşılmadan başka adıma geçilmez.",
-			"Son kayıtlara bakmak için:", sqlKomutu(vt.Ad, "SELECT "+sutun+", applied_at FROM "+vt.GocTablosu+" ORDER BY "+sutun+" DESC LIMIT 10;")}
+			"Son kayıtlara bakmak için:", sqlKomutu(u, "SELECT "+sutun+", applied_at FROM "+vt.GocTablosu+" ORDER BY "+sutun+" DESC LIMIT 10;")}
 	}
 	k, err := d.GocKaydi(ctx, u)
 	switch {
@@ -273,7 +279,7 @@ func (d *Denetci) satirOnarimi(ctx context.Context, u politika.Urun, p plan.Urun
 		return sor(fmt.Sprintf("Kayıt plana uymuyor: %v.", err))
 	}
 	if len(kalan) == 0 {
-		return d.temizKayit(ctx, vt, p.Gocler, *k, 0, sor)
+		return d.temizKayit(ctx, u, p.Gocler, *k, 0, sor)
 	}
 	ilk := kalan[0]
 	eksik, eerr := d.eksikNesne(ctx, vt, p.Gocler, *k)
@@ -298,7 +304,7 @@ func (d *Denetci) satirOnarimi(ctx context.Context, u politika.Urun, p plan.Urun
 		} else {
 			l = append(l, "Bu aracın göçleri işlem içinde koşar, böyle bir indeks bırakmaz: kimin bıraktığı anlaşılmadan dokunulmaz. Şimdiki hali:")
 		}
-		l = append(l, sqlKomutu(vt.Ad, yarimIndeksSorgusu))
+		l = append(l, sqlKomutu(u, yarimIndeksSorgusu))
 	}
 	if vt.Duzen == politika.GocAyriIs {
 		return l
@@ -326,7 +332,8 @@ func (d *Denetci) eksikNesne(ctx context.Context, vt politika.Veritabani, g *pla
 
 // temizKayit kaydı temiz veritabanında uygulanmış göçlerin nesnelerine de bakar: göç aracı kaydı doğru görünen bir göçü
 // yeniden uygulamaz, eksik nesne ancak elle tamamlanır.
-func (d *Denetci) temizKayit(ctx context.Context, vt politika.Veritabani, g *plan.Gocler, k veritabani.GocKaydi, kalan int, sor func(string) []string) []string {
+func (d *Denetci) temizKayit(ctx context.Context, u politika.Urun, g *plan.Gocler, k veritabani.GocKaydi, kalan int, sor func(string) []string) []string {
+	vt := u.Veritabani
 	surum := k.Surum
 	eksik, err := d.eksikNesne(ctx, vt, g, k)
 	if err != nil {
@@ -348,7 +355,7 @@ func (d *Denetci) temizKayit(ctx context.Context, vt politika.Veritabani, g *pla
 	}
 	for _, ad := range x.Gecersiz {
 		l = append(l, "Yarım kalan indeks "+ad+" yerinde yeniden kurulur (beklenen yanıt: REINDEX):",
-			sqlKomutu(vt.Ad, "REINDEX INDEX CONCURRENTLY "+ad+";"))
+			sqlKomutu(u, "REINDEX INDEX CONCURRENTLY "+ad+";"))
 	}
 	if len(x.Gecersiz)+len(eksik) == 0 {
 		l = append(l, fmt.Sprintf("Yayının uygulanmamış göçü: %d. Onarım gerekmez.", kalan))

@@ -112,7 +112,7 @@ func (d *Dokumcu) Al(ctx context.Context, v politika.Veritabani) (_ Dokum, err e
 	if fi, err := os.Lstat(d.Dizin); err != nil || !fi.IsDir() || fi.Mode().Perm()&0o077 != 0 {
 		return Dokum{}, errors.New("döküm: dizin başkalarına açık ya da dizin değil")
 	}
-	kap, err := d.Istemci.Kap(ctx)
+	kap, err := d.Istemci.Kap(ctx, v.Ad)
 	if err != nil {
 		return Dokum{}, err
 	}

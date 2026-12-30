@@ -291,7 +291,7 @@ func calistir(ctx context.Context, komut string, a ayar, cikti io.Writer) error 
 	if err != nil {
 		return err
 	}
-	vt := &veritabani.Istemci{Kap: func(ctx context.Context) (string, error) { return dk.KosanKap(ctx, politika.PostgresKabi) }}
+	vt := &veritabani.Istemci{Kap: postgresKabi(dk.KosanKap)}
 	gocIsi := &gocisi.Kosucu{Docker: dk, Ayrinti: func(f string, x ...any) { _ = tam.Yaz(f, x...) }}
 	dokum := &veritabani.Dokumcu{Istemci: vt, Dizin: veritabani.VarsayilanDokumDizini, Alici: veritabani.VarsayilanAlici}
 	ag := &ajan.Ajan{
@@ -346,6 +346,18 @@ func calistir(ctx context.Context, komut string, a ayar, cikti io.Writer) error 
 		return nil
 	}
 	return ag.Calis(ctx, a.aralik)
+}
+
+// postgresKabi veritabanının koştuğu Postgres kabını bulur. Hangi ortamın kabı olduğu katalogdan gelir; katalogda olmayan
+// bir veritabanı için hiçbir kaba bakılmaz.
+func postgresKabi(kosan func(ctx context.Context, onek string) (string, error)) func(context.Context, string) (string, error) {
+	return func(ctx context.Context, vt string) (string, error) {
+		onek, err := politika.VeritabaniKabi(vt)
+		if err != nil {
+			return "", fmt.Errorf("Postgres kabı: %w", err)
+		}
+		return kosan(ctx, onek)
+	}
 }
 
 // baslangicMetni ajanın açılışta yazdığı kiptir. Kurulum, yükseltme ve canlıya alma sihirbazları ajanın beklenen kipte
