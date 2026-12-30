@@ -664,8 +664,22 @@ func (d *denetci) modulKimlikleri() {
 	}
 }
 
+// istemciAdi, OAuth istemcisinin herkese açık adının biçimidir (forms, skymail-frontend): küçük harfli birkaç sözcük, rakam
+// yok. Rastgele üretilmiş bir kimlik (UUID, onaltılık, Dokploy kimliği) buna uymaz; art arda beş ünsüz de sözcük sayılmaz.
+var (
+	istemciAdi  = regexp.MustCompile(`^[a-z]{2,16}(-[a-z]{2,16}){0,3}$`)
+	unsuzYigini = regexp.MustCompile(`[bcdfghjklmnpqrstvwxz]{5}`)
+)
+
+// istemciAdiMi "client_id" alanındaki sabitin depoya yazılabilen bir istemci adı olduğunu söyler. Dokploy kaynaklarında ve
+// modül çağrılarında geçerli değildir: onlara kimlikAlanlari ve modulKimlikleri bakar.
+func istemciAdiMi(alan string, e hclsyntax.Expression) bool {
+	s, sabit := sabitMetin(e)
+	return alan == "client_id" && sabit && istemciAdi.MatchString(s) && !unsuzYigini.MatchString(s)
+}
+
 // duzKimlikler, hangi blokta olursa olsun (terraform_data, locals …) adı "_id" ya da "_ids" ile biten bir alana ya da
-// nesne anahtarına yazılmış sabit metni yasaklar.
+// nesne anahtarına yazılmış sabit metni yasaklar. Tek istisna istemciAdiMi.
 func (d *denetci) duzKimlikler(dosya string, g *hclsyntax.Body) {
 	var duz func(e hclsyntax.Expression) bool
 	duz = func(e hclsyntax.Expression) bool {
@@ -676,7 +690,7 @@ func (d *denetci) duzKimlikler(dosya string, g *hclsyntax.Body) {
 		return sabit && s != ""
 	}
 	bak := func(ad string, e hclsyntax.Expression) {
-		if kimlikAdi(ad) && duz(e) {
+		if kimlikAdi(ad) && duz(e) && !istemciAdiMi(ad, e) {
 			d.ekle(dosya, satirOf(e.Range()), KuralIcKimlik, ad+kimlikIletisi)
 		}
 	}
