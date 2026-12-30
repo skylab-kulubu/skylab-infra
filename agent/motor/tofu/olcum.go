@@ -90,7 +90,7 @@ type OlcumRaporu struct {
 	// Taninmayan: ne sır ne ayar biçimi tanınan satırların yeri ve değişken adı (değer yok). Boş değilse "düz sır yok"
 	// sonucu bu satırlar için kanıt değildir.
 	Taninmayan []SirAdi `json:"taninmayan"`
-	// AtlananYorum: düz sır görünmediği için listelere girmeyen yorum satırlarının sayısı.
+	// AtlananYorum: listelere girmeyen yorum satırlarının sayısı: ne düz sır ne de rastgele bir değer göründü.
 	AtlananYorum     int               `json:"atlanan_yorum"`
 	ReddedilenIstek  int64             `json:"reddedilen_istek"`
 	KaynakUygulamasi map[string]string `json:"kaynak_uygulama"`
@@ -751,7 +751,7 @@ func (o *Olcum) duzSirSay(uygulama string, tam map[string]any, r *OlcumRaporu) {
 				x.Ad = satir.Ad
 			}
 			sinif := satir.Sinif()
-			if satir.Yorum && sinif != sir.Duz {
+			if satir.Yorum && sinif != sir.Duz && (sinif != sir.Taninmadi || !satir.YorumListelenir()) {
 				r.AtlananYorum++
 				continue
 			}
@@ -840,10 +840,14 @@ func (o *Olcum) yaz(r OlcumRaporu) error {
 	}
 	fmt.Fprintf(w, "DÜZ SIR TOPLAM: %d satır (değer basılmadı)\n", duz)
 	for _, x := range r.Taninmayan {
-		fmt.Fprintf(w, "TANINMADI %s %s: %s\n", x.Yer, x.Alan, x.Ad)
+		yorum := ""
+		if x.Yorum {
+			yorum = " (yorum satırı)"
+		}
+		fmt.Fprintf(w, "TANINMADI %s %s: %s%s\n", x.Yer, x.Alan, x.Ad, yorum)
 	}
 	fmt.Fprintf(w, "TANINMAYAN TOPLAM: %d satır (sır olup olmadığı biçiminden anlaşılmadı, değer basılmadı)\n", len(r.Taninmayan))
-	fmt.Fprintf(w, "ATLANAN YORUM: %d satır (düz sır görünmedi)\n", r.AtlananYorum)
+	fmt.Fprintf(w, "ATLANAN YORUM: %d satır (düz sır ya da rastgele değer görünmedi)\n", r.AtlananYorum)
 	fmt.Fprintf(w, "VEKİL REDDETTİ: %d istek (planda yazma ya da izinsiz okuma)\n", r.ReddedilenIstek)
 	for _, h := range r.Haric {
 		fmt.Fprintf(w, "DIŞARIDA %s\n", h)
