@@ -566,3 +566,49 @@ func TestIcKimlikModulVeListe(t *testing.T) {
 		t.Fatalf("iç içe modül ve belge: %v", b)
 	}
 }
+
+// İstemcinin herkese açık adı "client_id" alanına düz yazılabilir. Aynı alandaki kimlik biçimli her değer, öbür "_id" alanları,
+// Dokploy kaynakları ve modül çağrıları eskisi gibi reddedilir.
+func TestIcKimlikIstemciAdi(t *testing.T) {
+	turlereIzinVer(t, []string{"dokploy_application"}, nil)
+	yerel := func(alan, deger string) string { return "locals {\n " + alan + " = " + deger + "\n}\n" }
+	nesne := func(alan, deger string) string {
+		return "resource \"terraform_data\" \"a\" {\n input = {\n  " + alan + " = " + deger + "\n }\n}\n"
+	}
+	bak := func(ad, icerik string, temiz bool) {
+		t.Helper()
+		b := denetle(t, iyiDepo(map[string]string{"tofu/dokploy/x.tf": icerik}))
+		if temiz && len(b) != 0 || !temiz && !kuralVar(b, KuralIcKimlik) {
+			t.Errorf("%s: temiz = %v bekleniyordu: %v", ad, temiz, b)
+		}
+	}
+	for _, x := range []string{"forms", "core", "place", "skymail-frontend", "frontend-main", "account-center", "admin-cli"} {
+		bak(x, yerel("client_id", `"`+x+`"`), true)
+		bak(x+" (nesne)", nesne("client_id", `"`+x+`"`), true)
+		// Ad yalnız client_id'de serbesttir.
+		for _, alan := range []string{"realm_id", "environment_id", "client_ids", "oauth_client_id"} {
+			bak(alan+"="+x, yerel(alan, `"`+x+`"`), false)
+		}
+	}
+	for _, x := range []string{
+		"V1StGXR8_Z5jdHi6B-myT",                // Dokploy
+		"v1stgxr8z5jdhi6bmytabc",               // rakamlı küçük harf
+		"3f2504e0-4f89-41d3-9a0c-0305e82c3301", // UUID
+		"abcdefab-abcd-abcd-abcd-abcdefabcdef", // rakamsız UUID
+		"deadbeefcafe0123", "0123456789", "qwrtpsdfgh", "forms-x7k9", "Forms", "FORMS", "forms_backend", "forms gizli",
+		"forms=gizli", "https://forms", "a", "123-abc.apps.example.org", "abcdefghijklmnopqrstu",
+		"sozcuk-sozcuk-sozcuk-sozcuk-sozcuk",
+	} {
+		bak(x, yerel("client_id", `"`+x+`"`), false)
+		bak(x+" (nesne)", nesne("client_id", `"`+x+`"`), false)
+	}
+	bak("liste", yerel("client_id", `["forms"]`), false)
+	bak("Dokploy kaynağı", "resource \"dokploy_application\" \"a\" {\n source_type = \"github\"\n client_id = \"forms\"\n}\n", false)
+	b := denetle(t, iyiDepo(map[string]string{
+		"tofu/dokploy/x.tf":      "module \"m\" {\n source = \"../moduller/m\"\n client_id = \"forms\"\n}\n",
+		"tofu/moduller/m/ana.tf": "variable \"client_id\" {\n type = string\n}\n",
+	}))
+	if !kuralVar(b, KuralIcKimlik) {
+		t.Errorf("modül çağrısı: %v", b)
+	}
+}

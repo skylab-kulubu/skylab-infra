@@ -71,7 +71,8 @@ Paylaşılan modüller yalnız `tofu/moduller/<ad>` altında olur ve yerel yolda
 - Public depoya yazılmayan değerler (köken adresi, IP aralığı, kişi e-postası gibi) `sensitive` değişkendir; değeri
   sunucudaki yerel değişken dosyasında durur (`/etc/skylab-infra/yerel.tfvars`). Dokploy kimlikleri de böyledir: `import`
   bloğunun `id` alanı ile Dokploy kaynaklarının ve modül çağrılarının `…_id`, `…_ids` alanları düz yazılamaz, `var.<ad>`
-  olur; belgede ve yorumda da kimlik bulunmaz. Dosyada değeri olmayan
+  olur; belgede ve yorumda da kimlik bulunmaz. OAuth istemcisinin herkese açık adı (`client_id = "forms"`) düz yazılabilir:
+  Dokploy kaynağı ve modül çağrısı dışında, yalnız küçük harfli sözcüklerden oluşuyorsa. Dosyada değeri olmayan
   değişken varken plan düşer.
 
 ## Yerelde denetim
