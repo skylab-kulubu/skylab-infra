@@ -17,4 +17,4 @@ jobs:
   baslik:
     permissions:
       pull-requests: read
-    uses: skylab-kulubu/e-skylab/.github/workflows/pr-basligi.yml@d6b44b1d8efd0512bffdfc58e5b2891b6f470b5d # v3.1.0
+    uses: skylab-kulubu/e-skylab/.github/workflows/pr-basligi.yml@2a2e6b0ba0794eaebfbd16a24818f9d2d08ae401 # v6.0.1
